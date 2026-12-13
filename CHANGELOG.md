@@ -13,6 +13,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Released]
 
+## [2.0.2] - 2026-12-13
+- Added compatibility (and require) PyPdf 7+, <8 now
+- Updated dependencies
+
 ## [2.0.1] - 2026-10-03
 Updated package dependencies to latest and greatest
 
