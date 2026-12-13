@@ -1,0 +1,37 @@
+version: 2
+
+# Enable Dependabot alerts and security updates in the repository settings.
+# Weekly schedules apply to version updates; security updates are alert-driven.
+# Dependabot groups security fixes separately for each ecosystem.
+updates:
+  - package-ecosystem: "uv"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    allow:
+      - dependency-type: "all"
+    groups:
+      python-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+      python-weekly:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
+
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+      day: "monday"
+    groups:
+      actions-security:
+        applies-to: "security-updates"
+        patterns:
+          - "*"
+      actions-weekly:
+        applies-to: "version-updates"
+        patterns:
+          - "*"
