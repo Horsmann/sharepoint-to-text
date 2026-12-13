@@ -2169,7 +2169,7 @@ requires-dist = [
     { name = "olefile", specifier = ">=0.47" },
     { name = "openpyxl", specifier = ">=3.1.5,<4" },
     { name = "pycryptodome", specifier = ">=3.23.0" },
-    { name = "pypdf", specifier = ">=7.3.1" },
+    { name = "pypdf", specifier = ">=7.3.1,<8" },
     { name = "pyxlsb", specifier = ">=1.0.10,<2" },
     { name = "xlrd", specifier = ">=2.0.2,<3" },
 ]
