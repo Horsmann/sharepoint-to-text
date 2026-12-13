@@ -11,6 +11,7 @@ from typing import BinaryIO, Generator
 
 import pypdf.filters
 import pytest
+from pypdf import apply_configuration, get_configuration
 
 import sharepoint2text._api as extraction_api
 from sharepoint2text import (
@@ -22,11 +23,10 @@ from sharepoint2text import (
 
 
 def _current_pypdf_limits() -> dict[str, object]:
-    """Return all pypdf limit globals supported by the installed version."""
+    """Return the active pypdf decompression limits."""
     return {
-        attribute: getattr(pypdf.filters, attribute)
+        attribute: getattr(get_configuration(), attribute)
         for attribute in extraction_api._PYPDF_LIMIT_ATTRIBUTES
-        if hasattr(pypdf.filters, attribute)
     }
 
 
@@ -89,6 +89,34 @@ def test_non_pdf_extraction_does_not_modify_pypdf_limits() -> None:
     assert list(read_bytes(b"plain text", extension="txt", max_file_size=0))
 
     assert _current_pypdf_limits() == original_limits
+
+
+@pytest.mark.parametrize("max_file_size", [0, 100 * 1024 * 1024, 10])
+def test_pdf_scope_uses_configuration_without_mutating_legacy_limits(
+    max_file_size: int,
+) -> None:
+    """Verify overrides use pypdf's public configuration and restore it.
+
+    Args:
+        max_file_size: Input size limit (int) selecting the override policy.
+
+    Returns:
+        None.
+    """
+    legacy_limit = pypdf.filters.ZLIB_MAX_OUTPUT_LENGTH
+    with apply_configuration(zlib_maximum_output_length=1234):
+        original = get_configuration()
+        expected = sys.maxsize if max_file_size == 0 else max_file_size
+        if max_file_size == 10:
+            expected = original.zlib_maximum_output_length
+        with extraction_api._pypdf_limits_scope(max_file_size):
+            assert get_configuration().zlib_maximum_output_length == expected
+            assert pypdf.filters.ZLIB_MAX_OUTPUT_LENGTH == legacy_limit
+            assert (
+                get_configuration().array_maximum_element_count
+                == original.array_maximum_element_count
+            )
+        assert get_configuration() is original
 
 
 def test_pdf_limits_are_restored_before_a_result_is_yielded() -> None:

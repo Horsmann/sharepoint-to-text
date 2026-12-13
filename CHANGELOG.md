@@ -7,6 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Support pypdf 7.x by applying per-call decompression limits through its public
+  configuration API instead of the removed module-global overrides.
 
 ## [Released]
 
