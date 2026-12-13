@@ -10,6 +10,8 @@ functions.
 
 ## Installation
 
+Supports Python 3.10–3.15.
+
 ```bash
 uv add sharepoint-to-text
 ```
