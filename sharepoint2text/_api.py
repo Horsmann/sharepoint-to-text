@@ -44,23 +44,22 @@ _T = TypeVar("_T")
 _PYPDF_DEFAULT_DECOMPRESSION_LIMIT = 75_000_000
 
 # Sentinel value to effectively disable pypdf limits.  pypdf checks
-# ``length > MAX_…`` so any stream smaller than this passes.  We cannot
+# lengths against configured limits, so any stream smaller than this passes. We cannot
 # use ``0`` because that would make *every* stream exceed the limit.
 # ``sys.maxsize`` is the platform's ``ssize_t`` max, accepted by zlib.
 _PYPDF_NO_LIMIT = sys.maxsize
 
 _PYPDF_LIMIT_ATTRIBUTES = (
-    "ZLIB_MAX_OUTPUT_LENGTH",
-    "LZW_MAX_OUTPUT_LENGTH",
-    "RUN_LENGTH_MAX_OUTPUT_LENGTH",
-    "JBIG2_MAX_OUTPUT_LENGTH",
-    "MAX_DECLARED_STREAM_LENGTH",
-    "MAX_ARRAY_BASED_STREAM_OUTPUT_LENGTH",
+    "zlib_maximum_output_length",
+    "lzw_maximum_output_length",
+    "run_length_maximum_output_length",
+    "jbig2_maximum_output_length",
+    "maximum_declared_stream_length",
+    "array_based_stream_maximum_output_length",
 )
 
-# pypdf exposes its limits as process-wide module globals. Serialize PDF
-# extraction while an override is active so concurrent calls cannot observe
-# another call's relaxed limits. An RLock keeps nested use in one thread safe.
+# Preserve serialized PDF extraction and reentrant scopes while pypdf's
+# configuration API isolates overrides to the current execution context.
 _PYPDF_LIMIT_LOCK = threading.RLock()
 
 
@@ -90,7 +89,7 @@ def _pypdf_limit_target(max_file_size: int) -> int | None:
             the limit.
 
     Returns:
-        The process-wide pypdf limit to apply, or ``None`` to retain pypdf's
+        The context-local pypdf limit to apply, or ``None`` to retain pypdf's
         existing defaults.
     """
     if max_file_size == 0:
@@ -111,23 +110,16 @@ def _pypdf_limits_scope(max_file_size: int) -> Iterator[None]:
     Yields:
         Control while the per-call pypdf limits are active.
     """
-    import pypdf.filters as _filters  # noqa: PLC0415
+    from pypdf import apply_configuration  # noqa: PLC0415
 
     target = _pypdf_limit_target(max_file_size)
-    with _PYPDF_LIMIT_LOCK:
-        original_limits = {
-            attribute: getattr(_filters, attribute)
-            for attribute in _PYPDF_LIMIT_ATTRIBUTES
-            if hasattr(_filters, attribute)
-        }
-        try:
-            if target is not None:
-                for attribute in original_limits:
-                    setattr(_filters, attribute, target)
-            yield
-        finally:
-            for attribute, original_limit in original_limits.items():
-                setattr(_filters, attribute, original_limit)
+    overrides = (
+        {attribute: target for attribute in _PYPDF_LIMIT_ATTRIBUTES}
+        if target is not None
+        else {}
+    )
+    with _PYPDF_LIMIT_LOCK, apply_configuration(None, **overrides):
+        yield
 
 
 try:
@@ -225,7 +217,7 @@ def _iterate_with_pypdf_limits(
         max_file_size: Per-call limit used to configure pypdf.
 
     Yields:
-        Values produced by the PDF extractor after restoring global limits.
+        Values produced by the PDF extractor after restoring configured limits.
     """
     try:
         while True:
