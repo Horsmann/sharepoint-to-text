@@ -10,7 +10,7 @@ functions.
 
 ## Installation
 
-Supports Python 3.10–3.15.
+Supports Python 3.11–3.15.
 
 ```bash
 uv add sharepoint-to-text
@@ -595,10 +595,17 @@ Set `ignore_images=True` when image content is unnecessary. Process
 
 ## Development Validation
 
+Python 3.11 or newer is required for the library and development toolchain.
+
 ```bash
 uv run pytest
 uv run mypy .
+uv run pre-commit run --all-files
 ```
+
+`pyproject.toml` constrains filelock to patched releases and temporarily overrides
+Semgrep's MCP and wcmatch pins. Keep these security constraints when refreshing
+`uv.lock`; remove the overrides only when Semgrep accepts patched versions.
 
 ## Manual Dependency Updates
 

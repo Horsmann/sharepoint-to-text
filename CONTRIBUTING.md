@@ -7,7 +7,7 @@ provides guidelines and instructions for contributing.
 
 ### Prerequisites
 
-- Python 3.10 or higher
+- Python 3.11 or higher
 - [uv](https://github.com/astral-sh/uv) (required for development)
 
 ### Development Setup
