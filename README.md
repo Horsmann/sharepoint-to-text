@@ -10,7 +10,7 @@ functions.
 
 ## Installation
 
-Supports Python 3.10–3.15.
+Supports Python 3.11–3.15.
 
 ```bash
 uv add sharepoint-to-text
@@ -595,9 +595,12 @@ Set `ignore_images=True` when image content is unnecessary. Process
 
 ## Development Validation
 
+Python 3.11 or newer is required for the library and development toolchain.
+
 ```bash
 uv run pytest
 uv run mypy .
+uv run pre-commit run --all-files
 ```
 
 ## Manual Dependency Updates

@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Changed
+- Require Python 3.11 or newer for the library and development tools.
+
+### Security
+- Update locked filelock to a patched release.
+- Remove Semgrep from development dependencies: it is not used by repository
+  automation and pins vulnerable MCP and wcmatch releases. Resolve dependencies
+  normally without overrides.
+
 ### Added
 - Python 3.15 support, including package metadata and GitHub
   Actions test and type-check matrices.

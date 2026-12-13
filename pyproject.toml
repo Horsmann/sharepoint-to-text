@@ -8,7 +8,7 @@ version = "2.0.2"
 description = "Text extraction library for typical file formats found in SharePoint repositories"
 readme = "README.md"
 license = "Apache-2.0"
-requires-python = ">=3.10"
+requires-python = ">=3.11"
 authors = [
     { name = "Tobias Horsmann", email = "tobias.horsmann@gmail.com" },
 ]
@@ -54,7 +54,6 @@ classifiers = [
     "License :: OSI Approved :: Apache Software License",
     "Operating System :: OS Independent",
     "Programming Language :: Python :: 3",
-    "Programming Language :: Python :: 3.10",
     "Programming Language :: Python :: 3.11",
     "Programming Language :: Python :: 3.12",
     "Programming Language :: Python :: 3.13",
@@ -100,7 +99,6 @@ dev = [
     "python-dotenv>=1.0.0",
     "mypy>=1.14.0",
     "bandit>=1.9.4",
-    "semgrep>=1.157.0",
 ]
 
 [tool.hatch.build.targets.sdist]
@@ -124,7 +122,7 @@ include = ["sharepoint2text/py.typed"]
 
 [tool.black]
 line-length = 88
-target-version = ["py310", "py311", "py312", "py313", "py314"]
+target-version = ["py311", "py312", "py313", "py314"]
 
 [tool.pytest.ini_options]
 testpaths = ["sharepoint2text/tests"]
@@ -134,7 +132,7 @@ log_cli_format = "%(asctime)s [%(levelname)8s] %(message)s (%(filename)s:%(linen
 log_cli_date_format = "%Y-%m-%d %H:%M:%S"
 
 [tool.mypy]
-python_version = "3.10"
+python_version = "3.11"
 warn_return_any = true
 warn_unused_configs = true
 warn_redundant_casts = true
