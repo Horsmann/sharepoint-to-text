@@ -598,6 +598,23 @@ uv run pytest
 uv run mypy .
 ```
 
+## Manual Dependency Updates
+
+Once the workflow is on the default branch, open **Actions → Update uv lock
+dependencies → Run workflow** and select the default branch. The workflow upgrades
+all packages in `uv.lock` within the constraints in `pyproject.toml`, validates the
+result on Python 3.12, and opens or refreshes a single pull request against the
+default branch. If there are no changes, no new pull request is created.
+
+Enable **Settings → Actions → General → Workflow permissions → Allow GitHub
+Actions to create and approve pull requests**. No additional secret is required.
+Validation runs inside the update workflow because pull requests created with
+`GITHUB_TOKEN` may not automatically trigger the usual CI workflows.
+
+This manual workflow complements the scheduled Dependabot updates. To run
+Dependabot itself immediately, use **Insights → Dependency graph → Dependabot →
+Check for updates** for the uv ecosystem.
+
 ## Additional Documentation
 
 - [doc/cli.md](doc/cli.md): CLI reference and JSON shape

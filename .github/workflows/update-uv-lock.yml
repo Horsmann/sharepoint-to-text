@@ -1,0 +1,55 @@
+name: Update uv lock dependencies
+
+on:
+  workflow_dispatch:
+
+permissions:
+  contents: write
+  pull-requests: write
+
+concurrency:
+  group: update-uv-lock
+  cancel-in-progress: false
+
+jobs:
+  update:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ github.event.repository.default_branch }}
+
+      - name: Set up Python
+        uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@37802adc94f370d6bfd71619e3f0bf239e1f3b78 # v7.6.0
+
+      - name: Upgrade locked dependencies
+        run: uv lock --upgrade
+
+      # Validate here because PRs created with GITHUB_TOKEN may not trigger CI.
+      - name: Install updated dependencies
+        run: uv sync --frozen --all-groups
+
+      - name: Validate updated dependencies
+        run: |
+          uv run --frozen pytest
+          uv run --frozen mypy .
+          uv run --frozen pre-commit run --all-files
+
+      - name: Create or update dependency pull request
+        uses: peter-evans/create-pull-request@3ffccacd46053766916f087ce41d627c0b8cf2d1 # v8
+        with:
+          add-paths: uv.lock
+          branch: automation/update-uv-lock
+          base: ${{ github.event.repository.default_branch }}
+          commit-message: "chore(deps): update uv lock dependencies"
+          title: "chore(deps): update uv lock dependencies"
+          body: |
+            Update `uv.lock` with `uv lock --upgrade`, within the constraints in `pyproject.toml`.
+
+            Manually requested through the GitHub Actions UI. Repeated runs update this PR.
+            Validated with pytest, mypy, and all pre-commit hooks on Python 3.12.
