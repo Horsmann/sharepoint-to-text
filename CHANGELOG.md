@@ -7,8 +7,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [3.0.0] - 2026-12-13
 ### Changed
-- Require Python 3.11 or newer for the library and development tools.
+- Major release - requiring now at least Python 3.11 or newer.
 
 ### Security
 - Update locked filelock to a patched release.
@@ -19,10 +20,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - Python 3.15 support, including package metadata and GitHub
   Actions test and type-check matrices.
-
-### Fixed
-- Support pypdf 7.x by applying per-call decompression limits through its public
-  configuration API instead of the removed module-global overrides.
 
 ## [Released]
 
