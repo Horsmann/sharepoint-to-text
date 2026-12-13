@@ -603,10 +603,6 @@ uv run mypy .
 uv run pre-commit run --all-files
 ```
 
-`pyproject.toml` constrains filelock to patched releases and temporarily overrides
-Semgrep's MCP and wcmatch pins. Keep these security constraints when refreshing
-`uv.lock`; remove the overrides only when Semgrep accepts patched versions.
-
 ## Manual Dependency Updates
 
 Once the workflow is on the default branch, open **Actions → Update uv lock

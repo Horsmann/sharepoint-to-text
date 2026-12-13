@@ -99,16 +99,7 @@ dev = [
     "python-dotenv>=1.0.0",
     "mypy>=1.14.0",
     "bandit>=1.9.4",
-    "semgrep>=1.189.0",
 ]
-
-[tool.uv]
-constraint-dependencies = ["filelock>=4.5.3"]
-# Semgrep 1.189.0 pins vulnerable MCP and wcmatch versions. Remove these
-# overrides once upstream accepts patched releases. wcmatch requires Python 3.11+.
-# https://github.com/advisories/GHSA-qx49-fqc8-xw99
-# https://github.com/advisories/GHSA-53pm-wgxf-c6qf
-override-dependencies = ["mcp>=1.30.0,<2", "wcmatch>=13,<14"]
 
 [tool.hatch.build.targets.sdist]
 include = [
