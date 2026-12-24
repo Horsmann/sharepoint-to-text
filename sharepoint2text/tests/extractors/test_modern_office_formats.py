@@ -914,6 +914,11 @@ Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. v
     tc.assertEqual("Lufthygiene", result.toc[0].sections[0].name)
     tc.assertEqual("1.1", result.toc[0].sections[0].level)
     tc.assertEqual("5", result.toc[0].sections[0].page)
+    tc.assertEqual(
+        """1.1. Lufthygiene
+Mehrmals täglich sollte eine Stoßlüftung bzw. Querlüftung durch vollständig geöffnete Fenster über mehrere Minuten vorgenommen werden. Das Umweltbundesamt (UBA) empfiehlt ein 20-minütiges Intervall. [1]""",
+        result.toc[0].sections[0].text,
+    )
     # 1.2
     tc.assertEqual(
         "Reinigung der Flächen, Gegenstände und Fußböden",
@@ -921,6 +926,13 @@ Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. v
     )
     tc.assertEqual("1.2", result.toc[0].sections[1].level)
     tc.assertEqual("5", result.toc[0].sections[1].page)
+    tc.assertEqual(
+        """1.2. Reinigung der Flächen, Gegenstände und Fußböden
+Eine gründliche und regelmäßige Reinigung der Fußböden sowie häufig genutzter Flächen und Gegenstände ist wesentlich für einen guten Hygienestatus in der Einrichtung. Das Auslegen von Schmutzmatten im Eingangsbereich kann den Eintrag von Schmutz in das Gebäude reduzieren.
+Fußböden (glatte Oberflächen, aber auch textile Bodenbeläge) müssen feucht zu reinigen und zu desinfizieren sein. Grundsätzlich ist in Schulen und sonstigen Ausbildungseinrichtungen für Kinder und Jugendliche eine Desinfektion nur dann erforderlich, wenn Verunreinigungen durch Ausscheidungen, Erbrochenes, Blut etc. auftreten oder Infektionserreger in der Einrichtung bekannt werden und die Gefahr einer Weiterverbreitung besteht. Zusätzlich zum Hygieneplan ist ein Reinigungs- und Desinfektionsplan erforderlich, der die Reinigung bzw. falls nötig Desinfektion der einzelnen Bereiche der Schule auflistet und zeitliche (Reinigungs-)Intervalle festlegt.
+☞Landeszentrum Gesundheit Nordrhein-Westfalen (LZG.NRW): Muster-Reinigungs- und Desinfektionsplan""",
+        result.toc[0].sections[1].text,
+    )
     # 1.3
     tc.assertEqual(
         "Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien",
@@ -928,6 +940,14 @@ Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. v
     )
     tc.assertEqual("1.3", result.toc[0].sections[2].level)
     tc.assertEqual("5", result.toc[0].sections[2].page)
+    tc.assertEqual(
+        """1.3. Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien
+Gegenstände wie Spielzeuge bzw. Lern- und Beschäftigungsmaterialien sind regelmäßig nass zu reinigen. Im Falle einer möglichen Kontamination mit Krankheitserregern, z. B. durch Ausscheidungen, kann eine Desinfektion der Gegenstände notwendig sein. Hier sind unbedingt die Herstellervorgaben zu beachten, um Beschädigungen zu vermeiden, z. B. bei Tablets. Es sollten keine Desinfektionsmittelrückstände auf den Gegenständen verbleiben.
+Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. vorhanden, z. B. in Entspannungsbereichen oder Sofaecken, sind diese in regelmäßigen Abständen (z. B. wöchentlich) abzusaugen bzw. abnehmbare Bezüge zu waschen. Das Intervall ist hier abhängig von Häufigkeit und Intensität der Nutzung und entsprechend anzupassen. Insbesondere bei Verunreinigungen durch potentiell infektiöse Ausscheidungen wie Erbrochenes, Blut etc. ist sicherzustellen, dass die Wäsche so gewaschen wird, dass mögliche Krankheitserreger abgetötet werden (desinfizierende Wäsche). Es empfiehlt sich hierfür die Kochwäsche oder Temperaturen von mindestens 60 °C mit Nutzung desinfizierender, pulverförmiger Vollwaschmittel, z. B. mit Bleiche. [2] [3]
+☞Bundesinstitut für Öffentliche Gesundheit (BIÖG): Haushaltshygiene
+☞Kommission für Krankenhaushygiene und Infektionsprävention (KRINKO): Infektionsprävention in Heimen""",
+        result.toc[0].sections[2].text,
+    )
 
 
 def test_read_macro_enabled_docm() -> None:
