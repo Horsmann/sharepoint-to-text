@@ -1,0 +1,65 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="800" viewBox="0 0 1200 800" role="img" aria-labelledby="title description">
+  <title id="title">Beyond the Horizon</title>
+  <desc id="description">An illustrated night landscape with a turquoise lake, layered mountains, stars and a warm rising moon. The title and subtitle are live editable text.</desc>
+  <defs>
+    <linearGradient id="sky" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#101A35"/>
+      <stop offset="1" stop-color="#284E64"/>
+    </linearGradient>
+    <linearGradient id="moon" x1="0" y1="0" x2="0.8" y2="1">
+      <stop stop-color="#FFE7A8"/>
+      <stop offset="1" stop-color="#FF996D"/>
+    </linearGradient>
+    <linearGradient id="water" x1="0" x2="0" y1="0" y2="1">
+      <stop stop-color="#477D84"/>
+      <stop offset="1" stop-color="#112E46"/>
+    </linearGradient>
+    <clipPath id="frame"><rect x="52" y="52" width="1096" height="696" rx="28"/></clipPath>
+  </defs>
+  <rect width="1200" height="800" fill="#F2EDE1"/>
+  <g clip-path="url(#frame)">
+    <rect x="52" y="52" width="1096" height="696" fill="url(#sky)"/>
+    <g fill="#F8E7C3">
+      <circle cx="570" cy="127" r="2"/><circle cx="645" cy="210" r="2.5"/><circle cx="721" cy="105" r="2"/>
+      <circle cx="1018" cy="135" r="2"/><circle cx="1080" cy="247" r="2.5"/><circle cx="519" cy="285" r="2"/>
+      <circle cx="336" cy="123" r="1.7"/><circle cx="145" cy="287" r="2"/>
+      <circle cx="1061" cy="90" r="1.5"/><circle cx="960" cy="327" r="1.6"/>
+    </g>
+    <g fill="none" stroke="#DAC8A6" stroke-width="1" opacity=".35">
+      <circle cx="858" cy="264" r="155"/>
+      <circle cx="858" cy="264" r="178"/>
+    </g>
+    <circle cx="858" cy="264" r="123" fill="url(#moon)"/>
+    <path d="M52 492 150 426 245 450 374 335 460 415 570 302 703 438 834 356 938 442 1033 373 1148 459V580H52Z" fill="#385C71"/>
+    <path d="M52 526 208 395 315 474 460 364 580 490 679 419 752 478 926 355 1060 470 1148 412V579H52Z" fill="#214457"/>
+    <path d="m926 355-57 71 56-23 27 17 20-12z" fill="#83A0A2" opacity=".6"/>
+    <path d="m460 364-56 49 53-19 31 16 15-2z" fill="#83A0A2" opacity=".5"/>
+    <rect x="52" y="537" width="1096" height="211" fill="url(#water)"/>
+    <g stroke="#E9AB8D" stroke-linecap="round" fill="none">
+      <path d="M807 558h101" opacity=".75" stroke-width="3"/><path d="M766 577h173" opacity=".55" stroke-width="2.5"/>
+      <path d="M815 601h115M783 601h15" opacity=".5" stroke-width="3"/><path d="M838 629h116m-186 0h44" opacity=".3" stroke-width="2"/>
+      <path d="M794 677h153" opacity=".24" stroke-width="2"/>
+    </g>
+    <g stroke="#8AC1B9" stroke-width="2" opacity=".35" stroke-linecap="round">
+      <path d="M330 561h155m28 0h44M203 610h154m55 0h88M346 660h212m45 0h76M592 574h62M973 643h103"/>
+    </g>
+    <path d="M52 647 146 613 218 636 300 699 375 748H52Zm1096-33-87-24-77 45-70 68-76 45h310Z" fill="#162F3F"/>
+    <g fill="#102535">
+      <path d="M150 675h-8v-80h8zM146 527l-42 85h25l-37 47h108l-37-47h25z"/>
+      <path d="M212 703h-6v-64h6zM209 583l-29 61h17l-26 35h76l-26-35h17z"/>
+      <path d="M1046 681h-8v-94h8zM1042 513l-44 91h28l-37 49h106l-37-49h28z"/>
+      <path d="M1095 653h-6v-67h6zM1092 537l-28 62h16l-24 34h72l-24-34h16z"/>
+    </g>
+    <g font-family="Georgia, 'Times New Roman', serif" fill="#FFF5DF">
+      <text x="116" y="189" font-size="65" letter-spacing="-2">Beyond the</text>
+      <text x="116" y="258" font-size="80" letter-spacing="-3">Horizon.</text>
+    </g>
+    <path d="M119 289h64" stroke="#FFC18B" stroke-width="3"/>
+    <text x="116" y="321" fill="#D9E5E2" font-family="Arial, Helvetica, sans-serif" font-size="18" letter-spacing="0.3">Every new beginning starts with curiosity.</text>
+    <text x="116" y="107" fill="#FFC18B" font-family="Arial, Helvetica, sans-serif" font-size="12" font-weight="bold" letter-spacing="3">THE ART OF EXPLORATION</text>
+    <g transform="translate(1043 688)" stroke="#DCE5DD" fill="none" stroke-width="1.5" opacity=".8">
+      <circle r="19"/><path d="M0-13 4-4 13 0 4 4 0 13-4 4-13 0-4-4Z"/>
+    </g>
+  </g>
+</svg>

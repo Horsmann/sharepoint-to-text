@@ -37,6 +37,28 @@ def test_svg_chart_in_source_order() -> None:
     tc.assertEqual(expected, document.full_text)
 
 
+def test_svg_beyond_the_horizon() -> None:
+    """Keep the poster's top caption last in XML order and its metadata separate."""
+    (document,) = sp.read_file(SAMPLES / "beyond-the-horizon.svg")
+
+    tc.assertEqual("Beyond the Horizon", document.metadata.title)
+    tc.assertEqual(
+        "An illustrated night landscape with a turquoise lake, layered mountains, "
+        "stars and a warm rising moon. The title and subtitle are live editable text.",
+        document.metadata.subject,
+    )
+    expected = (
+        "Beyond the\n"
+        "Horizon.\n"
+        "Every new beginning starts with curiosity.\n"
+        "THE ART OF EXPLORATION"
+    )
+    tc.assertEqual(
+        [sp.ContentUnit(number=1, kind="document", text=expected)], document.units
+    )
+    tc.assertEqual(expected, document.full_text)
+
+
 def test_svg_text_path_and_positioned_lines() -> None:
     """Read curved and multiline labels once, omitting unused definitions."""
     data = (SAMPLES / "market.svg").read_bytes()
