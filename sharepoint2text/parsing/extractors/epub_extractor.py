@@ -95,6 +95,11 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFailedError,
     ExtractionFileEncryptedError,
 )
+from sharepoint2text.parsing.extractors._epub_toc import (
+    _extract_toc,
+    _member_path,
+    _Navigation,
+)
 from sharepoint2text.parsing.extractors._model import source_metadata
 from sharepoint2text.parsing.extractors.util.zip_context import ZipContext
 from sharepoint2text.parsing.models import (
@@ -105,6 +110,7 @@ from sharepoint2text.parsing.models import (
     ImageAsset,
     JsonValue,
     Table,
+    TocEntry,
 )
 
 logger = logging.getLogger(__name__)
@@ -156,9 +162,9 @@ BLOCK_TAGS = {
     "br",
 }
 
+_CHAPTER_TITLE_LENGTH_LIMIT = 100
 _RE_MULTI_NL = re.compile(r"\n{3,}")
 _RE_MULTI_SPACE = re.compile(r"[ \t]+")
-_RE_NAV_LINK = re.compile(r'<a[^>]+href="([^"]+)"[^>]*>([^<]+)</a>', re.IGNORECASE)
 
 
 @lru_cache(maxsize=256)
@@ -179,6 +185,7 @@ class _XhtmlTextExtractor(HTMLParser):
     def __init__(self) -> None:
         super().__init__(convert_charrefs=True)
         self.text_parts: List[str] = []
+        self.anchors: dict[str, int] = {"": 0}
         self.skip_depth = 0
         self.in_block = False
         self.tables: List[List[List[str]]] = []
@@ -213,6 +220,10 @@ class _XhtmlTextExtractor(HTMLParser):
         if tag in REMOVE_TAGS:
             self.skip_depth = 1
             return
+
+        for name, value in attrs:
+            if value and (name in {"id", "xml:id"} or (tag == "a" and name == "name")):
+                self.anchors.setdefault(value, len(self.text_parts))
 
         if tag == "title":
             self._in_title = True
@@ -307,7 +318,12 @@ class _XhtmlTextExtractor(HTMLParser):
         Returns:
             Extracted text in reading order.
         """
-        text = "".join(self.text_parts)
+        return self._render_text(self.text_parts)
+
+    @staticmethod
+    def _render_text(parts: list[str]) -> str:
+        """Apply the same whitespace rules to chapters and linked sections."""
+        text = "".join(parts)
         # Collapse multiple newlines to maximum of 2
         text = _RE_MULTI_NL.sub("\n\n", text)
         # Collapse multiple spaces
@@ -316,6 +332,19 @@ class _XhtmlTextExtractor(HTMLParser):
         lines = [line.strip() for line in text.split("\n")]
         text = "\n".join(lines)
         return text.strip()
+
+    def _fill_sections(self, targets: list[tuple[str, TocEntry]]) -> None:
+        """Read each linked range up to the next destination in the same chapter."""
+        starts: dict[int, list[TocEntry]] = {}
+        for fragment, entry in targets:
+            if fragment in self.anchors:
+                starts.setdefault(self.anchors[fragment], []).append(entry)
+        end = len(self.text_parts)
+        for start in sorted(starts, reverse=True):
+            text = self._render_text(self.text_parts[start:end])
+            for entry in starts[start]:
+                entry.text = text
+            end = start
 
     def get_title(self) -> str:
         """Get the document title from <title> tag.
@@ -460,27 +489,15 @@ class _EpubContext(ZipContext):
         if manifest_elem is None:
             return
 
-        for item in manifest_elem.findall("opf:item", NS):
+        for item in manifest_elem.findall("{*}item"):
             item_id = item.get("id", "")
             href = item.get("href", "")
-            media_type = item.get("media-type", "")
             if item_id and href:
                 self._manifest[item_id] = {
                     "href": href,
-                    "media-type": media_type,
+                    "media-type": item.get("media-type", ""),
+                    "properties": item.get("properties", ""),
                 }
-
-        # Also try without namespace
-        if not self._manifest:
-            for item in manifest_elem.findall("{*}item"):
-                item_id = item.get("id", "")
-                href = item.get("href", "")
-                media_type = item.get("media-type", "")
-                if item_id and href:
-                    self._manifest[item_id] = {
-                        "href": href,
-                        "media-type": media_type,
-                    }
 
     def _parse_spine(self) -> None:
         """Parse the spine section of OPF to get reading order."""
@@ -514,9 +531,7 @@ class _EpubContext(ZipContext):
         Returns:
             Normalized package member path.
         """
-        if href.startswith("/"):
-            return href[1:]
-        return self._opf_dir + href
+        return _member_path(self._opf_dir, href)
 
     @property
     def opf_dir(self) -> str:
@@ -561,22 +576,11 @@ def _extract_chapter(
     ctx: _EpubContext,
     item_id: str,
     chapter_number: int,
-    image_counter: int,
-) -> Tuple[Optional[ContentUnit], int, List[ImageAsset]]:
-    """
-    Extract content from a single chapter (content document).
-
-    Args:
-        ctx: The EPUB context
-        item_id: Manifest item ID for this chapter
-        chapter_number: 1-based chapter number
-        image_counter: Current global image counter
-
-    Returns:
-        Tuple of (EpubChapter, updated_image_counter, list of images)
-    """
+    navigation: _Navigation,
+) -> ContentUnit | None:
+    """Extract a spine chapter and attach its text to matching navigation links."""
     if item_id not in ctx.manifest:
-        return None, image_counter, []
+        return None
 
     item = ctx.manifest[item_id]
     href = ctx.resolve_href(item["href"])
@@ -588,11 +592,20 @@ def _extract_chapter(
         or media_type.startswith("text/html")
         or href.endswith((".xhtml", ".html", ".htm"))
     ):
-        return None, image_counter, []
+        return None
 
+    parser = _parse_chapter(ctx, href)
+    if parser is None:
+        return None
+    parser._fill_sections(navigation.targets.get(href, []))
+    return _chapter_unit(parser, href, chapter_number)
+
+
+def _parse_chapter(ctx: _EpubContext, href: str) -> _XhtmlTextExtractor | None:
+    """Read one spine member, allowing later chapters to survive a broken member."""
     if not ctx.exists(href):
         logger.debug("Content document not found")
-        return None, image_counter, []
+        return None
 
     try:
         content = ctx.read_text(href)
@@ -600,7 +613,7 @@ def _extract_chapter(
         logger.warning(
             "Failed to read content document", extra={"error_type": type(e).__name__}
         )
-        return None, image_counter, []
+        return None
 
     # Parse the XHTML content
     parser = _XhtmlTextExtractor()
@@ -610,8 +623,15 @@ def _extract_chapter(
         logger.warning(
             "Failed to parse content document", extra={"error_type": type(e).__name__}
         )
-        return None, image_counter, []
+        return None
 
+    return parser
+
+
+def _chapter_unit(
+    parser: _XhtmlTextExtractor, href: str, chapter_number: int
+) -> ContentUnit:
+    """Build the chapter unit with its source title or a short first line."""
     text = parser.get_text()
     title = parser.get_title()
     tables = parser.get_tables()
@@ -621,24 +641,17 @@ def _extract_chapter(
         first_line = next(
             (line.strip() for line in text.splitlines() if line.strip()), ""
         )
-        if first_line and len(first_line) < 100:
+        if first_line and len(first_line) < _CHAPTER_TITLE_LENGTH_LIMIT:
             title = first_line
 
-    # Extract image references from this chapter
-    # (We'll collect the actual image data separately from manifest)
-    chapter_images: List[ImageAsset] = []
-
-    chapter = ContentUnit(
+    return ContentUnit(
         number=chapter_number,
         kind="chapter",
         properties={"epub.href": href},
         title=title or None,
         text=text,
-        images=chapter_images,
         tables=[Table(rows=cast(list[list[CellValue]], table)) for table in tables],
     )
-
-    return chapter, image_counter, chapter_images
 
 
 def _extract_images(ctx: _EpubContext) -> List[ImageAsset]:
@@ -676,98 +689,6 @@ def _extract_images(ctx: _EpubContext) -> List[ImageAsset]:
             )
 
     return images
-
-
-def _extract_toc(ctx: _EpubContext) -> List[Dict[str, str]]:
-    """
-    Extract table of contents from EPUB.
-
-    Tries EPUB 3 nav.xhtml first, falls back to EPUB 2 NCX.
-    """
-    toc: List[Dict[str, str]] = []
-
-    # Look for nav document in manifest (EPUB 3)
-    for item_id, item in ctx.manifest.items():
-        if item.get("media-type") == "application/xhtml+xml":
-            href = ctx.resolve_href(item["href"])
-            # Check if this is a nav document by looking at properties
-            # or by checking if it contains nav element
-            # For simplicity, we'll check common nav document names
-            if "nav" in href.lower() or "toc" in href.lower():
-                toc = _parse_nav_document(ctx, href)
-                if toc:
-                    return toc
-
-    # Fall back to NCX (EPUB 2)
-    for item_id, item in ctx.manifest.items():
-        if item.get("media-type") == "application/x-dtbncx+xml":
-            href = ctx.resolve_href(item["href"])
-            toc = _parse_ncx(ctx, href)
-            if toc:
-                return toc
-
-    return toc
-
-
-def _parse_nav_document(ctx: _EpubContext, href: str) -> List[Dict[str, str]]:
-    """Parse EPUB 3 nav document."""
-    if not ctx.exists(href):
-        return []
-
-    try:
-        content = ctx.read_text(href)
-        # Simple extraction of nav items using regex
-        # Look for <a href="...">title</a> patterns
-        toc: List[Dict[str, str]] = []
-        for match in _RE_NAV_LINK.finditer(content):
-            link_href = match.group(1)
-            title = match.group(2).strip()
-            if title:
-                toc.append({"title": title, "href": link_href})
-        return toc
-    except (KeyError, UnicodeDecodeError, OSError, ValueError) as e:
-        logger.warning(
-            "Failed to parse nav document", extra={"error_type": type(e).__name__}
-        )
-        return []
-
-
-def _parse_ncx(ctx: _EpubContext, href: str) -> List[Dict[str, str]]:
-    """Parse EPUB 2 NCX navigation document."""
-    if not ctx.exists(href):
-        return []
-
-    try:
-        root = ctx.read_xml_root(href)
-        toc: List[Dict[str, str]] = []
-
-        # Find navMap and navPoints
-        nav_map = root.find("{*}navMap")
-        if nav_map is None:
-            return []
-
-        def extract_nav_points(parent: ET.Element) -> None:
-            for nav_point in parent.findall("{*}navPoint"):
-                label_elem = nav_point.find("{*}navLabel/{*}text")
-                content_elem = nav_point.find("{*}content")
-
-                title = (
-                    (label_elem.text or "").strip() if label_elem is not None else ""
-                )
-                link_href = (
-                    content_elem.get("src", "") if content_elem is not None else ""
-                )
-
-                if title:
-                    toc.append({"title": title, "href": link_href})
-
-                extract_nav_points(nav_point)
-
-        extract_nav_points(nav_map)
-        return toc
-    except (KeyError, ET.ParseError, AttributeError, ValueError) as e:
-        logger.warning("Failed to parse NCX", extra={"error_type": type(e).__name__})
-        return []
 
 
 def _is_epub_encrypted(ctx: _EpubContext) -> bool:
@@ -852,23 +773,13 @@ def read_epub(
 
             # Extract chapters in spine order
             chapters: List[ContentUnit] = []
-            image_counter = 0
-            chapter_number = 0
-
-            for item_id in ctx.spine:
-                chapter_number += 1
-                chapter, image_counter, _ = _extract_chapter(
-                    ctx, item_id, chapter_number, image_counter
-                )
+            navigation = _extract_toc(ctx)
+            for chapter_number, item_id in enumerate(ctx.spine, start=1):
+                chapter = _extract_chapter(ctx, item_id, chapter_number, navigation)
                 if chapter is not None:
                     chapters.append(chapter)
 
-            # Extract images from manifest
             images = [] if ignore_images else _extract_images(ctx)
-
-            # Extract table of contents
-            toc = _extract_toc(ctx)
-
         finally:
             ctx.close()
 
@@ -881,11 +792,11 @@ def read_epub(
             extra={
                 "chapter_count": len(chapters),
                 "image_count": len(images),
-                "toc_entry_count": len(toc),
+                "toc_entry_count": len(navigation.links),
             },
         )
 
-        properties = {"epub.toc": toc} if toc else {}
+        properties = {"epub.toc": navigation.links} if navigation.links else {}
         # If no chapters exist, create a document unit to hold images
         units: List[ContentUnit] = chapters if chapters else []
         if not chapters and images:
@@ -893,6 +804,7 @@ def read_epub(
 
         yield ExtractedDocument(
             format="epub",
+            tables_of_contents=[navigation.table] if navigation.table.entries else [],
             source=source_metadata(path),
             metadata=metadata,
             units=units,

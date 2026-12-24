@@ -46,6 +46,17 @@ MIME_TYPE_MAPPING = {
 }
 
 
+# Keep the registered spelling for --list-formats while matching case-insensitively.
+_MIME_LOOKUP = {key.lower(): value for key, value in MIME_TYPE_MAPPING.items()}
+
+
+def _file_type_from_mime(mime_type: str | None) -> str | None:
+    """Resolve the media type independently of optional Content-Type parameters."""
+    if not mime_type:
+        return None
+    return _MIME_LOOKUP.get(mime_type.partition(";")[0].strip().lower())
+
+
 def is_supported_mime_type(mime_type: str | None) -> bool:
     """Return whether a MIME type maps to a registered extractor.
 
@@ -55,6 +66,4 @@ def is_supported_mime_type(mime_type: str | None) -> bool:
     Returns:
         True when the normalized media type is supported.
     """
-    if not mime_type:
-        return False
-    return mime_type in MIME_TYPE_MAPPING
+    return _file_type_from_mime(mime_type) is not None

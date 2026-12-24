@@ -5,7 +5,7 @@ import os
 from typing import Any, BinaryIO, Callable, Generator, cast
 
 from sharepoint2text.parsing.exceptions import ExtractionFileFormatNotSupportedError
-from sharepoint2text.parsing.mime_types import MIME_TYPE_MAPPING
+from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
 
 logger = logging.getLogger(__name__)
@@ -13,7 +13,9 @@ logger = logging.getLogger(__name__)
 _ATTACHMENT_AWARE_FILE_TYPES = frozenset({"msg", "eml", "mbox"})
 _ARCHIVE_FILE_TYPES = frozenset({"zip", "tar", "tgz", "tbz2", "txz", "7z"})
 _ATTACHMENT_OPTION_FILE_TYPES = _ATTACHMENT_AWARE_FILE_TYPES | _ARCHIVE_FILE_TYPES
-_ANNOTATION_OPTION_FILE_TYPES = frozenset({"docx", "docm", "pptx", "pptm"})
+_ANNOTATION_OPTION_FILE_TYPES = (
+    frozenset({"docx", "docm", "pptx", "pptm"}) | _ARCHIVE_FILE_TYPES
+)
 
 # Mapping from file type identifiers to allowlisted extractor keys.
 # Format: file_type -> extractor_key
@@ -273,8 +275,8 @@ def _get_extractor_for_type(
         ignore_images: If True, skip image extraction for supported formats.
         include_attachments: If False, omit email attachments, including from
             emails contained in archives.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx).
+        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
+            and PPTM text, including documents inside archives.
 
     Returns:
         Callable extractor function that accepts (binary stream, path) arguments.
@@ -374,10 +376,7 @@ def _resolve_file_type(
         return file_type
 
     mime_type, _ = mimetypes.guess_type(path_lower)
-    if mime_type is not None and mime_type in MIME_TYPE_MAPPING:
-        return MIME_TYPE_MAPPING[mime_type]
-
-    return None
+    return _file_type_from_mime(mime_type)
 
 
 def is_supported_file(path: str | os.PathLike[str]) -> bool:
@@ -405,7 +404,7 @@ def is_supported_file(path: str | os.PathLike[str]) -> bool:
         return True
 
     mime_type, _ = mimetypes.guess_type(path_lower)
-    return bool(mime_type and mime_type in MIME_TYPE_MAPPING)
+    return _file_type_from_mime(mime_type) is not None
 
 
 def _get_extractor(
@@ -429,8 +428,8 @@ def _get_extractor(
             even when extension/MIME detection does not recognize the file.
         include_attachments: If False, skip extracting/storing supported email
             attachment payloads.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx).
+        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
+            and PPTM text, including documents inside archives.
 
     Returns:
         Extractor function with signature ``(binary stream, path) -> Generator`` that

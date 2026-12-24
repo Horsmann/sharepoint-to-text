@@ -391,8 +391,8 @@ def _add_annotation_extraction_argument(group: argparse._ArgumentGroup) -> None:
         dest="extract_annotations",
         action="store_true",
         help=(
-            "Include annotations (comments) in the extracted content for "
-            "supported formats (docx, pptx)."
+            "Include comments in DOCX, DOCM, PPTX and PPTM text, "
+            "including documents inside archives."
         ),
     )
 

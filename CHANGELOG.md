@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Match MIME hints case-insensitively and ignore parameters, including for
+  DOCM, PPTM, XLSM and XLSB. Macro-enabled Word documents report `docm`.
+- Keep Excel subjects separate from descriptions, retain XLS table names
+  and leave missing author and date fields empty.
+- Honor `extract_annotations` for documents inside ZIP, TAR and 7z archives.
+- Render HTML-only email bodies as readable text while preserving the original HTML.
 - Protect input files from accidental overwrites through CLI `--output`,
   including symbolic links and hard links. Folder exports now require a
   destination outside the input folder and preserve subdirectories when
@@ -20,6 +26,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pipes so repeated letters and spaces no longer split single-column values.
 
 ### Added
+- Expose `TableOfContents` and `TocEntry` at the package root. Read EPUB 3
+  navigation and EPUB 2 NCX through `document.tables_of_contents` while
+  retaining the flat `epub.toc` links.
+- Report Excel sheet visibility and read XLSB core metadata.
 - [Extract tables from PDF pages](README.md#extract-tables-from-a-pdf)
   automatically using drawn borders or aligned text. Read rows and optional
   captions through `page.tables`, `document.iter_tables()`, or

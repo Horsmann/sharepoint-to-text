@@ -18,8 +18,9 @@ from typing import Any, Generator, cast
 
 from openpyxl import load_workbook  # type: ignore[import-untyped]
 from openpyxl.worksheet.worksheet import Worksheet  # type: ignore[import-untyped]
-from pyxlsb import open_workbook  # type: ignore[import-untyped]
+from pyxlsb import BIFF12Reader, biff12, open_workbook  # type: ignore[import-untyped]
 
+from sharepoint2text.parsing import _defused_xml as ET
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
     ExtractionFailedError,
@@ -27,8 +28,18 @@ from sharepoint2text.parsing.exceptions import (
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
+    _CP_KEYWORDS,
+    _CP_LASTMODIFIEDBY,
+    _CP_REVISION,
+    _DC_CREATOR,
+    _DC_DESCRIPTION,
+    _DC_SUBJECT,
+    _DC_TITLE,
+    _DCTERMS_CREATED,
+    _DCTERMS_MODIFIED,
     A_BLIP_XLSX,
     ANCHOR_TYPES,
+    DC_NS_B,
     EMU_PER_PIXEL,
     R_EMBED_XLSX,
     XDR_BLIPFILL,
@@ -39,11 +50,13 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
 )
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_shared import (
     OOXMLZipContext,
+    get_element_text,
     get_image_content_type,
     get_image_pixel_dimensions,
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_ooxml_encrypted
 from sharepoint2text.parsing.extractors.util.zip_bomb import validate_zip_bytesio
+from sharepoint2text.parsing.extractors.util.zip_utils import read_zip_xml_root
 from sharepoint2text.parsing.models import (
     CellValue,
     ContentUnit,
@@ -183,48 +196,49 @@ def _format_sheet_as_text(all_rows: list[list[Any]]) -> str:
 # =============================================================================
 
 
-def _extract_metadata_from_workbook(wb: Any) -> DocumentMetadata:
-    """Extract document metadata from an openpyxl workbook properties object."""
-    props = wb.properties
+def _excel_metadata(archive: zipfile.ZipFile, namespace: str) -> DocumentMetadata:
+    """Read only authored core properties, avoiding library defaults for missing fields."""
+    try:
+        root = read_zip_xml_root(archive, "docProps/core.xml")
+    except KeyError:
+        return DocumentMetadata()
+    except (ValueError, ET.ParseError) as error:
+        logger.warning(
+            "Ignoring invalid workbook metadata",
+            extra={"error_type": type(error).__name__},
+        )
+        return DocumentMetadata()
 
-    extra_properties: dict[str, JsonValue] = {}
-    if props.lastModifiedBy:
-        extra_properties["xlsx.last_modified_by"] = str(props.lastModifiedBy)
-    if props.revision:
-        extra_properties["xlsx.revision"] = str(props.revision)
-    metadata = DocumentMetadata(
-        title=props.title or None,
-        subject=props.description or None,
-        author=props.creator or None,
-        created=(
-            props.created.isoformat()
-            if isinstance(props.created, datetime.datetime)
-            else None
-        ),
-        modified=(
-            props.modified.isoformat()
-            if isinstance(props.modified, datetime.datetime)
-            else None
-        ),
+    return _core_metadata(root, namespace)
+
+
+def _core_metadata(root: ET.Element, namespace: str) -> DocumentMetadata:
+    """Map authored Excel core properties to standard and format-specific fields."""
+    properties: dict[str, JsonValue] = {}
+    for key, tag in (
+        ("description", _DC_DESCRIPTION),
+        ("last_modified_by", _CP_LASTMODIFIEDBY),
+        ("revision", _CP_REVISION),
+    ):
+        if value := get_element_text(root, tag):
+            properties[f"{namespace}.{key}"] = value
+    keywords = get_element_text(root, _CP_KEYWORDS) or ""
+    created = get_element_text(root, _DCTERMS_CREATED)
+    modified = get_element_text(root, _DCTERMS_MODIFIED)
+    return DocumentMetadata(
+        title=get_element_text(root, _DC_TITLE),
+        subject=get_element_text(root, _DC_SUBJECT),
+        author=get_element_text(root, _DC_CREATOR),
+        created=created.removesuffix("Z") if created else None,
+        modified=modified.removesuffix("Z") if modified else None,
         keywords=[
             item.strip()
-            for item in str(props.keywords or "").replace(";", ",").split(",")
+            for item in keywords.replace(";", ",").split(",")
             if item.strip()
         ],
-        language=props.language or None,
-        properties=extra_properties,
+        language=get_element_text(root, f"{DC_NS_B}language"),
+        properties=properties,
     )
-    return metadata
-
-
-def _read_metadata(file_like: io.BytesIO) -> DocumentMetadata:
-    """Extract document metadata from XLSX core properties."""
-    file_like.seek(0)
-    wb = load_workbook(file_like, read_only=True, data_only=True)
-    try:
-        return _extract_metadata_from_workbook(wb)
-    finally:
-        wb.close()
 
 
 # =============================================================================
@@ -417,6 +431,7 @@ def _read_content_from_workbook(wb: Any, sheet_names: list[str]) -> list[Content
                 number=sheet_number,
                 kind="sheet",
                 title=str(sheet_name),
+                properties={"xlsx.hidden": ws.sheet_state != "visible"},
                 text=str(sheet_name) + "\n" + text.strip(),
                 tables=[
                     Table(
@@ -453,6 +468,32 @@ def _read_xlsb_sheet(workbook: Any, sheet_index: int, sheet_name: str) -> Conten
     )
 
 
+# BrtBundleSh begins with a little-endian 32-bit sheet visibility value.
+_XLSB_VISIBILITY_BYTES = 4
+
+
+def _xlsb_visibility(archive: zipfile.ZipFile) -> list[bool]:
+    """Read the leading visibility field that pyxlsb skips in each BrtBundleSh."""
+    states: list[bool] = []
+    with archive.open("xl/workbook.bin") as stream:
+        reader = BIFF12Reader(stream)
+        while True:
+            record_id = reader.read_id()
+            if record_id is None or record_id == biff12.SHEETS_END:
+                break
+            length = reader.read_len()
+            if length is None:
+                break
+            if record_id == biff12.SHEET:
+                state = stream.read(min(length, _XLSB_VISIBILITY_BYTES))
+                if len(state) != _XLSB_VISIBILITY_BYTES:
+                    break
+                states.append(bool(int.from_bytes(state, "little")))
+                length -= len(state)
+            stream.seek(length, io.SEEK_CUR)
+    return states
+
+
 def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocument:
     """Extract row-accurate worksheet content from an XLSB workbook."""
     with tempfile.TemporaryDirectory() as temp_directory:
@@ -468,8 +509,13 @@ def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocum
                 for sheet_index, sheet_name in enumerate(sheet_names, start=1)
             ]
 
+    with zipfile.ZipFile(file_like) as archive:
+        metadata = _excel_metadata(archive, "xlsb")
+        for unit, hidden in zip(sheets, _xlsb_visibility(archive)):
+            unit.properties["xlsb.hidden"] = hidden
     return ExtractedDocument(
         format="xlsb",
+        metadata=metadata,
         source=source_metadata(path),
         units=sheets,
     )
@@ -522,9 +568,11 @@ def read_xlsx(
         validate_zip_bytesio(file_like, source="read_xlsx")
 
         file_like.seek(0)
+        with zipfile.ZipFile(file_like) as archive:
+            metadata = _excel_metadata(archive, "xlsx")
+        file_like.seek(0)
         wb = load_workbook(file_like, read_only=True, data_only=True)
         try:
-            metadata = _extract_metadata_from_workbook(wb)
             sheet_names = list(wb.sheetnames)
             sheets = _read_content_from_workbook(wb, sheet_names)
         finally:

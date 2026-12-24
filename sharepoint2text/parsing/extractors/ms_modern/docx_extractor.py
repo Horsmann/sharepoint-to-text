@@ -1194,7 +1194,11 @@ def read_docx(
                 properties["document.full_text"] = body_analysis.full_text
 
             yield ExtractedDocument(
-                format="docx",
+                format=(
+                    "docm"
+                    if path and path.lower().endswith((".docm", ".dotm"))
+                    else "docx"
+                ),
                 tables_of_contents=_tables_of_contents_with_text(ctx, paragraphs),
                 source=source_metadata(path),
                 metadata=metadata,

@@ -224,6 +224,7 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
                     number=sheet_number,
                     kind="sheet",
                     title=sheet.name,
+                    properties={"xls.hidden": bool(sheet.visibility)},
                 )
             )
             continue
@@ -259,8 +260,14 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
                 number=sheet_number,
                 kind="sheet",
                 title=sheet.name,
+                properties={"xls.hidden": bool(sheet.visibility)},
                 text=_format_sheet_as_text(headers, text_rows).strip(),
-                tables=[Table(rows=[cast(list[CellValue], headers), *data_rows])],
+                tables=[
+                    Table(
+                        rows=[cast(list[CellValue], headers), *data_rows],
+                        name=sheet.name,
+                    )
+                ],
             )
         )
 
