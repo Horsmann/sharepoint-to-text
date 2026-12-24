@@ -893,10 +893,9 @@ def test_docx_toc_parsing() -> None:
     tc.assertEqual("1", result.toc[0].level)
     tc.assertEqual("5", result.toc[0].page)
     tc.assertEqual(
-        """
-    1. Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren
+        """1. Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren
 
-    1.1. Lufthygiene
+1.1. Lufthygiene
 Mehrmals täglich sollte eine Stoßlüftung bzw. Querlüftung durch vollständig geöffnete Fenster über mehrere Minuten vorgenommen werden. Das Umweltbundesamt (UBA) empfiehlt ein 20-minütiges Intervall. [1]
 
 1.2. Reinigung der Flächen, Gegenstände und Fußböden

@@ -87,3 +87,46 @@ def test_independent_toc_fields() -> None:
     first, second = document.toc
     assert (first.level, first.name, first.page) == ("١", "تمهيد", "")
     assert (second.level, second.name, second.page) == ("", "内容", "１２")
+
+
+def test_toc_section_text() -> None:
+    """Include nested headings and tables up to the next peer heading."""
+    document = _document(
+        """
+        <w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>TOC</w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:tab/>
+        <w:t>Start</w:t><w:tab/><w:t>2</w:t></w:r></w:p>
+        <w:p><w:r><w:t>1.1</w:t><w:tab/><w:t>Detail</w:t><w:tab/><w:t>2</w:t></w:r></w:p>
+        <w:p><w:r><w:t>2</w:t><w:tab/><w:t>End</w:t><w:tab/><w:t>3</w:t>
+        <w:fldChar w:fldCharType="end"/></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Start</w:t></w:r></w:p>
+        <w:p/>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Detail</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Some text</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        <w:p/>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>End</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Last</w:t></w:r></w:p>
+        """
+    )
+    first, last = document.toc
+    assert first.text == "1. Start\n\n1.1. Detail\nSome\u00a0text\nCell"
+    assert first.sections[0].text == "1.1. Detail\nSome\u00a0text\nCell"
+    assert last.text == "2. End\nLast"
+    assert document_from_dict(document_to_dict(document)).toc == document.toc
+
+
+def test_toc_bookmarked_custom_heading() -> None:
+    """Match a bookmarked custom heading while ignoring earlier prose."""
+    document = _document(
+        """
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Appendix</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:t>Appendix</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Custom"/></w:pPr>
+        <w:bookmarkStart w:id="1" w:name="_Toc123"/><w:r><w:t>Appendix</w:t></w:r>
+        <w:bookmarkEnd w:id="1"/></w:p>
+        <w:p><w:r><w:t>Notes</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Other</w:t></w:r></w:p>
+        """
+    )
+    assert document.toc[0].text == "Appendix\nNotes"
