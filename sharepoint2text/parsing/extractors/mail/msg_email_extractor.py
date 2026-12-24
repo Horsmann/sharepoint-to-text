@@ -108,10 +108,6 @@ from msg_parser import MsOxMessage  # type: ignore[import-untyped]
 from olefile import OleFileIO  # type: ignore[import-untyped]
 
 from sharepoint2text.parsing.exceptions import ExtractionError, ExtractionFailedError
-from sharepoint2text.parsing.extractors.html_extractor import (
-    _HtmlTextExtractor,
-    _HtmlTreeBuilder,
-)
 from sharepoint2text.parsing.extractors.mail._model import Address, build_email_document
 from sharepoint2text.parsing.mime_types import is_supported_mime_type
 from sharepoint2text.parsing.models import Attachment, ExtractedDocument
@@ -119,7 +115,7 @@ from sharepoint2text.parsing.models import Attachment, ExtractedDocument
 logger = logging.getLogger(__name__)
 
 _HTML_HINT_RE = re.compile(
-    r"<(html|head|body|p|div|br|span|table|tr|td|style|script)(\\s|>)",
+    r"<(html|head|body|p|div|br|span|table|tr|td|style|script)(\s|>)",
     re.IGNORECASE,
 )
 
@@ -131,22 +127,6 @@ def _looks_like_html(text: str) -> bool:
     if lowered.startswith("<!doctype") or "<html" in lowered or "<body" in lowered:
         return True
     return _HTML_HINT_RE.search(text) is not None
-
-
-def _html_to_text(html_text: str) -> str:
-    try:
-        parser = _HtmlTreeBuilder()
-        parser.feed(html_text)
-        root = parser.get_tree()
-        extractor = _HtmlTextExtractor(root)
-        text = extractor.extract()
-        text = text.replace("\u200b", "").replace("\ufeff", "")
-        return text.strip()
-    except (ValueError, RecursionError) as exc:
-        logger.warning(
-            "Keeping unparsed MSG HTML", extra={"error_type": type(exc).__name__}
-        )
-        return html_text.strip()
 
 
 def _read_ole_string(ole: OleFileIO, storage: str, stream_name: str) -> str:
@@ -420,7 +400,7 @@ def read_msg_format_mail(
         - Sender is extracted via sender property and parsed as recipient list
         - To, Cc, Bcc fields may be strings or lists depending on msg_parser version
         - reply_to is normalized to List[EmailAddress]
-        - body_plain is plain text; HTML is converted when detected
+        - HTML messages retain the raw body and expose readable unit text
         - Attachments are returned as EmailAttachment dataclasses
         - For HTML body, additional extraction from RTF may be needed
 
@@ -464,7 +444,7 @@ def read_msg_format_mail(
 
         raw_body = msg.body or ""
         if _looks_like_html(raw_body):
-            body_plain = _html_to_text(raw_body)
+            body_plain = ""
             body_html = raw_body
         else:
             body_plain = raw_body

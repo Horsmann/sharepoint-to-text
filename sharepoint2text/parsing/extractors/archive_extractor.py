@@ -212,6 +212,7 @@ def _get_file_extractor_cached(
     filename: str,
     ignore_images: bool,
     include_attachments: bool,
+    extract_annotations: bool,
 ) -> Callable[..., Any]:
     """Cached version of extractor retrieval."""
     _, _get_extractor = _get_router_functions()
@@ -219,6 +220,7 @@ def _get_file_extractor_cached(
         filename,
         ignore_images=ignore_images,
         include_attachments=include_attachments,
+        extract_annotations=extract_annotations,
     )
     return extractor
 
@@ -385,6 +387,7 @@ def _process_archive_entry(
     basename: str,
     ignore_images: bool = False,
     include_attachments: bool = True,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Process a single archive entry with optimized memory usage.
@@ -396,6 +399,7 @@ def _process_archive_entry(
         basename: Base filename for extractor selection
         ignore_images: If True, skip image extraction.
         include_attachments: If False, omit attachments from archived emails.
+        extract_annotations: Include comments in text from supported members.
 
     Yields:
         Canonical extracted documents.
@@ -409,6 +413,7 @@ def _process_archive_entry(
             basename,
             ignore_images,
             include_attachments,
+            extract_annotations,
         )
 
         file_like.seek(0)
@@ -459,6 +464,7 @@ def _extract_from_zip_optimized(
     *,
     ignore_images: bool = False,
     include_attachments: bool = True,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Optimized ZIP extraction with single-pass processing.
@@ -468,6 +474,7 @@ def _extract_from_zip_optimized(
         archive_path: Optional path to the archive file for metadata.
         ignore_images: If True, skip image extraction.
         include_attachments: If False, omit attachments from archived emails.
+        extract_annotations: Include comments in text from supported members.
 
     Yields:
         Canonical documents for each supported file in the archive.
@@ -516,6 +523,7 @@ def _extract_from_zip_optimized(
                                 basename,
                                 ignore_images=ignore_images,
                                 include_attachments=include_attachments,
+                                extract_annotations=extract_annotations,
                             )
 
                 except RuntimeError as e:
@@ -538,6 +546,7 @@ def _extract_from_tar_optimized(
     *,
     ignore_images: bool = False,
     include_attachments: bool = True,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Optimized TAR extraction with streaming support.
@@ -548,6 +557,7 @@ def _extract_from_tar_optimized(
         mode: TAR open mode (r:* for auto-detect compression).
         ignore_images: If True, skip image extraction.
         include_attachments: If False, omit attachments from archived emails.
+        extract_annotations: Include comments in text from supported members.
 
     Yields:
         Canonical documents for each supported file in the archive.
@@ -611,6 +621,7 @@ def _extract_from_tar_optimized(
                                 basename,
                                 ignore_images=ignore_images,
                                 include_attachments=include_attachments,
+                                extract_annotations=extract_annotations,
                             )
 
                 except (tarfile.TarError, OSError, ExtractionError) as e:
@@ -630,6 +641,7 @@ def _extract_from_7z_optimized(
     *,
     ignore_images: bool = False,
     include_attachments: bool = True,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Optimized 7z extraction with file size limits.
@@ -639,6 +651,7 @@ def _extract_from_7z_optimized(
         archive_path: Optional path to the archive file for metadata.
         ignore_images: If True, skip image extraction.
         include_attachments: If False, omit attachments from archived emails.
+        extract_annotations: Include comments in text from supported members.
 
     Yields:
         Canonical documents for each supported file in the archive.
@@ -734,6 +747,7 @@ def _extract_from_7z_optimized(
                     archive_path,
                     ignore_images=ignore_images,
                     include_attachments=include_attachments,
+                    extract_annotations=extract_annotations,
                 )
 
     except Bad7zFile as e:
@@ -747,6 +761,7 @@ def _process_7z_files_sequential(
     *,
     ignore_images: bool = False,
     include_attachments: bool = True,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """Process extracted 7z members sequentially.
 
@@ -756,6 +771,7 @@ def _process_7z_files_sequential(
         archive_path: Optional path to the source archive.
         ignore_images: If True, skip image extraction.
         include_attachments: If False, omit attachments from archived emails.
+        extract_annotations: Include comments in text from supported members.
 
     Yields:
         Extraction records produced from supported 7z members.
@@ -789,6 +805,7 @@ def _process_7z_files_sequential(
                     basename,
                     ignore_images=ignore_images,
                     include_attachments=include_attachments,
+                    extract_annotations=extract_annotations,
                 )
 
         except (FileNotFoundError, PermissionError, OSError, ExtractionError) as e:
@@ -804,6 +821,7 @@ def read_archive(
     *,
     ignore_images: bool = False,
     include_attachments: bool = True,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Optimized entry point for archive extraction.
@@ -816,6 +834,7 @@ def read_archive(
         path: Optional filesystem path to the source archive.
         ignore_images: If True, skip image extraction from archive members.
         include_attachments: If False, omit attachments from archived emails.
+        extract_annotations: Include comments in text from supported members.
 
     Yields:
         Canonical extraction results for each supported file.
@@ -850,6 +869,7 @@ def read_archive(
                 path,
                 ignore_images=ignore_images,
                 include_attachments=include_attachments,
+                extract_annotations=extract_annotations,
             )
         elif archive_type == "7z":
             yield from _extract_from_7z_optimized(
@@ -857,6 +877,7 @@ def read_archive(
                 path,
                 ignore_images=ignore_images,
                 include_attachments=include_attachments,
+                extract_annotations=extract_annotations,
             )
         elif archive_type in ("tar", "tar.gz", "tar.bz2", "tar.xz"):
             yield from _extract_from_tar_optimized(
@@ -865,6 +886,7 @@ def read_archive(
                 f"r:{archive_type.split('.')[-1]}",
                 ignore_images=ignore_images,
                 include_attachments=include_attachments,
+                extract_annotations=extract_annotations,
             )
         else:
             raise ExtractionFailedError(f"Unsupported archive type: {archive_type}")

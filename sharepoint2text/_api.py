@@ -27,7 +27,7 @@ from sharepoint2text.parsing.extractors.util.zip_bomb import (
     _validate_zip_bomb_limits,
     _zip_bomb_limits_scope,
 )
-from sharepoint2text.parsing.mime_types import MIME_TYPE_MAPPING
+from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.parsing.router import (
     ExtractorFunction,
@@ -270,8 +270,8 @@ def read_many(
         force_plain_text: If True, treat selected files as plain text, including
             files with unknown extensions in ``extract_all_supported`` mode.
         include_attachments: If False, skip email attachment extraction.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx). When enabled,
+        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
+            and PPTM text, including documents inside archives. When enabled,
             ``full_text`` equals the concatenated unit texts.
         recursive: If True, traverse subdirectories recursively. Default is True.
         on_file_result: Optional callback invoked once after each selected file
@@ -562,8 +562,8 @@ def read_file(
                       Useful for unknown or custom plain-text file formats.
         include_attachments: If False, skip extracting/storing email attachment
                       payloads for email file formats.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx). When enabled,
+        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
+            and PPTM text, including documents inside archives. When enabled,
             ``full_text`` equals the concatenated unit texts.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
@@ -697,8 +697,8 @@ def read_bytes(
                       Useful for unknown or custom plain-text file formats.
         include_attachments: If False, skip extracting/storing email attachment
             payloads for email file formats.
-        extract_annotations: If True, include annotations (comments) in the
-            document text for supported formats (docx, pptx). When enabled,
+        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
+            and PPTM text, including documents inside archives. When enabled,
             ``full_text`` equals the concatenated unit texts.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
@@ -834,7 +834,7 @@ def _plan_for_mime_type(
     extract_annotations: bool = False,
 ) -> _InMemoryExtractionPlan:
     """Build an in-memory extraction plan from a MIME type hint."""
-    resolved_file_type = MIME_TYPE_MAPPING.get(mime_type)
+    resolved_file_type = _file_type_from_mime(mime_type)
     if resolved_file_type is None:
         if extension_error is not None:
             raise extension_error

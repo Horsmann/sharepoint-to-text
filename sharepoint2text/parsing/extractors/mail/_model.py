@@ -2,7 +2,13 @@
 
 from __future__ import annotations
 
+import logging
+
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.html_extractor import (
+    _HtmlTextExtractor,
+    _HtmlTreeBuilder,
+)
 from sharepoint2text.parsing.models import (
     Attachment,
     ContentUnit,
@@ -11,7 +17,32 @@ from sharepoint2text.parsing.models import (
     JsonValue,
 )
 
+logger = logging.getLogger(__name__)
 Address = tuple[str, str]
+
+
+def _visible_text(text: str) -> str:
+    """Remove zero-width spaces and byte-order marks from rendered mail bodies."""
+    return text.replace("\u200b", "").replace("\ufeff", "").strip()
+
+
+def _html_to_text(html_text: str) -> str:
+    """Render already decoded HTML without reinterpreting its declared charset."""
+    if not html_text:
+        return ""
+    try:
+        parser = _HtmlTreeBuilder()
+        parser.feed(html_text)
+        parser.close()
+        root = parser.get_tree()
+        extractor = _HtmlTextExtractor(root)
+        return _visible_text(extractor.extract())
+    except (ValueError, RecursionError) as exc:
+        logger.warning(
+            "Unable to render HTML message body",
+            extra={"error_type": type(exc).__name__},
+        )
+        return ""
 
 
 def address_value(address: Address) -> dict[str, JsonValue]:
@@ -87,8 +118,9 @@ def build_email_document(
     if body_html:
         properties[f"{source_format}.body_html"] = body_html
 
-    body = body_plain.strip() or body_html
-    body_type = "plain" if body_plain.strip() else "html" if body_html else "empty"
+    plain = _visible_text(body_plain)
+    body = plain or _html_to_text(body_html)
+    body_type = "plain" if plain else "html" if body_html else "empty"
     author = sender[1] or sender[0] or None
     return ExtractedDocument(
         format=source_format,

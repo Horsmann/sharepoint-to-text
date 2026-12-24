@@ -5,14 +5,14 @@ Every row below produces `ExtractedDocument`; differences are represented by
 
 | Format family | Example extensions | Typical documents yielded | Unit shape | Notes |
 |---|---|---:|---|---|
-| Word-like documents | `.docx`, `.doc`, `.odt`, `.rtf`, `.txt`, `.md`, `.json` | 1 | Document or section units | Page boundaries are generally unavailable |
+| Word-like documents | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf`, `.txt`, `.md`, `.json` | 1 | Document or section units | Macro-enabled Word documents report `format="docm"` |
 | Spreadsheets | `.xlsx`, `.xls`, `.xlsb`, `.xlsm`, `.ods` | 1 | One `sheet` unit per sheet | Sheet names use `unit.title` |
 | Presentations | `.pptx`, `.ppt`, `.pptm`, `.odp` | 1 | One `slide` unit per slide | Notes may be included when supported |
 | PDF | `.pdf` | 1 | One `page` unit per page | [Ruled and borderless tables](../README.md#extract-tables-from-a-pdf) from positioned text, no OCR |
 | Email | `.eml`, `.msg` | 1 | One `message` unit | Attachment records use `document.attachments` |
 | Mailbox | `.mbox` | Many | One `message` unit per yielded document | Iterate the result generator |
 | HTML-like | `.html`, `.htm`, `.mhtml`, `.mht` | 1 | Usually one document unit | HTML [tables](../README.md#extracted-tables) retain captions and nested tables appear separately |
-| Ebook | `.epub` | 1 | `chapter` units | Reading order follows the source spine |
+| Ebook | `.epub` | 1 | `chapter` units | Reading order follows the spine. EPUB 3 navigation and EPUB 2 NCX populate `tables_of_contents` |
 | Archives | `.zip`, `.tar`, `.7z`, `.tgz`, `.tbz2`, `.txz` | Many | Depends on member format | Nested archives are skipped |
 
 ## Common Operations
@@ -38,8 +38,9 @@ to traverse all records across all units in document order.
 
 ## Tables of Contents
 
-DOCX and ODT expose generated tables of contents and PDF exposes its bookmark
-outline through [`document.tables_of_contents`](../README.md#navigate-by-table-of-contents).
+DOCX and ODT expose generated tables of contents, PDF exposes its bookmark
+outline and EPUB exposes authored navigation through
+[`document.tables_of_contents`](../README.md#navigate-by-table-of-contents).
 Manually typed contents lists alone produce no entries. Use `document.iter_tables()`
 for tables of rows and cells.
 

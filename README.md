@@ -54,6 +54,8 @@ print(document.full_text)
 ```
 
 `read_bytes` accepts either an `extension` or a `mime_type` routing hint.
+A supported extension takes precedence. MIME matching ignores case and
+parameters, so `Text/Plain; charset=UTF-8` routes like `text/plain`.
 
 ### Read a folder
 
@@ -161,6 +163,7 @@ It won't build a table from headings alone.
 | DOCX (Word) | Apply heading styles, insert an automatic table of contents, then update the entire table and save. The extractor reads the saved Word `TOC` field, including its last saved page labels. |
 | ODT (LibreOffice Writer) | Apply heading styles and insert a table of contents using Writer's index tools. Keep the links to bookmarked headings so the extractor can determine nesting and find section text. Update the index and save. |
 | PDF | Export headings as PDF bookmarks (the document outline). Check that chapters appear in the PDF viewer's bookmarks pane. A visible contents page alone is insufficient. |
+| EPUB | Include an EPUB 3 navigation document or an EPUB 2 NCX file. Link entries to spine chapters or to anchors within them. |
 
 For example, list the chapters and their immediate subsections, then read
 the first subsection of a chapter called “Methods” if it has one:
@@ -190,6 +193,13 @@ parent and child text can duplicate passages. In ODT, each entry contains
 only its own body text. An entry can have empty `text` if its heading or
 destination cannot be matched. The `footnote` list can include notes from
 subsections in ODT and tagged notes in PDF.
+
+EPUB entries include text from the linked destination up to the next
+linked destination in the same chapter or the end of that chapter.
+Unlinked group headings and unresolved targets have empty text. The flat
+list of titles and links remains available in `document.properties["epub.toc"]`
+when the book has navigation links. You can import `TableOfContents` and
+`TocEntry` directly from `sharepoint2text`.
 
 ### Read images or skip their extraction
 
@@ -255,9 +265,15 @@ Fields are accessed directly. For example, use `unit.text`, `unit.images`, and
 iterate over all records across all units in document order. A document without a
 structural unit receives one default unit with `kind="document"`.
 
-Format-specific scalar details live in namespaced `properties` dictionaries,
-such as `unit.properties["xlsx.hidden"]`. Parser trees and mutable parser state
-are not part of the public model.
+Format-specific details live in namespaced `properties` dictionaries.
+Excel sheets retain their names in `unit.title` and `table.name`. Hidden
+and very hidden sheets remain in the output. Check `unit.properties["xlsx.hidden"]`
+for XLSX and XLSM, `"xlsb.hidden"` for XLSB, or `"xls.hidden"` for XLS.
+The workbook subject is in `metadata.subject`. A separate description, when
+present, is in `metadata.properties["xlsx.description"]` or `"xlsb.description"`.
+
+Set `extract_annotations=True` to include Word and PowerPoint comments in
+the extracted text, including for supported documents inside archives.
 
 ### Extracted tables
 
@@ -542,7 +558,14 @@ Binary payload size is unlimited by default so complete serialized extraction
 results can be restored. When decoding untrusted input, pass `max_binary_bytes`
 to impose a cumulative allocation boundary.
 
-## Attachments
+## Email bodies and attachments
+
+Email text uses the plain-text alternative when available. For HTML-only
+messages the extractor renders readable text and retains the original
+HTML in `document.properties` under `eml.body_html`, `msg.body_html` or
+`mbox.body_html`.
+
+### Attachments
 
 Email attachment records and their immutable byte payloads are available
 through `document.attachments`:

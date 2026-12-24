@@ -227,7 +227,7 @@ a malicious archive to exhaust memory or disk resources.
 | `--include-binary` | `-i` | Encode image and attachment payloads as base64 |
 | `--no-images` | | Skip image extraction entirely |
 | `--no-attachments` | `-n` | Omit email attachment records and payloads |
-| `--extract-annotations` | `-a` | Include annotations (comments) for supported formats |
+| `--extract-annotations` | `-a` | Include comments in DOCX, DOCM, PPTX and PPTM text, including inside archives |
 | `--force-plain-text` | | Treat input as plain text regardless of detection |
 | `--max-file-size-mb N` | `-m` | Maximum input size; default 100, zero disables |
 | `--zip-bomb-limit-multiplier N` | `--zblm` | Multiply all ZIP-bomb limits by 2..10; `none` disables |
