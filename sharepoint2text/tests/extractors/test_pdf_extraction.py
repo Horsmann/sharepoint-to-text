@@ -15,8 +15,10 @@ from pypdf.generic import (
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
-from sharepoint2text.parsing.extractors.pdf.pdf_extractor import read_pdf
-from sharepoint2text.parsing.extractors.pdf.pdf_toc import extract_tables_of_contents
+from sharepoint2text.parsing.extractors.pdf.pdf_extractor import (
+    extract_tables_of_contents,
+    read_pdf,
+)
 from sharepoint2text.parsing.models import (
     ContentUnit,
     ExtractedDocument,

@@ -106,12 +106,22 @@ Maintenance Notes
 import io
 import logging
 import re
+from collections import defaultdict
+from collections.abc import Iterator, Sequence
 from copy import copy
+from dataclasses import dataclass, field
 from typing import Any, Generator, Optional
 
 from pypdf import PageObject, PdfReader
 from pypdf.errors import DependencyError, LimitReachedError, PyPdfError
-from pypdf.generic import ContentStream, NameObject, create_string_object
+from pypdf.generic import (
+    ContentStream,
+    Destination,
+    DictionaryObject,
+    IndirectObject,
+    NameObject,
+    create_string_object,
+)
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
@@ -120,8 +130,6 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileTooLargeError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
-from sharepoint2text.parsing.extractors.pdf.pdf_notes import _NoteIndex
-from sharepoint2text.parsing.extractors.pdf.pdf_toc import extract_tables_of_contents
 from sharepoint2text.parsing.extractors.pdf.tables.pdf_layout import FontCache
 from sharepoint2text.parsing.extractors.pdf.tables.table_extractor import (
     extract_page_tables,
@@ -132,6 +140,8 @@ from sharepoint2text.parsing.models import (
     ExtractedDocument,
     ImageAsset,
     JsonValue,
+    TableOfContents,
+    TocEntry,
 )
 
 logger = logging.getLogger(__name__)
@@ -176,6 +186,463 @@ FILTER_TO_CONTENT_TYPE: dict[str, str] = {
 }
 
 _AES_FALLBACK_IMAGE_SKIP_THRESHOLD_BYTES = 10 * 1024 * 1024
+
+
+# =============================================================================
+# Tagged PDF footnotes
+# =============================================================================
+
+_TEXT_OPERATORS = {b"Tj", b"TJ", b"'", b'"'}
+
+
+def _marked_notes(root: DictionaryObject) -> Iterator[tuple[int, int, int]]:
+    """Yield page, note and marked-content IDs, inheriting roles through descendants."""
+    role_map = root["/RoleMap"] if "/RoleMap" in root else None
+    roles = role_map if isinstance(role_map, DictionaryObject) else DictionaryObject()
+    stack: list[tuple[Any, int | None, int | None]] = [(root, None, None)]
+    seen: set[int] = set()
+    while stack:
+        item, page, note = stack.pop()
+        if isinstance(item, IndirectObject):
+            if item.idnum in seen:
+                continue
+            seen.add(item.idnum)
+            item = item.get_object()
+        if isinstance(item, list):
+            stack.extend((child, page, note) for child in reversed(item))
+            continue
+        if isinstance(item, DictionaryObject):
+            if "/Pg" in item:
+                reference = item.raw_get("/Pg")
+                if isinstance(reference, IndirectObject):
+                    page = reference.idnum
+            role = item.get("/S")
+            if roles.get(role, role) in ("/Note", "/FENote"):
+                note = id(item)
+            if "/K" in item:
+                stack.append((item.raw_get("/K"), page, note))
+            item = item.get("/MCID")
+        if note is not None and page is not None and isinstance(item, int):
+            yield page, note, item
+
+
+def _note_ranges(
+    stream: ContentStream, owners: dict[int, int]
+) -> Iterator[tuple[int, int]]:
+    """Locate consecutive text drawing operations owned by the same note."""
+    stack: list[int | None] = [None]
+    previous = None
+    start = end = 0
+    for index, (args, operator) in enumerate(stream.operations):
+        if operator == b"BDC":
+            props = args[1] if len(args) > 1 else None
+            marked_id = props.get("/MCID") if isinstance(props, dict) else None
+            stack.append(
+                owners.get(marked_id, stack[-1])
+                if isinstance(marked_id, int)
+                else stack[-1]
+            )
+        elif operator == b"BMC":
+            stack.append(stack[-1])
+        elif operator == b"EMC" and len(stack) > 1:
+            stack.pop()
+        if operator not in _TEXT_OPERATORS:
+            continue
+        if previous != stack[-1]:
+            if previous is not None:
+                yield start, end
+            start = index
+            previous = stack[-1]
+        end = index + 1
+    if previous is not None:
+        yield start, end
+
+
+def _prefix(page: PageObject, stream: ContentStream, stop: int) -> str:
+    """Decode up to an operator boundary using the page's fonts and spacing."""
+    selected = copy(page)
+    filtered = ContentStream(None, page.pdf)
+    filtered.operations = stream.operations[:stop]
+    selected[NameObject("/Contents")] = filtered
+    text: str = selected.extract_text()
+    return text
+
+
+_Span = tuple[int, int, str]
+_NOTE_ERRORS = (PyPdfError, ValueError, TypeError, KeyError, IndexError)
+
+
+@dataclass
+class _TextBoundaries:
+    """Track only confirmed text boundaries on pages with tagged notes."""
+
+    parts: list[str] = field(default_factory=list)
+    positions: dict[int, int] = field(default_factory=dict)
+    length: int = 0
+    flushed_length: int = 0
+    index: int = 0
+    pending: int | None = None
+    nested: bool = False
+
+    def _text(self, text: str, *args: Any) -> None:
+        """Count characters exactly as pypdf emits them."""
+        self.parts.append(text)
+        self.length += len(text)
+
+    def _after(self, operator: bytes, *args: Any) -> None:
+        """Record offsets only when no text remains buffered between operators."""
+        if operator == b"Do":
+            # Visitors can descend into forms with their own operator numbering.
+            self.nested = True
+        elif operator in _TEXT_OPERATORS:
+            if self.pending is None:
+                self.positions[self.index] = self.flushed_length
+            self.pending = self.index + 1
+        elif operator in (b"BT", b"ET", b"Tf", b"cm"):
+            if self.pending is not None:
+                self.positions[self.pending] = self.length
+                self.pending = None
+            self.flushed_length = self.length
+        self.index += 1
+
+    def _verified(self, text: str, stream: ContentStream) -> dict[int, int]:
+        """Discard uncertain offsets, including nested or incomplete visitor output."""
+        if (
+            self.nested
+            or self.index != len(stream.operations)
+            or "".join(self.parts) != text
+        ):
+            return {}
+        return self.positions
+
+
+def _page_spans(
+    page: PageObject,
+    stream: ContentStream,
+    owners: dict[int, int],
+    text: str,
+    positions: dict[int, int],
+) -> Iterator[_Span]:
+    """Decode prefixes only at boundaries inside an unflushed text run."""
+    for start, end in _note_ranges(stream, owners):
+        left = positions.get(start)
+        right = positions.get(end)
+        if left is None or right is None:
+            before = _prefix(page, stream, start)
+            through = _prefix(page, stream, end)
+            if not through.startswith(before) or not text.startswith(through):
+                continue
+            left, right = len(before), len(through)
+        value = text[left:right].strip()
+        if value:
+            yield left, right, value
+
+
+class _NoteIndex:
+    """Keep note owners and page-relative spans without retaining parsed streams."""
+
+    def __init__(self, reader: PdfReader, *, require_outline: bool = True) -> None:
+        """Skip the structure tree when no outline needs section text."""
+        self.owners: dict[int, dict[int, int]] = defaultdict(dict)
+        self.pages: dict[int, list[_Span]] = {}
+        try:
+            if (
+                require_outline and "/Outlines" not in reader.root_object
+            ) or "/StructTreeRoot" not in reader.root_object:
+                return
+            root = reader.root_object["/StructTreeRoot"]
+            if isinstance(root, DictionaryObject):
+                for page_id, note, marked_id in _marked_notes(root):
+                    self.owners[page_id][marked_id] = note
+        except LimitReachedError:
+            raise
+        except _NOTE_ERRORS as exc:
+            self._discard(exc)
+
+    def _discard(self, exc: Exception) -> None:
+        """Drop partial results if the PDF note structure is unreadable."""
+        self.owners.clear()
+        self.pages.clear()
+        logger.warning(
+            "Cannot read PDF notes", extra={"error_type": type(exc).__name__}
+        )
+
+    def _read_text(self, page: PageObject, stream: ContentStream, page_num: int) -> str:
+        """Collect note offsets during normal text extraction on tagged pages."""
+        reference = page.indirect_reference
+        if reference is None or reference.idnum not in self.owners:
+            return page.extract_text() or ""
+        boundaries = _TextBoundaries()
+        text = (
+            page.extract_text(
+                visitor_text=boundaries._text, visitor_operand_after=boundaries._after
+            )
+            or ""
+        )
+        try:
+            self.pages[page_num - 1] = list(
+                _page_spans(
+                    page,
+                    stream,
+                    self.owners[reference.idnum],
+                    text,
+                    boundaries._verified(text, stream),
+                )
+            )
+        except LimitReachedError:
+            raise
+        except _NOTE_ERRORS as exc:
+            self._discard(exc)
+        return text
+
+    def _joined(self, offsets: list[int]) -> list[_Span]:
+        """Translate page-relative positions to offsets in joined page text."""
+        return sorted(
+            (offsets[index] + start, offsets[index] + end, value)
+            for index, spans in self.pages.items()
+            for start, end, value in spans
+        )
+
+
+def split_notes(
+    reader: PdfReader, units: list[ContentUnit], offsets: list[int]
+) -> list[tuple[int, int, str]]:
+    """Locate tagged notes in the joined page text.
+
+    Args:
+        reader: Open PDF reader.
+        units: Original page units in file order.
+        offsets: Character offsets of those units in the joined text.
+
+    Returns:
+        Ordered start and end offsets with the decoded text of each note.
+
+    Raises:
+        LimitReachedError: If pypdf reaches a configured resource limit.
+
+    Example:
+        >>> split_notes(reader, units, offsets)  # doctest: +SKIP
+    """
+    try:
+        notes = _NoteIndex(reader, require_outline=False)
+        for index, page in enumerate(reader.pages):
+            reference = page.indirect_reference
+            if reference is None or reference.idnum not in notes.owners:
+                continue
+            stream = ContentStream(page.get_contents(), reader, "bytes")
+            notes.pages[index] = list(
+                _page_spans(
+                    page,
+                    stream,
+                    notes.owners[reference.idnum],
+                    units[index].text,
+                    {},
+                )
+            )
+        return notes._joined(offsets)
+    except LimitReachedError:
+        raise
+    except _NOTE_ERRORS as exc:
+        logger.warning(
+            "Cannot read PDF notes", extra={"error_type": type(exc).__name__}
+        )
+        return []
+
+
+# =============================================================================
+# Bookmarks and tables of contents
+# =============================================================================
+
+_WORD_WRAP = re.compile(r"(?<=\w)[-\u00ad]\r?\n(?=\w)")
+_NUMBERED_TITLE = re.compile(r"^(\d+(?:\.\d+)*)\.?\s+(.+)$")
+
+
+@dataclass
+class _Bookmark:
+    """Keep the physical destination separate from the displayed page label."""
+
+    entry: TocEntry
+    page: int | None
+    depth: int
+
+
+def _destinations(
+    outline: Sequence[object], depth: int = 0
+) -> Iterator[tuple[int, Destination]]:
+    """Walk pypdf's alternating bookmarks and lists of children in reading order."""
+    for item in outline:
+        if isinstance(item, list):
+            yield from _destinations(item, depth + 1)
+        elif isinstance(item, Destination):
+            yield depth, item
+
+
+def _bookmarks(reader: PdfReader) -> list[_Bookmark]:
+    """Build the hierarchy while retaining the flat order for section boundaries."""
+    outline = reader.outline
+    if not outline:
+        return []
+    labels = reader.page_labels
+    bookmarks: list[_Bookmark] = []
+    parents: list[TocEntry] = []
+    for depth, destination in _destinations(outline):
+        title = " ".join((destination.title or "").replace("\x07", "").split())
+        match = _NUMBERED_TITLE.match(title)
+        level, name = match.groups() if match else ("", title)
+        page = reader.get_destination_page_number(destination)
+        if page is not None and not 0 <= page < len(labels):
+            page = None
+        entry = TocEntry(
+            name=name, level=level, start_page=labels[page] if page is not None else ""
+        )
+        del parents[depth:]
+        if parents:
+            parents[-1].sections.append(entry)
+        bookmarks.append(_Bookmark(entry, page, len(parents)))
+        parents.append(entry)
+    return bookmarks
+
+
+def _compact(text: str) -> str:
+    """Ignore line wraps, dot leaders and discretionary hyphens when matching rows."""
+    return re.sub(r"[\s.\u00ad…]+", "", text).casefold()
+
+
+def _printed_table(roots: list[_Bookmark], units: list[ContentUnit]) -> TableOfContents:
+    """Recognize a contents bookmark by two successive title and page references."""
+    keys = [_compact(item.entry.name + item.entry.start_page) for item in roots]
+    for index, (current, following) in enumerate(zip(roots, roots[1:])):
+        start, stop = current.page, following.page
+        if start is None or stop is None or start >= stop or current.entry.sections:
+            continue
+        printed = _compact("\n".join(unit.text for unit in units[start:stop]))
+        first = index + 1
+        if first + 1 >= len(roots):
+            break
+        if keys[first] not in printed or keys[first + 1] not in printed:
+            continue
+        listed = [
+            roots[position].entry
+            for position in range(first, len(roots))
+            if keys[position] in printed
+        ]
+        return TableOfContents(name=current.entry.name, entries=listed)
+    return TableOfContents(entries=[bookmark.entry for bookmark in roots])
+
+
+def _heading_offset(entry: TocEntry, text: str) -> int:
+    """Prefer a numbered heading over a running header on the destination page."""
+    title = r"\s+".join(re.escape(word) for word in entry.name.split())
+    patterns = [title]
+    if entry.level:
+        patterns.insert(0, rf"{re.escape(entry.level)}\.?\s+{title}")
+    joined = _WORD_WRAP.sub("", text)
+    for pattern in patterns:
+        match = re.search(rf"(?im)^[ \t]*{pattern}", joined)
+        if match:
+            offset = match.start()
+            for wrap in _WORD_WRAP.finditer(text):
+                if wrap.start() >= offset:
+                    break
+                offset += len(wrap.group())
+            return offset
+    return 0
+
+
+def _populate_entry(
+    entry: TocEntry, text: str, start: int, end: int, notes: list[tuple[int, int, str]]
+) -> None:
+    """Keep note text separate without shifting any bookmark offsets."""
+    parts = []
+    for left, right, value in notes:
+        if left >= end:
+            break
+        if start <= left and right <= end:
+            parts.append(text[start:left])
+            entry.footnote.append(value)
+            start = right
+    parts.append(text[start:end])
+    entry.text = "".join(parts).strip()
+
+
+def _section_text(
+    reader: PdfReader,
+    bookmarks: list[_Bookmark],
+    units: list[ContentUnit],
+    index: _NoteIndex | None,
+) -> None:
+    """End each section at the next bookmark of equal or higher rank."""
+    offsets: list[int] = []
+    position = 0
+    for unit in units:
+        offsets.append(position)
+        position += len(unit.text) + 1
+    text = "\n".join(unit.text for unit in units)
+    notes = (
+        index._joined(offsets)
+        if index is not None
+        else split_notes(reader, units, offsets)
+    )
+    boundaries: list[tuple[int, int]] = []
+    for bookmark in reversed(bookmarks):
+        page = bookmark.page
+        if page is None:
+            continue
+        while boundaries and boundaries[-1][0] > bookmark.depth:
+            boundaries.pop()
+        end = boundaries[-1][1] if boundaries else len(text)
+        start = offsets[page] + _heading_offset(bookmark.entry, units[page].text)
+        if start <= end:
+            _populate_entry(bookmark.entry, text, start, end, notes)
+        boundaries.append((bookmark.depth, start))
+
+
+def extract_tables_of_contents(
+    reader: PdfReader, units: list[ContentUnit], *, notes: _NoteIndex | None = None
+) -> list[TableOfContents]:
+    """Extract the PDF outline, preferring entries listed in a printed table.
+
+    Args:
+        reader: Open PDF reader with accessible bookmarks.
+        units: Extracted page units in physical page order.
+        notes: Optional note index collected during page extraction.
+
+    Returns:
+        A single hierarchical table or an empty list for an unavailable outline.
+
+    Raises:
+        LimitReachedError: If pypdf reaches a configured resource limit.
+
+    Example:
+        >>> tables = extract_tables_of_contents(reader, units)  # doctest: +SKIP
+    """
+    try:
+        bookmarks = _bookmarks(reader)
+    except LimitReachedError:
+        raise
+    except (
+        PyPdfError,
+        ValueError,
+        TypeError,
+        KeyError,
+        IndexError,
+        RecursionError,
+    ) as exc:
+        logger.warning(
+            "Cannot read PDF outline", extra={"error_type": type(exc).__name__}
+        )
+        return []
+    if not bookmarks:
+        return []
+    roots = [bookmark for bookmark in bookmarks if bookmark.depth == 0]
+    table = _printed_table(roots, units)
+    _section_text(reader, bookmarks, units, notes)
+    return [table]
+
+
+# =============================================================================
+# PDF document extraction
+# =============================================================================
 
 
 def _open_pdf_reader(file_like: io.BytesIO) -> PdfReader:
