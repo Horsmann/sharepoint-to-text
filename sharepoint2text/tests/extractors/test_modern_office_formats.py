@@ -888,25 +888,25 @@ def test_docx_toc_parsing() -> None:
     tc.assertEqual(45, len(result.units))
     # 1
     tc.assertEqual(
-        "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", result.toc[0].text
+        "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", result.toc[0].name
     )
     tc.assertEqual("1", result.toc[0].level)
     tc.assertEqual("5", result.toc[0].page)
     # 1.1
-    tc.assertEqual("Lufthygiene", result.toc[0].sections[0].text)
+    tc.assertEqual("Lufthygiene", result.toc[0].sections[0].name)
     tc.assertEqual("1.1", result.toc[0].sections[0].level)
     tc.assertEqual("5", result.toc[0].sections[0].page)
     # 1.2
     tc.assertEqual(
         "Reinigung der Flächen, Gegenstände und Fußböden",
-        result.toc[0].sections[1].text,
+        result.toc[0].sections[1].name,
     )
     tc.assertEqual("1.2", result.toc[0].sections[1].level)
     tc.assertEqual("5", result.toc[0].sections[1].page)
     # 1.3
     tc.assertEqual(
         "Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien",
-        result.toc[0].sections[2].text,
+        result.toc[0].sections[2].name,
     )
     tc.assertEqual("1.3", result.toc[0].sections[2].level)
     tc.assertEqual("5", result.toc[0].sections[2].page)

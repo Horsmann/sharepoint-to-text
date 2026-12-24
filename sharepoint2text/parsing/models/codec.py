@@ -217,7 +217,7 @@ def _encode_toc(entries: list[TocEntry]) -> list[JsonValue]:
     """Encode the displayed labels and hierarchy of a table of contents."""
     return [
         {
-            "text": entry.text,
+            "text": entry.name,
             "level": entry.level,
             "page": entry.page,
             "sections": _encode_toc(entry.sections),
@@ -520,7 +520,7 @@ def _decode_toc(value: JsonValue) -> list[TocEntry]:
         data = _as_mapping(item, "toc entry")
         entries.append(
             TocEntry(
-                text=_required_string(data.get("text"), "toc.text"),
+                name=_required_string(data.get("text"), "toc.text"),
                 level=_required_string(data.get("level", ""), "toc.level"),
                 page=_required_string(data.get("page", ""), "toc.page"),
                 sections=_decode_toc(data.get("sections", [])),

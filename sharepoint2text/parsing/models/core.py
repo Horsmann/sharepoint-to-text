@@ -224,13 +224,13 @@ class TocEntry:
     """Represent one entry in a document's table of contents.
 
     Attributes:
-        text: Displayed title without numbering or page label.
+        name: Displayed title without numbering or page label.
         level: Displayed section number or an empty string when unnumbered.
         page: Displayed page label or an empty string when omitted.
         sections: Nested entries in document order.
     """
 
-    text: str
+    name: str
     level: str = ""
     page: str = ""
     sections: list[TocEntry] = field(default_factory=list)

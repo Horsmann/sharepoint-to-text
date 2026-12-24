@@ -7,6 +7,7 @@ from sharepoint2text.parsing.extractors.ms_modern.docx_extractor import read_doc
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import W_NS
 from sharepoint2text.parsing.models import (
     ExtractedDocument,
+    TocEntry,
     document_from_dict,
     document_to_dict,
 )
@@ -29,6 +30,14 @@ def _document(body: str) -> ExtractedDocument:
     return next(read_docx(stream))
 
 
+def test_toc_entry_name_round_trip() -> None:
+    """Preserve a named entry through document serialization."""
+    document = _document("")
+    document.toc.append(TocEntry(name="Overview"))
+    restored = document_from_dict(document_to_dict(document))
+    assert restored.toc[0].name == "Overview"
+
+
 def test_nested_toc_fields() -> None:
     """Preserve split field codes, localized titles and page labels through JSON."""
     document = _document(
@@ -47,9 +56,9 @@ def test_nested_toc_fields() -> None:
     """
     )
     (root,) = document.toc
-    assert (root.level, root.text, root.page) == ("第一章", "概要", "iv")
+    assert (root.level, root.name, root.page) == ("第一章", "概要", "iv")
     (child,) = root.sections
-    assert (child.level, child.text, child.page) == ("", "2026 年", "v")
+    assert (child.level, child.name, child.page) == ("", "2026 年", "v")
     assert document_from_dict(document_to_dict(document)).toc == document.toc
 
 
@@ -76,5 +85,5 @@ def test_independent_toc_fields() -> None:
     """
     )
     first, second = document.toc
-    assert (first.level, first.text, first.page) == ("١", "تمهيد", "")
-    assert (second.level, second.text, second.page) == ("", "内容", "１２")
+    assert (first.level, first.name, first.page) == ("١", "تمهيد", "")
+    assert (second.level, second.name, second.page) == ("", "内容", "１２")
