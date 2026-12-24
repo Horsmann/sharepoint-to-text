@@ -7,6 +7,7 @@ from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
 from itertools import groupby, pairwise
+from operator import attrgetter
 from statistics import mean, median
 from typing import TypeVar
 
@@ -34,6 +35,9 @@ COMPACT_FIELD_GAP = 0.6  # Minimum gutter in ems for tightly grouped columns.
 PROSE_COLUMN_WIDTH = 15  # Minimum justified line width in ems.
 PROSE_GUTTER = 2  # Maximum gap in ems between justified columns.
 HEADER_SCALE = 1.12
+FOOTNOTE_SCALE = 0.8  # Marker size relative to the largest text in the cell.
+FOOTNOTE_RISE = 0.6  # Maximum baseline shift in ems.
+FOOTNOTE_GAP = 2  # Maximum horizontal distance from the label in points.
 MAX_GRID_CELLS = 100_000  # Bound allocations on pages with dense vector artwork.
 SNAP = 1.5  # points, also collapses the two faces of a thin filled rule
 
@@ -51,46 +55,84 @@ def _clusters(
         yield group
 
 
+def _horizontal_lines(parts: Iterable[Fragment]) -> Iterator[list[Fragment]]:
+    """Group horizontal runs from top to bottom and sort each line left to right."""
+    for line in _clusters(parts, lambda part: -part.y, BASELINE_TOLERANCE):
+        line.sort(key=attrgetter("x"))
+        yield line
+
+
 def _lines(parts: list[Fragment]) -> Iterator[list[Fragment]]:
     """Sort in reading coordinates, including quarter-turn column headings."""
+    if len(parts) < 2:
+        if parts:
+            yield parts
+        return
+    direction: int
     for direction, items in groupby(
         sorted(parts, key=lambda p: p.direction), lambda p: p.direction
     ):
+        if not direction:
+            yield from _horizontal_lines(items)
+            continue
 
-        def baseline(p: Fragment) -> float:
-            return direction * p.x if direction else -p.y
+        def baseline(part: Fragment) -> float:
+            return direction * part.x
 
-        def start(p: Fragment) -> float:
-            return direction * p.y if direction else p.x
+        def start(part: Fragment) -> float:
+            return direction * part.y
 
         for line in _clusters(items, baseline, BASELINE_TOLERANCE):
             yield sorted(line, key=start)
 
 
+def _adjust_footnotes(parts: list[Fragment]) -> list[Fragment]:
+    """Keep raised footnote markers after the label they annotate."""
+    size = max(part.size for part in parts)
+    cutoff = FOOTNOTE_SCALE * size
+    normal = [part for part in parts if part.size >= cutoff]
+    if len(normal) == len(parts):
+        return parts
+    adjusted = []
+    for part in parts:
+        if part.size < cutoff and part.text.isdigit():
+            for label in normal:
+                offset = label.x + label.width - part.x
+                if (
+                    0 < part.y - label.y < FOOTNOTE_RISE * size
+                    and abs(offset) < FOOTNOTE_GAP
+                ):
+                    part = part._replace(y=label.y)
+                    break
+        adjusted.append(part)
+    return adjusted
+
+
 def _cell_text(parts: list[Fragment]) -> str:
-    # Keep raised footnote markers after the label they annotate.
-    if parts and not any(p.direction for p in parts):
-        size = max(p.size for p in parts)
-        normal = [p for p in parts if p.size >= 0.8 * size]
-        adjusted = []
-        for p in parts:
-            if p.size < 0.8 * size and p.text.isdigit():
-                for q in normal:
-                    if 0 < p.y - q.y < 0.6 * size and abs(q.x + q.width - p.x) < 2:
-                        p = p._replace(y=q.y)
-                        break
-            adjusted.append(p)
-        parts = adjusted
+    """Normalize cell text, bypassing line detection for isolated fragments."""
+    if not parts:
+        return ""
+    if len(parts) == 1:
+        text = parts[0].text
+    elif any(part.direction for part in parts):
+        text = _join_lines(_lines(parts))
+    else:
+        text = _join_lines(_horizontal_lines(_adjust_footnotes(parts)))
+    return unicodedata.normalize("NFC", text.replace("\xad", "")).strip()
+
+
+def _join_lines(lines: Iterable[list[Fragment]]) -> str:
+    """Join words in reading order and resolve hyphenated line breaks."""
     result = ""
-    for line in _lines(parts):
+    for line in lines:
         text = ""
         end = None
-        for p in line:
-            start = p.direction * p.y if p.direction else p.x
-            if end is not None and start - end > WORD_GAP * p.size:
+        for part in line:
+            start = part.direction * part.y if part.direction else part.x
+            if end is not None and start - end > WORD_GAP * part.size:
                 text += " "
-            text += p.text
-            end = start + p.width
+            text += part.text
+            end = start + part.width
         if result.endswith("/-") or (result.endswith("/") and text.startswith("-")):
             result += text
         elif result.endswith("-") and text[:1].islower():
@@ -99,11 +141,12 @@ def _cell_text(parts: list[Fragment]) -> str:
             result += text
         else:
             result += " " + text
-    return unicodedata.normalize("NFC", result.replace("\xad", "")).strip()
+    return result
 
 
 def _spaced_rows(parts: list[Fragment], gap: float = FIELD_GAP) -> Iterator[Row]:
-    for line in _lines([p for p in parts if not p.direction]):
+    """Split horizontal lines into fields at gaps relative to font size."""
+    for line in _horizontal_lines(p for p in parts if not p.direction):
         end = line[0].x
         fields: Fields = []
         for p in line:
@@ -225,15 +268,18 @@ def _sections(
 
 
 def _extra_cuts(
-    parts: list[Fragment], edges: list[float], low: float, high: float
+    parts: Iterable[Fragment], edges: list[float], low: float, high: float
 ) -> list[float]:
-    # Shading can mark only some columns. Look for additional
-    # aligned fields inside each band, independently of the others.
+    """Partition fragments once to find aligned fields inside each shaded band."""
+    if len(edges) < 2:
+        return []
+    bands: list[list[Fragment]] = [[] for _ in pairwise(edges)]
+    for part in parts:
+        if low < part.y < high and edges[0] <= part.x < edges[-1]:
+            bands[bisect_right(edges, part.x) - 1].append(part)
+
     extra = []
-    for a, b in pairwise(edges):
-        band = [
-            p for p in parts if low < p.y < high and a <= p.x < b and not p.direction
-        ]
+    for band in bands:
         rows = [fields for _, _, fields in _spaced_rows(band)]
         if not rows:
             continue
@@ -299,7 +345,7 @@ def _external_header(
     header: list[Fragment] = []
     baseline = top
     nearby = [f for f in parts if left <= f.x < right and f.y > top and not f.direction]
-    for line in reversed(list(_lines(nearby))):
+    for line in reversed(list(_horizontal_lines(nearby))):
         size = median(f.size for f in line)
         if line[0].y - baseline > 1.4 * size or not all(f.emphasized for f in line):
             break
@@ -547,7 +593,7 @@ def _headings(
         and left - body_size <= p.x + p.width / 2 <= right + body_size
     ]
     block: list[list[Fragment]] = []
-    for line in reversed(list(_lines(nearby))):
+    for line in reversed(list(_horizontal_lines(nearby))):
         size = median(p.size for p in line)
         if block and line[0].y - block[-1][0].y > 1.8 * size:
             # A date range may sit between the larger statement heading and the grid.
@@ -791,22 +837,18 @@ def _make_table(
 
 
 def _visible_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
+    """Clip fragments and rules to the page crop bounds."""
     parts, horizontal, vertical = read_layout(page)
     if not parts:
         return [], [], []
     box = page.cropbox
-    parts = [
-        p for p in parts if box.left <= p.x < box.right and box.bottom <= p.y < box.top
-    ]
+    left, bottom, right, top = box.left, box.bottom, box.right, box.top
+    parts = [p for p in parts if left <= p.x < right and bottom <= p.y < top]
     horizontal = [
-        r
-        for r in horizontal
-        if box.left <= r.start < box.right and box.bottom <= r.axis <= box.top
+        r for r in horizontal if left <= r.start < right and bottom <= r.axis <= top
     ]
     vertical = [
-        r
-        for r in vertical
-        if box.left <= r.axis <= box.right and box.bottom <= r.start < box.top
+        r for r in vertical if left <= r.axis <= right and bottom <= r.start < top
     ]
     return parts, horizontal, vertical
 
