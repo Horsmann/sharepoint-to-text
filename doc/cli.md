@@ -95,6 +95,30 @@ available in every item, making the output self-contained for streaming and
 indexing. Document-level images, tables, annotations, and attachments are
 retained in every envelope.
 
+### PDF tables
+
+Use `--json` for the whole PDF or `--json-unit` for one envelope per page.
+Both include detected tables in `document.units[].tables`. Plain text
+doesn't preserve cell boundaries.
+
+Pipe the output through [jq](https://jqlang.org/) to print one JSON object
+per table with its page number.
+
+```bash
+sharepoint2text --file report.pdf --json-unit |
+  jq -c '.[].document.units[] | {page: .number, table: .tables[]}'
+```
+
+For [sample.pdf](../sharepoint2text/tests/resources/pdf/sample.pdf), the
+second page has no tables, so the command prints only the first page's table.
+
+```json
+{"page":1,"table":{"rows":[["C1","C2"],["R1","V1"],["R2","V2"]],"properties":{}}}
+```
+
+Table detection works with `--no-images` too. Including image data does
+not enable OCR. See [PDF table detection and its limits](../README.md#extract-tables-from-a-pdf).
+
 ### Binary payloads
 
 Binary data is omitted by default. Request image extraction and base64 encoding

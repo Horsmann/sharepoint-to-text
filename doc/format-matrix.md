@@ -8,10 +8,10 @@ Every row below produces `ExtractedDocument`; differences are represented by
 | Word-like documents | `.docx`, `.doc`, `.odt`, `.rtf`, `.txt`, `.md`, `.json` | 1 | Document or section units | Page boundaries are generally unavailable |
 | Spreadsheets | `.xlsx`, `.xls`, `.xlsb`, `.xlsm`, `.ods` | 1 | One `sheet` unit per sheet | Sheet names use `unit.title` |
 | Presentations | `.pptx`, `.ppt`, `.pptm`, `.odp` | 1 | One `slide` unit per slide | Notes may be included when supported |
-| PDF | `.pdf` | 1 | One `page` unit per page | OCR is not included |
+| PDF | `.pdf` | 1 | One `page` unit per page | [Ruled and borderless tables](../README.md#extract-tables-from-a-pdf) from positioned text, no OCR |
 | Email | `.eml`, `.msg` | 1 | One `message` unit | Attachment records use `document.attachments` |
 | Mailbox | `.mbox` | Many | One `message` unit per yielded document | Iterate the result generator |
-| HTML-like | `.html`, `.htm`, `.mhtml`, `.mht` | 1 | Usually one document unit | Extraction-oriented, not browser rendering |
+| HTML-like | `.html`, `.htm`, `.mhtml`, `.mht` | 1 | Usually one document unit | HTML [tables](../README.md#extracted-tables) retain captions and nested tables appear separately |
 | Ebook | `.epub` | 1 | `chapter` units | Reading order follows the source spine |
 | Archives | `.zip`, `.tar`, `.7z`, `.tgz`, `.tbz2`, `.txz` | Many | Depends on member format | Nested archives are skipped |
 

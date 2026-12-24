@@ -1,5 +1,9 @@
 import logging
+from io import BytesIO
 from unittest import TestCase
+
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
@@ -70,9 +74,6 @@ def test_pdf__1() -> None:
     units = list(pdf.units)
     tc.assertEqual(1, units[0].number)
     tc.assertEqual("page", units[0].kind)
-
-    # tables
-    tc.assertEqual(0, len(list(pdf.iter_tables())))
 
 
 def test_pdf__2() -> None:
@@ -899,3 +900,975 @@ def test_pdf__3_table_of_contents() -> None:
 
     tc.assertEqual("Inhalt", toc.name)
     tc.assertEqual(10, len(toc.entries))
+
+
+def test_pdf_table_extraction_1() -> None:
+    """Verify the report’s key figures and statement of changes in equity."""
+    path = "sharepoint2text/tests/resources/pdf/tables/DHL-Group-Halbjahresbericht-2026.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+
+    # Page 1
+    expected = [
+        ["", "", "H1 2025", "H1 2026", "+/- %", "Q2 2025", "Q2 2026", "+/- %"],
+        ["Umsatz", "MIO €", "40.634", "42.787", "5,3", "19.826", "22.367", "12,8"],
+        [
+            "Ergebnis der betrieblichen Tätigkeit (EBIT)",
+            "MIO €",
+            "2.799",
+            "3.335",
+            "19,1",
+            "1.429",
+            "1.858",
+            "30,0",
+        ],
+        ["Umsatzrendite1", "%", "6,9", "7,8", "-", "7,2", "8,3", "-"],
+        [
+            "ROIC (Return on Invested Capital, Kapitalrendite)",
+            "%",
+            "13,8",
+            "14,9",
+            "-",
+            "-",
+            "-",
+            "-",
+        ],
+        [
+            "Konzernperiodenergebnis2",
+            "MIO €",
+            "1.602",
+            "1.818",
+            "13,5",
+            "815",
+            "1.010",
+            "23,9",
+        ],
+        [
+            "Free Cashflow ohne Akquisitionen und Desinvestitionen",
+            "MIO €",
+            "1.061",
+            "1.776",
+            "67,4",
+            "329",
+            "569",
+            "72,8",
+        ],
+        ["Nettofinanzverschuldung3", "MIO €", "21.516", "22.724", "5,6", "-", "-", "-"],
+        ["Ergebnis je Aktie4", "€", "1,40", "1,63", "16,7", "0,72", "0,91", "26,9"],
+        ["Anzahl der Beschäftigten5", None, "573.100", "576.627", "0,6", "-", "-", "-"],
+    ]
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertEqual("Ausgewählte Kennzahlen", table.caption)
+    tc.assertEqual((10, 8), table.dimensions)
+    tc.assertEqual(expected, table.rows)
+    tc.assertIs(table, next(pdf.iter_tables()))
+
+    # Page 3
+    expected = [
+        ["", "", "", "Andere Rücklagen", "", "", "", "", "", ""],
+        [
+            "MIO €",
+            "Gezeichnetes Kapital",
+            "Kapitalrücklage",
+            "Hedge-Rücklagen",
+            "Eigenkapitalinstrumente ohne Umgliederung",
+            "Währungsumrechnungsrücklage",
+            "Gewinnrücklagen",
+            "Aktionären der Deutsche Post AG zuzuordnendes Eigenkapital",
+            "Nicht beherrschende Anteile",
+            "Eigenkapital gesamt",
+        ],
+        ["Textziffer", "14", "15", None, None, None, "15", None, None, None],
+        [
+            "Stand 1. Januar 2025",
+            "1.153",
+            "3.635",
+            "106",
+            "-19",
+            "-551",
+            "19.468",
+            "23.793",
+            "417",
+            "24.210",
+        ],
+        [
+            "Dividende",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "-2.123",
+            "-2.123",
+            "-19",
+            "-2.142",
+        ],
+        [
+            "Transaktionen mit nicht beherrschenden Anteilen",
+            None,
+            None,
+            "0",
+            "0",
+            "0",
+            "15",
+            "15",
+            "-15",
+            "0",
+        ],
+        [
+            "Konsolidierungskreisbedingte Veränderung der nicht beherrschenden Anteile",
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            None,
+            "11",
+            "11",
+        ],
+        [
+            "Kapitalerhöhung/-herabsetzung",
+            "-21",
+            "-15",
+            None,
+            None,
+            None,
+            "-1.026",
+            "-1.063",
+            "1",
+            "-1.062",
+        ],
+        [
+            "Inflationsanpassungen gemäß IAS 29",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "21",
+            "21",
+            "0",
+            "21",
+        ],
+        [None, None, None, None, None, None, None, "-3.150", "-22", "-3.172"],
+        ["Gesamtergebnis", None, None, None, None, None, None, None, None, None],
+        [
+            "Konzernperiodenergebnis",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "1.602",
+            "1.602",
+            "87",
+            "1.689",
+        ],
+        [
+            "Währungsumrechnungsdifferenzen",
+            None,
+            None,
+            None,
+            None,
+            "-1.765",
+            None,
+            "-1.765",
+            "-44",
+            "-1.809",
+        ],
+        [
+            "Veränderung durch Neubewertungen der Nettopensionsrückstellungen",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "184",
+            "184",
+            "0",
+            "184",
+        ],
+        ["Übrige Veränderungen", None, None, "-23", "1", None, "-1", "-22", "0", "-22"],
+        [None, None, None, None, None, None, None, "-1", "43", "42"],
+        [
+            "Stand 30. Juni 2025",
+            "1.132",
+            "3.620",
+            "83",
+            "-18",
+            "-2.315",
+            "18.139",
+            "20.641",
+            "438",
+            "21.080",
+        ],
+        [
+            "Stand 1. Januar 2026",
+            "1.119",
+            "3.690",
+            "75",
+            "-14",
+            "-2.416",
+            "19.773",
+            "22.227",
+            "396",
+            "22.623",
+        ],
+        ["Anpassung", None, None, None, None, None, "-5", "-5", None, "-5"],
+        [
+            "Angepasster Stand 1. Januar 2026",
+            "1.119",
+            "3.690",
+            "75",
+            "-14",
+            "-2.416",
+            "19.768",
+            "22.221",
+            "396",
+            "22.617",
+        ],
+        [
+            "Dividende",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "-2.117",
+            "-2.117",
+            "-17",
+            "-2.134",
+        ],
+        [
+            "Transaktionen mit nicht beherrschenden Anteilen",
+            None,
+            None,
+            "0",
+            "0",
+            "1",
+            "43",
+            "44",
+            "-3",
+            "41",
+        ],
+        [
+            "Kapitalerhöhung/-herabsetzung",
+            "-9",
+            "-17",
+            None,
+            None,
+            None,
+            "-173",
+            "-199",
+            "1",
+            "-198",
+        ],
+        [
+            "Inflationsanpassungen gemäß IAS 29",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "25",
+            "25",
+            "0",
+            "25",
+        ],
+        [None, None, None, None, None, None, None, "-2.246", "-19", "-2.265"],
+        ["Gesamtergebnis", None, None, None, None, None, None, None, None, None],
+        [
+            "Konzernperiodenergebnis",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "1.818",
+            "1.818",
+            "135",
+            "1.953",
+        ],
+        [
+            "Währungsumrechnungsdifferenzen",
+            None,
+            None,
+            None,
+            None,
+            "502",
+            None,
+            "502",
+            "16",
+            "518",
+        ],
+        [
+            "Veränderung durch Neubewertungen der Nettopensionsrückstellungen",
+            None,
+            None,
+            None,
+            None,
+            None,
+            "43",
+            "43",
+            "0",
+            "43",
+        ],
+        ["Übrige Veränderungen", None, None, "-50", "-3", None, "0", "-53", "0", "-53"],
+        [None, None, None, None, None, None, None, "2.310", "151", "2.461"],
+        [
+            "Stand 30. Juni 2026",
+            "1.110",
+            "3.673",
+            "25",
+            "-17",
+            "-1.913",
+            "19.407",
+            "22.285",
+            "528",
+            "22.813",
+        ],
+    ]
+    tc.assertEqual(3, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[-1].tables))
+    table = pdf.units[-1].tables[0]
+    tc.assertEqual("Eigenkapitalveränderungsrechnung", table.caption)
+    tc.assertEqual("1. Januar bis 30. Juni", table.name)
+    tc.assertEqual((32, 10), table.dimensions)
+    tc.assertEqual(expected, table.rows)
+
+
+def test_pdf_table_extraction_2() -> None:
+    """Verify the field labels, choices and blank entries of the family arrival form."""
+    path = "sharepoint2text/tests/resources/pdf/tables/formulaire_notification_arrivee_famille.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertEqual(
+        "NOTIFICATION D’ARRIVEE EN FRANCE D’UN MEMBRE DE FAMILLE (2 ex.)", table.caption
+    )
+    tc.assertEqual((22, 7), table.dimensions)
+    expected = [
+        [
+            "Ambassade",
+            "Consulat",
+            "Organisation internationale",
+            "Délégation permanente",
+        ],
+        ["Pays/Organisme", None, "Ville", None],
+        ["Titulaire", "M. Mme Mlle", "Carte n°", None],
+        ["Nom de naissance", None, "Prénoms", None],
+        ["Nom marital", None, "Nationalité", None],
+        [
+            "Membre de famille (actes de naissance, mariage, fiche état civil 137P+ photo)",
+            "Titre",
+            "M. Mme Mlle",
+        ],
+        [
+            "Conjoint Parent Beau-parent Enfant – 21 ans",
+            "Possède-t-il la double nationalité française ?",
+            "OUI NON",
+        ],
+        ["Nom de naissance", None, "Prénoms", None],
+        ["Nom marital", None, "Né(e) le", None],
+        ["Lieu de naissance", None, "Pays", None],
+        ["Nationalité", None, "Acquise par", "Filiation Mariage Naturalisation"],
+        ["Date du mariage", None, "Lieu du mariage", None],
+        [
+            "Arrivée en France le",
+            None,
+            "Enfant + 18 ans: attestation de prise en charge signée par le titulaire",
+        ],
+        ["Passeport", "diplomatique", "de service", "officiel", "ordinaire", "Visa"],
+        [
+            "Autre",
+            "Carte Nationale Identité.",
+            "Carte de résident",
+            "Type",
+            "«D»",
+            "«C»",
+            "Autre",
+        ],
+        ["Numéro", None, "Délivré à", None],
+        ["Délivré à", None, "Le", None],
+        ["Le", None, "Valable jusqu’au", None, None],
+        [None, None, "Photographie récente Format 35x40"],
+        ["Signature du titulaire", "Signature du Chef de mission et cachet"],
+        ["Fait à", None, "Le", None],
+        ["Cadre réservé au Protocole", "Carte n°", "Enregistrée le"],
+    ]
+    tc.assertEqual(expected, table.rows)
+
+
+def test_pdf_table_extraction_3() -> None:
+    """Verify one committee, qualifications and equity table on each respective page."""
+    path = "sharepoint2text/tests/resources/pdf/tables/microsoft_d908201ddef14a1.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(3, len(pdf.units))
+
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    committees = pdf.units[0].tables[0]
+    tc.assertIsNone(committees.caption)
+    tc.assertEqual((14, 5), committees.dimensions)
+    tc.assertEqual(
+        [
+            [
+                "Director",
+                "Audit",
+                "Compensation",
+                "Environmental, Social, and Public Policy",
+                "Governance and Nominating",
+            ],
+            ["Reid G. Hoffman", None, None, "Member", None],
+            ["Hugh F. Johnston", "Chair, Financial Expert", None, None, None],
+            ["Teri L. List", "Financial Expert and Member", None, None, "Member"],
+            ["Catherine MacGregor", None, "Member", "Member", None],
+            ["Mark A. L. Mason", None, None, None, "Member"],
+            ["Satya Nadella", None, None, None, None],
+            ["Sandra E. Peterson", None, "Member", None, "Chair"],
+            ["Penny S. Pritzker", None, None, "Chair", None],
+            [
+                "Carlos A. Rodriguez*",
+                "Financial Expert and Member",
+                "Chair",
+                None,
+                None,
+            ],
+            ["Charles W. Scharf", None, "Member", None, "Member"],
+            ["John W. Stanton", "Member", None, "Member", None],
+            ["Emma N. Walmsley", None, "Member", "Member", None],
+            ["Number of meetings in fiscal year 2025", "8", "5", "4", "4"],
+        ],
+        committees.rows,
+    )
+
+    tc.assertEqual(1, len(pdf.units[1].tables))
+    qualifications = pdf.units[1].tables[0]
+    tc.assertIsNone(qualifications.caption)
+    tc.assertEqual((8, 13), qualifications.dimensions)
+    tc.assertEqual(
+        [
+            [
+                "Qualifications and Expertise",
+                "Hoffman",
+                "Johnston",
+                "List",
+                "MacGregor",
+                "Mason",
+                "Nadella",
+                "Peterson",
+                "Pritzker",
+                "Rainey",
+                "Scharf",
+                "Stanton",
+                "Walmsley",
+            ],
+            [
+                "Board Diversity Representation of gender, ethnic, or other perspectives that expand the Board’s understanding of the needs and viewpoint of our customers, partners, employees, governments, and other stakeholders worldwide.",
+                None,
+                None,
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                None,
+                None,
+                None,
+                "✓",
+            ],
+            [
+                "Financial Leadership of a financial firm or management of the finance function of an enterprise, resulting in proficiency in complex financial management, capital allocation, and financial reporting processes.",
+                None,
+                "✓",
+                "✓",
+                None,
+                "✓",
+                None,
+                None,
+                None,
+                "✓",
+                "✓",
+                "✓",
+                None,
+            ],
+            [
+                "Global Business Experience driving business success in markets around the world, with an understanding of diverse business environments, economic conditions, cultures, and regulatory frameworks, and a broad perspective on global market opportunities.",
+                None,
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+            ],
+            [
+                "Leadership Extended leadership experience for a significant enterprise, resulting in a practical understanding of organizations, processes, strategic planning, and risk management. Demonstrated strengths in developing talent, planning succession, and driving change and long-term growth.",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+            ],
+            [
+                "Mergers and Acquisitions A history of leading growth through acquisitions and other business combinations, with the ability to assess “build or buy” decisions, analyze the fit of a target with a company’s strategy and culture, accurately value transactions, and evaluate operational integration plans.",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+            ],
+            [
+                "Sales and Marketing Experience developing strategies to grow sales and market share, build brand awareness and equity, and enhance enterprise reputation.",
+                None,
+                None,
+                "✓",
+                "✓",
+                None,
+                "✓",
+                "✓",
+                None,
+                None,
+                "✓",
+                None,
+                "✓",
+            ],
+            [
+                "Technology A significant background working in technology, resulting in knowledge of how to anticipate technological trends, innovate through disruptive technologies like artificial intelligence, extend or create new business models, or oversee complex risks like cybersecurity.",
+                "✓",
+                None,
+                None,
+                None,
+                None,
+                "✓",
+                "✓",
+                None,
+                None,
+                "✓",
+                "✓",
+                None,
+            ],
+        ],
+        qualifications.rows,
+    )
+
+    tc.assertEqual(1, len(pdf.units[2].tables))
+    awards = pdf.units[2].tables[0]
+    tc.assertEqual("Stock Awards", awards.caption)
+    tc.assertEqual((33, 6), awards.dimensions)
+    tc.assertEqual(
+        [
+            [
+                "Named Executive",
+                "Award Date",
+                "Number of Shares or Units of Stock That Have Not Vested1 (#)",
+                "Market Value of Shares or Units of Stock That Have Not Vested2 ($)",
+                "Equity Incentive Plan Awards: Number of Unearned Shares, Units or Other Rights That Have Not Vested3 (#)",
+                "Equity Incentive Plan Awards: Market or Payout Value of Unearned Shares, Units, or Other Rights That Have Not Vested2 ($)",
+            ],
+            ["Satya Nadella", "9/19/2022", "308,8704", "153,635,027", None, None],
+            [None, "9/19/2023", None, None, "305,100", "151,759,791"],
+            [None, "9/16/2024", None, None, "119,865", "59,622,050"],
+            ["Amy E. Hood", "9/13/2021", "3,624", "1,802,614", None, None],
+            [None, "9/19/2022", "12,550", "6,242,496", None, None],
+            [None, "9/19/2022", "54,0534", "26,886,503", None, None],
+            [None, "9/18/2023", "16,686", "8,299,783", None, None],
+            [None, "9/18/2023", None, None, "53,394", "26,558,710"],
+            [None, "9/16/2024", "23,374", "11,626,461", None, None],
+            [None, "9/16/2024", None, None, "23,373", "11,625,964"],
+            ["Judson B. Althoff", "9/13/2021", "2,609", "1,297,743", None, None],
+            [None, "9/19/2022", "10,499", "5,222,308", None, None],
+            [None, "9/19/2022", "45,2204", "22,492,880", None, None],
+            [None, "9/18/2023", "15,866", "7,891,907", None, None],
+            [None, "9/18/2023", None, None, "50,772", "25,254,501"],
+            [None, "9/16/2024", "23,374", "11,626,461", None, None],
+            [None, "9/16/2024", None, None, "23,373", "11,625,964"],
+            ["Takeshi Numoto", "9/14/2020", "4045", "200,954", None, None],
+            [None, "9/13/2021", "1,155", "574,509", None, None],
+            [None, "9/19/2022", "3,999", "1,989,143", None, None],
+            [None, "9/19/2022", "17,2234", "8,566,892", None, None],
+            [None, "9/18/2023", "6,770", "3,367,466", None, None],
+            [None, "9/18/2023", None, None, "21,666", "10,776,885"],
+            [None, "9/16/2024", "8,511", "4,233,457", None, None],
+            [None, "9/16/2024", None, None, "8,511", "4,233,457"],
+            ["Bradford L. Smith", "9/13/2021", "3,210", "1,596,686", None, None],
+            [None, "9/19/2022", "11,116", "5,529,210", None, None],
+            [None, "9/19/2022", "47,8774", "23,814,499", None, None],
+            [None, "9/18/2023", "14,779", "7,351,222", None, None],
+            [None, "9/18/2023", None, None, "47,292", "23,523,514"],
+            [None, "9/16/2024", "23,374", "11,626,461", None, None],
+            [None, "9/16/2024", None, None, "23,373", "11,625,964"],
+        ],
+        awards.rows,
+    )
+    tc.assertEqual([committees, qualifications, awards], list(pdf.iter_tables()))
+
+
+def test_pdf_table_extraction_4() -> None:
+    """Verify every cell of the TrickCatcher comparison and ablation tables."""
+    path = "sharepoint2text/tests/resources/pdf/tables/2025.acl-long.20.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(2, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertEqual(
+        "Table 1: (RQ1) Effectiveness of different methods in detecting bugs in plausible programs. "
+        "k denotes the number of generated program variants. R, P, and F denote recall, precision, "
+        "and F1 score. Bold numbers indicate the best F1 scores. Overall, TrickCatcher shows the "
+        "best effectiveness in detecting bugs in both human-written and AI-generated plausible programs.",
+        table.caption,
+    )
+    tc.assertEqual((17, 11), table.dimensions)
+    # fmt: off
+    expected = [
+        ["", "k", "TrickyBugs (C++)", "", "", "TrickyBugs (Python)", "", "", "EvalPlus", "", ""],
+        ["", "", "R", "P", "F", "R", "P", "F", "R", "P", "F"],
+        ["CHAT", "-", "3.78", "6.31", "4.27", "3.77", "8.85", "5.29", "1.21", "8.28", "2.12"],
+        ["APR", "-", "16.46", "34.58", "22.30", "10.20", "36.64", "15.96", "41.39", "49.97", "45.28"],
+        ["DPP", "2", "20.96", "26.37", "23.35", "32.54", "40.79", "36.20", "23.36", "53.54", "32.52"],
+        [None, "4", "19.46", "32.22", "24.27", "28.72", "46.32", "35.46", "23.01", "61.16", "33.45"],
+        [None, "6", "17.68", "41.60", "24.81", "26.17", "53.03", "35.05", "22.80", "72.71", "34.71"],
+        [None, "8", "16.31", "53.09", "24.95", "24.41", "62.02", "35.03", "22.55", "80.51", "35.23"],
+        [None, "10", "15.50", "60.80", "24.71", "23.22", "70.26", "34.90", "22.29", "90.36", "35.76"],
+        ["TrickCatcher", "2", "25.06", "69.91", "36.90", "23.74", "78.95", "36.51", "32.78", "85.09", "47.33"],
+        [None, "4", "27.74", "69.69", "39.68", "27.17", "77.81", "40.28", "35.35", "84.41", "49.83"],
+        [None, "6", "28.65", "69.45", "40.57", "28.69", "77.81", "41.92", "36.32", "83.85", "50.69"],
+        [None, "8", "29.19", "69.34", "41.09", "29.09", "77.81", "42.35", "36.90", "83.38", "51.16"],
+        [None, "10", "29.38", "69.57", "41.31", "29.09", "77.81", "42.35", "37.14", "83.14", "51.34"],
+        ["Improvement", "Average", "55.73% ↑", "62.54% ↑", "63.44% ↑", "2.01% ↑", "43.23% ↑", "15.16% ↑", "56.56% ↑", "17.19% ↑", "45.83% ↑"],
+        [None, "Best vs. Best", "80.13% ↑", "31.04% ↑", "65.57% ↑", "10.61% ↓", "90.76% ↑", "16.99% ↑", "66.62% ↑", "7.99% ↓", "43.57% ↑"],
+        [None, "Worst vs. Worst", "19.56% ↑", "165.11% ↑", "58.03% ↑", "2.24% ↑", "12.37% ↑", "4.61% ↑", "40.33% ↑", "58.93% ↑", "45.50% ↑"],
+    ]
+    # fmt: on
+    tc.assertEqual(expected, table.rows)
+
+    tc.assertEqual(1, len(pdf.units[1].tables))
+    ablation = pdf.units[1].tables[0]
+    tc.assertIsNone(ablation.name)
+    tc.assertEqual(
+        "Table 2: (RQ3) Results of ablation study. “PG”, “IG”, and “DT” represent different ways "
+        "to perform program variant generation, input generation, and differential testing, "
+        "respectively. “R”, “P”, and “F” represent recall, precision, and F1 score, respectively.",
+        ablation.caption,
+    )
+    tc.assertEqual((8, 19), ablation.dimensions)
+    # fmt: off
+    expected_ablation = [
+        ["Pattern", "PG", "IG", "DT", "k=2", "", "", "k=4", "", "", "k=6", "", "", "k=8", "", "", "k=10", "", ""],
+        ["", "", "", "", "R", "P", "F", "R", "P", "F", "R", "P", "F", "R", "P", "F", "R", "P", "F"],
+        ["1", "Basic", "Basic", "Basic", ".21", ".26", ".23", ".19", ".32", ".24", ".18", ".42", ".25", ".16", ".53", ".25", ".16", ".61", ".25"],
+        ["2", "Filtered", "Basic", "Basic", ".20", ".27", ".23", ".19", ".34", ".24", ".17", ".45", ".25", ".16", ".50", ".25", ".16", ".48", ".24"],
+        ["3", "Filtered", "Basic", "Ours", ".23", ".60", ".33", ".22", ".59", ".32", ".22", ".59", ".32", ".22", ".59", ".32", ".22", ".59", ".32"],
+        ["4", "Ours", "Basic", "Ours", ".22", ".48", ".30", ".24", ".47", ".32", ".24", ".47", ".32", ".25", ".47", ".32", ".25", ".47", ".32"],
+        ["5", "Filtered", "Ours", "Ours", ".26", ".76", ".38", ".26", ".76", ".38", ".26", ".76", ".38", ".26", ".76", ".38", ".26", ".76", ".38"],
+        ["6", "Ours", "Ours", "Ours", ".25", ".70", ".37", ".28", ".70", ".40", ".29", ".69", ".41", ".29", ".69", ".41", ".29", ".70", ".41"],
+    ]
+    # fmt: on
+    tc.assertEqual(expected_ablation, ablation.rows)
+    tc.assertEqual([table, ablation], list(pdf.iter_tables()))
+
+
+def test_pdf_table_extraction_5() -> None:
+    """Verify all migration and national accounts tables in the Datenreport."""
+    path = "sharepoint2text/tests/resources/pdf/tables/datenreport-2021.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(2, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    population = pdf.units[0].tables[0]
+    tc.assertIsNone(population.name)
+    tc.assertEqual("u Tab 1 Bevölkerung nach Migrationsstatus 2019", population.caption)
+    tc.assertEqual((16, 7), population.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Mit Migrationshintergrund", "", "", "", "", "Ohne Migrationshintergrund"],
+        ["", "insgesamt", "Ausländer/-innen", "", "Deutsche", "", ""],
+        ["", "", "mit eigener", "ohne eigene", "mit eigener", "ohne eigene", ""],
+        ["", "", "Migrationserfahrung", "", "", "", ""],
+        ["Anzahl in 1 000", "21 246", "8 556", "1 564", "5 125", "6 000", "60 603"],
+        ["Anteil an der Gesamtbevölkerung in %", "26,0", "10,5", "1,9", "6,3", "7,3", "74,0"],
+        ["Durchschnittsalter in Jahren", "35,6", "40,6", "23,6", "50,7", "18,7", "47,3"],
+        ["Mittlere Aufenthaltsdauer in Jahren", "19,8", "16,0", "X", "29,5", "X", "X"],
+        ["Durchschnittliche Haushaltsgröße in Personen", "3,2", "3,0", "3,6", "2,7", "3,7", "2,5"],
+        ["Anteile der … in %", None, None, None, None, None, None],
+        ["Frauen", "48,9", "47,5", "45,5", "52,4", "48,8", "51,1"],
+        ["unter 15-Jährigen", "20,8", "9,2", "36,2", "1,9", "49,6", "11,2"],
+        ["über 65-Jährigen", "9,7", "10,6", "1,7", "21,1", "1,0", "24,9"],
+        ["Ledigen", "48,2", "34,9", "71,2", "19,3", "85,7", "39,5"],
+        ["Verheirateten", "42,9", "54,6", "24,4", "65,0", "12,2", "45,5"],
+        ["in einer Familie Lebenden (als Eltern oder Kinder)", "63,3", "53,6", "80,4", "47,7", "85,9", "43,1"],
+    ], population.rows)
+    # fmt: on
+
+    tc.assertEqual(2, len(pdf.units[1].tables))
+    sectors = pdf.units[1].tables[0]
+    tc.assertIsNone(sectors.name)
+    tc.assertEqual(
+        "u Tab 1 Ergebnisse der Entstehungsrechnung nach Wirtschaftsbereichen 2019",
+        sectors.caption,
+    )
+    tc.assertEqual((27, 4), sectors.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Produktionswert", "Vorleistungen", "Bruttowertschöpfung"],
+        [None, "in jeweiligen Preisen, in Milliarden Euro", None, None],
+        ["Land- und Forstwirtschaft, Fischerei", "60,4", "35,5", "24,9"],
+        ["Produzierendes Gewerbe ohne Baugewerbe", "2 163,0", "1 408,8", "754,2"],
+        ["\uf039 Verarbeitendes Gewerbe", "1 932,0", "1 272,8", "659,2"],
+        ["Baugewerbe", "368,5", "201,7", "166,8"],
+        ["Handel, Verkehr, Gastgewerbe", "1 021,3", "520,5", "500,8"],
+        ["Information und Kommunikation", "308,2", "155,0", "153,2"],
+        ["Finanz- und Versicherungsdienstleister", "267,2", "150,3", "116,9"],
+        ["Grundstücks- und Wohnungswesen", "440,8", "113,5", "327,2"],
+        ["Unternehmensdienstleister", "643,9", "282,6", "361,3"],
+        ["Öffentliche Dienstleister, Erziehung, Gesundheit", "856,3", "274,7", "581,6"],
+        ["Sonstige Dienstleister", "175,4", "56,1", "119,2"],
+        ["Alle Wirtschaftsbereiche", "6 304,8", "3 198,7", "3 106,2"],
+        ["preisbereinigt, verkettet, Veränderung zum Vorjahr in %", None, None, None],
+        ["Land- und Forstwirtschaft, Fischerei", "4,1", "4,3", "3,7"],
+        ["Produzierendes Gewerbe ohne Baugewerbe", "– 4,2", "– 4,5", "– 3,6"],
+        ["\uf039 Verarbeitendes Gewerbe", "– 4,1", "– 4,5", "– 3,5"],
+        ["Baugewerbe", "3,4", "3,3", "3,5"],
+        ["Handel, Verkehr, Gastgewerbe", "1,8", "1,5", "2,1"],
+        ["Information und Kommunikation", "2,8", "1,9", "3,8"],
+        ["Finanz- und Versicherungsdienstleister", "1,3", "0,7", "2,0"],
+        ["Grundstücks- und Wohnungswesen", "0,7", "– 0,4", "1,0"],
+        ["Unternehmensdienstleister", "0,8", "0,7", "0,9"],
+        ["Öffentliche Dienstleister, Erziehung, Gesundheit", "2,1", "2,9", "1,6"],
+        ["Sonstige Dienstleister", "1,0", "0,8", "1,1"],
+        ["Alle Wirtschaftsbereiche", "– 0,4", "– 1,2", "0,4"],
+    ], sectors.rows)
+    # fmt: on
+
+    gdp = pdf.units[1].tables[1]
+    tc.assertIsNone(gdp.name)
+    tc.assertEqual(
+        "u Tab 2 Ableitung des Bruttoinlandsprodukts, in jeweiligen Preisen — in Milliarden Euro",
+        gdp.caption,
+    )
+    tc.assertEqual((7, 5), gdp.dimensions)
+    tc.assertEqual(
+        [
+            ["", "2016", "2017", "2018", "2019"],
+            ["Produktionswert", "5 744,5", "6 015,1", "6 227,9", "6 304,8"],
+            ["– Vorleistungen", "2 922,0", "3 078,4", "3 203,4", "3 198,7"],
+            ["= Bruttowertschöpfung", "2 822,4", "2 936,7", "3 024,4", "3 106,2"],
+            ["+ Gütersteuern", "319,1", "330,0", "339,6", "350,9"],
+            ["– Gütersubventionen", "6,8", "6,8", "7,6", "8,0"],
+            ["= Bruttoinlandsprodukt", "3 134,7", "3 259,9", "3 356,4", "3 449,1"],
+        ],
+        gdp.rows,
+    )
+    tc.assertEqual([population, sectors, gdp], list(pdf.iter_tables()))
+
+
+def test_pdf_table_extraction_6() -> None:
+    """Verify both fiscal years and every cell of Siemens' cash conversion table."""
+    path = "sharepoint2text/tests/resources/pdf/tables/Siemens-Annual-Report-2024.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertEqual("Cash conversion rate", table.caption)
+    tc.assertEqual((7, 7), table.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Fiscal year 2024", "", "", "Fiscal year 2023", "", ""],
+        ["(in millions of €)", "Continuing operations", "Discontinued operations", "Continuing and discontinued operations",
+         "Continuing operations", "Discontinued operations", "Continuing and discontinued operations"],
+        ["Cash flows from operating activities", "11,814", "(149)", "11,665", "12,293", "(54)", "12,239"],
+        ["Additions to intangible assets and property, plant and equipment", "(2,088)", "(84)", "(2,172)", "(2,146)", "(72)", "(2,218)"],
+        ["(I) Free cash flow", "9,726", "(233)", "9,494", "10,146", "(126)", "10,021"],
+        ["(II) Net income", None, None, "8,992", None, None, "8,529"],
+        ["(I) / (II) Cash conversion rate", None, None, "1.06", None, None, "1.17"],
+    ], table.rows)
+    # fmt: on
+    tc.assertEqual([table], list(pdf.iter_tables()))
+
+
+def test_pdf_table_extraction_7() -> None:
+    """Verify every cell of the FedEx Freight operating results and statistics."""
+    path = "sharepoint2text/tests/resources/pdf/tables/fedex-Annual-Report.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertIsNone(table.caption)
+    tc.assertEqual((31, 6), table.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "", "", "", "Percent of Revenue", ""],
+        ["", "2025", "2024", "Percent Change", "2025", "2024"],
+        ["Revenue", "$ 8,892", "$ 9,429", "(6)", "100.0 %", "100.0 %"],
+        ["Operating expenses:", None, None, None, None, None],
+        ["Salaries and employee benefits", "3,865", "3,923", "(1)", "43.5", "41.6"],
+        ["Purchased transportation", "807", "877", "(8)", "9.1", "9.3"],
+        ["Rentals", "287", "280", "3", "3.2", "3.0"],
+        ["Depreciation and amortization", "416", "404", "3", "4.7", "4.3"],
+        ["Fuel", "457", "571", "(20)", "5.1", "6.0"],
+        ["Maintenance and repairs", "332", "330", "1", "3.7", "3.5"],
+        ["Intercompany charges", "573", "543", "6", "6.5", "5.8"],
+        ["Other", "666", "680", "(2)", "7.5", "7.2"],
+        ["Total operating expenses", "7,403", "7,608", "(3)", "83.3 %", "80.7 %"],
+        ["Operating income", "$ 1,489", "$ 1,821", "(18)", None, None],
+        ["Operating margin", "16.7%", "19.3%", "(260) bp", None, None],
+        ["Average daily shipments (in thousands):", None, None, None, None, None],
+        ["Priority", "61.8", "64.9", "(5)", None, None],
+        ["Economy", "28.3", "29.1", "(3)", None, None],
+        ["Total average daily shipments", "90.1", "94.0", "(4)", None, None],
+        ["Weight per shipment (pounds):", None, None, None, None, None],
+        ["Priority", "941", "977", "(4)", None, None],
+        ["Economy", "873", "878", "(1)", None, None],
+        ["Composite weight per shipment", "920", "946", "(3)", None, None],
+        ["Revenue per shipment:", None, None, None, None, None],
+        ["Priority", "$ 358.84", "$ 361.38", "(1)", None, None],
+        ["Economy", "405.53", "411.25", "(1)", None, None],
+        ["Composite revenue per shipment", "$ 373.52", "$ 376.81", "(1)", None, None],
+        ["Revenue per hundredweight:", None, None, None, None, None],
+        ["Priority", "$ 38.13", "$ 36.98", "3", None, None],
+        ["Economy", "46.46", "46.86", "(1)", None, None],
+        ["Composite revenue per hundredweight", "$ 40.61", "$ 39.82", "2", None, None],
+    ], table.rows)
+    # fmt: on
+    tc.assertEqual([table], list(pdf.iter_tables()))
+
+
+def test_pdf_table_extraction_8() -> None:
+    """Verify the GRC table with wrapped cells and a two-line caption below it."""
+    path = "sharepoint2text/tests/resources/pdf/tables/GRC-Leitlinien-2015-Kompakt.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertEqual(
+        "Tabelle 1.2.: Empfehlungen für die Größenwahl von Endotrachealtuben mit und ohne Cuff "
+        "bei Kindern (innerer Durchmesser in Millimetern)",
+        table.caption,
+    )
+    tc.assertEqual((6, 3), table.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Ohne Cuff", "Mit Cuff"],
+        ["Frühgeborene", "Gestationsalter in Wochen/10", "nicht verwendet"],
+        ["Reife Neugeborene", "3,5", "in der Regel nicht verwendet"],
+        ["Säuglinge", "3,5–4,0", "3,0–3,5"],
+        ["Kinder 1–2 Jahre", "4,0–4,5", "3,5–4,0"],
+        ["Kinder > 2 Jahre", "Alter/4+4", "Alter/4+3,5"],
+    ], table.rows)
+    # fmt: on
+    tc.assertEqual([table], list(pdf.iter_tables()))
+
+
+def test_pdf_table_extraction_9() -> None:
+    """Verify both DPDHL guidance tables in left-to-right reading order."""
+    path = "sharepoint2text/tests/resources/pdf/tables/DPDHL-Presentation-Q1-2022.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(2, len(pdf.units[0].tables))
+
+    annual = pdf.units[0].tables[0]
+    tc.assertIsNone(annual.name)
+    tc.assertEqual("in € bn", annual.caption)
+    tc.assertEqual((8, 2), annual.dimensions)
+    tc.assertEqual(
+        [
+            ["EBIT", "2022 Guidance"],
+            ["Group", "8.0 +/- 5%"],
+            ["DHL", "7.0 +/- 4%"],
+            ["P&P Germany", "1.5 +/- 10%"],
+            ["Group Functions", "~-0.45"],
+            ["Free Cash Flow", "3.6 +/- 5%"],
+            ["Gross Capex (excl. leases)", "~4.2"],
+            ["Tax Rate", "~29%"],
+        ],
+        annual.rows,
+    )
+
+    mid_term = pdf.units[0].tables[1]
+    tc.assertEqual("Mid-term Guidance", mid_term.name)
+    tc.assertIsNone(mid_term.caption)
+    tc.assertEqual((3, 2), mid_term.dimensions)
+    tc.assertEqual(
+        [
+            ["2024 Group EBIT", "~8.5"],
+            ["Free Cash Flow 2022-2024 cumulative", "~11"],
+            ["Gross Capex (excl. leases) 2022-2024 cumulative", "~12"],
+        ],
+        mid_term.rows,
+    )
+    tc.assertEqual([annual, mid_term], list(pdf.iter_tables()))
+
+
+def test_pdf_borderless_table_after_blank_page() -> None:
+    """Keep a borderless table on its source page and preserve leading zeros."""
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    page = writer.add_blank_page(width=200, height=200)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    content = DecodedStreamObject()
+    content.set_data(
+        b"BT /F1 10 Tf 20 160 Td (Item) Tj 90 0 Td (Code) Tj "
+        b"-90 -16 Td (Hat) Tj 90 0 Td (001) Tj "
+        b"-90 -16 Td (Bag) Tj 90 0 Td (002) Tj ET"
+    )
+    page[NameObject("/Contents")] = content
+    stream = BytesIO()
+    writer.write(stream)
+
+    (document,) = read_pdf(stream)
+
+    tc.assertEqual([], document.units[0].tables)
+    tc.assertEqual(1, len(document.units[1].tables))
+    table = document.units[1].tables[0]
+    tc.assertEqual([["Item", "Code"], ["Hat", "001"], ["Bag", "002"]], table.rows)
+    tc.assertEqual([table], list(document.iter_tables()))

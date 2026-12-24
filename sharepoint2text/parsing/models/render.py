@@ -2,15 +2,37 @@
 
 from __future__ import annotations
 
-from sharepoint2text.parsing.models.core import ContentUnit, ExtractedDocument, Table
+from sharepoint2text.parsing.models.core import (
+    CellValue,
+    ContentUnit,
+    ExtractedDocument,
+    Table,
+)
+
+
+def _markdown_cell(value: CellValue) -> str:
+    """Keep literal delimiters and line breaks inside a single Markdown cell."""
+    text = "" if value is None else str(value)
+    text = text.replace("\\", "\\\\").replace("|", r"\|")
+    return text.replace("\r\n", "\n").replace("\r", "\n").replace("\n", "<br>")
+
+
+def _table_labels(table: Table) -> list[str]:
+    """Use a caption or name as heading and retain a distinct name below it."""
+    caption = " ".join((table.caption or "").split())
+    name = " ".join((table.name or "").split())
+    labels = [f"### {caption or name}"] if caption or name else []
+    if caption and name and name != caption:
+        labels.append(f"*{name}*")
+    return labels
 
 
 def _table_markdown(table: Table) -> str:
     """Render one table as a padded Markdown pipe table."""
-    if not table.rows or table.dimensions[1] == 0:
+    _, column_count = table.dimensions
+    if not column_count:
         return ""
-    column_count = table.dimensions[1]
-    rows = [["" if cell is None else str(cell) for cell in row] for row in table.rows]
+    rows = [[_markdown_cell(cell) for cell in row] for row in table.rows]
     normalized = [row + [""] * (column_count - len(row)) for row in rows]
     widths = [
         max(3, *(len(row[index]) for row in normalized))
@@ -26,7 +48,8 @@ def _table_markdown(table: Table) -> str:
         "| " + " | ".join(cell.ljust(width) for cell, width in zip(row, widths)) + " |"
         for row in normalized[1:]
     ]
-    return "\n".join([header, separator, *body])
+    grid = "\n".join([header, separator, *body])
+    return "\n\n".join([*_table_labels(table), grid])
 
 
 def _unit_heading(unit: ContentUnit, multiple_units: bool) -> str | None:
@@ -77,7 +100,7 @@ def render_markdown(document: ExtractedDocument) -> str:
         Markdown containing unit text and canonically owned tables.
 
     Example:
-        >>> from sharepoint2text.parsing.models import ContentUnit, ExtractedDocument
+        >>> from sharepoint2text.parsing.models import CellValue, ContentUnit, ExtractedDocument
         >>> document = ExtractedDocument(
         ...     format="txt",
         ...     units=[ContentUnit(number=1, kind="document", text="Hello")],
