@@ -123,11 +123,13 @@ class _Cursor:
                 continue
             for text, advance in _runs(font, item, state):
                 if text:
+                    # Tc advances the next origin but adds no ink after the last glyph.
+                    width = advance - state.scale * state.char_space
                     fragments.append(
                         Fragment(
                             x + a * self.offset + c * state.rise,
                             y + b * self.offset + d * state.rise,
-                            advance * hypot(a, b),
+                            width * hypot(a, b),
                             state.size * hypot(c, d),
                             text,
                             direction,

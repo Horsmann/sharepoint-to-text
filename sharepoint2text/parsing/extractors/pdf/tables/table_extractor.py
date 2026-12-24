@@ -88,8 +88,12 @@ def _cell_text(parts: list[Fragment]) -> str:
                 text += " "
             text += p.text
             end = start + p.width
-        if result.endswith("-") and text[:1].islower():
+        if result.endswith("/-") or (result.endswith("/") and text.startswith("-")):
+            result += text
+        elif result.endswith("-") and text[:1].islower():
             result = result[:-1] + text
+        elif result.endswith("-"):
+            result += text
         else:
             result += " " + text
     return unicodedata.normalize("NFC", result.replace("\xad", "")).strip()
@@ -158,8 +162,24 @@ def _spans(horizontal: list[Rule]) -> dict[tuple[int, int], Levels]:
     return spans
 
 
+def _group_rules(
+    horizontal: list[Rule], left: float, right: float, bottom: float, top: float
+) -> Iterator[Rule]:
+    """Find partial underlines inside a band of full-width rules."""
+    for rule in horizontal:
+        if (
+            bottom + SNAP < rule.axis < top - SNAP
+            and left + SNAP < rule.start < rule.end < right - SNAP
+        ):
+            yield rule
+
+
 def _sections(
-    levels: Levels, vertical: list[Rule], left: float, right: float
+    levels: Levels,
+    vertical: list[Rule],
+    horizontal: list[Rule],
+    left: float,
+    right: float,
 ) -> Iterator[Levels]:
     ys = [y for y, _ in levels]
     # Split separate tables sharing page margins across a large blank gap.
@@ -170,6 +190,7 @@ def _sections(
             i
             for i, (a, b) in enumerate(pairwise(ys), 1)
             if b - a > limit
+            and not any(_group_rules(horizontal, left, right, a, b))
             and not any(
                 v.start <= a + SNAP
                 and v.end >= b - SNAP
@@ -235,7 +256,7 @@ def _rule_grids(
     for (left, right), levels in _spans(horizontal).items():
         if len(levels) < 3:
             continue
-        for section in _sections(levels, vertical, left, right):
+        for section in _sections(levels, vertical, horizontal, left, right):
             edges = [y for y, _ in section]
             low, high = edges[0], edges[-1]
             cuts = _column_cuts(section, vertical, left, right)
@@ -357,10 +378,10 @@ def _text_grids(parts: list[Fragment], horizontal: list[Rule]) -> Iterator[Grid]
 CAPTION = re.compile(r"^(?:table|tabelle|tab\.?)\s*(?:[A-Z]?\d+|[IVX]+\b|[:–—])", re.I)
 
 
-def _find_headline(
+def _headings(
     parts: list[Fragment], bbox: tuple[float, float, float, float], body_size: float
-) -> str | None:
-    """Look across a generous blank gap, but never skip intervening prose."""
+) -> tuple[str | None, str | None]:
+    """Return a period subtitle and caption without skipping intervening prose."""
     left, _, right, top = bbox
     nearby = [
         p
@@ -373,6 +394,15 @@ def _find_headline(
     for line in reversed(list(_lines(nearby))):
         size = median(p.size for p in line)
         if block and line[0].y - block[-1][0].y > 1.8 * size:
+            # A date range may sit between the larger statement heading and the grid.
+            subtitle = _cell_text(block[0])
+            if (
+                len(block) == 1
+                and subtitle[:1].isdigit()
+                and size > HEADER_SCALE * median(part.size for part in block[0])
+                and (caption := _caption_text([line], body_size))
+            ):
+                return subtitle, caption
             break
         text = _cell_text(line)
         labeled = CAPTION.match(text)
@@ -384,10 +414,7 @@ def _find_headline(
         block.append(line)
         if labeled or len(block) == 4:
             break
-    if not block:
-        return None
-
-    return _caption_text(block, body_size)
+    return None, _caption_text(block, body_size) if block else None
 
 
 def _caption_text(block: list[list[Fragment]], body_size: float) -> str | None:
@@ -499,13 +526,33 @@ def _values(rows: list[list[str]], header: bool) -> list[list[CellValue]]:
     return values
 
 
-def _make_table(
-    parts: list[Fragment], xs: list[float], ys: list[float], ruled: bool
-) -> Table | None:
-    if (len(xs) - 1) * (len(ys) - 1) > MAX_GRID_CELLS:
-        return None
-    grid = _assign_cells(parts, xs, ys)
-    original_height = len(grid)
+def _group_labels(
+    grid: Cells, xs: list[float], ys: list[float], horizontal: list[Rule]
+) -> list[CellValue]:
+    """Anchor a heading spanning several columns in its leftmost cell."""
+    labels: list[CellValue] = [""] * len(grid[0])
+    for rule in _group_rules(horizontal, xs[0], xs[-1], ys[-2], ys[-1]):
+        start = min(range(len(xs)), key=lambda index: abs(xs[index] - rule.start))
+        end = min(range(len(xs)), key=lambda index: abs(xs[index] - rule.end))
+        if (
+            end - start < 2
+            or abs(xs[start] - rule.start) > SNAP
+            or abs(xs[end] - rule.end) > SNAP
+        ):
+            continue
+        cells = grid[0][start:end]
+        above = [part for cell in cells for part in cell if part.y > rule.axis]
+        if not above or not all(
+            any(part.y < rule.axis for part in cell) for cell in cells
+        ):
+            continue
+        labels[start] = _cell_text(above)
+        for cell in cells:
+            cell[:] = [part for part in cell if part.y <= rule.axis]
+    return labels if any(labels) else []
+
+
+def _trim_bands(grid: Cells, ys: list[float]) -> list[float]:
     # Narrow decorative bands at either edge can look like empty header rows.
     while grid and not any(grid[0]):
         grid.pop(0)
@@ -513,6 +560,24 @@ def _make_table(
     while grid and not any(grid[-1]):
         grid.pop()
         ys = ys[1:]
+    return ys
+
+
+def _make_table(
+    parts: list[Fragment],
+    xs: list[float],
+    ys: list[float],
+    horizontal: list[Rule] | None = None,
+) -> Table | None:
+    if (len(xs) - 1) * (len(ys) - 1) > MAX_GRID_CELLS:
+        return None
+    grid = _assign_cells(parts, xs, ys)
+    original_height = len(grid)
+    ys = _trim_bands(grid, ys)
+    if len(grid) < 2:
+        return None
+    ruled = horizontal is not None
+    groups = _group_labels(grid, xs, ys, horizontal) if horizontal else []
     rows = [[_cell_text(cell) for cell in row] for row in grid]
     populated = sum(sum(bool(v) for v in row) >= 2 for row in rows)
     if populated < max(2, original_height * 0.5):
@@ -526,8 +591,10 @@ def _make_table(
     body = [p for row in grid[1:] for cell in row for p in cell]
     body_size = median(p.size for p in body)
     values = _values(rows, _has_header(grid, rows, ruled, body, body_size))
-    caption = _find_headline(parts, (xs[0], ys[0], xs[-1], ys[-1]), body_size)
-    return Table(rows=values, name=title, caption=caption)
+    subtitle, caption = _headings(parts, (xs[0], ys[0], xs[-1], ys[-1]), body_size)
+    if groups:
+        values.insert(0, groups)
+    return Table(rows=values, name=title or subtitle, caption=caption)
 
 
 def _visible_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
@@ -555,7 +622,7 @@ def _detect(page: PageObject) -> list[Table]:
     parts, horizontal, vertical = _visible_layout(page)
     found: list[tuple[float, float, Table]] = []
     for xs, ys in _rule_grids(horizontal, vertical, parts):
-        table = _make_table(parts, xs, ys, True)
+        table = _make_table(parts, xs, ys, horizontal)
         if table is not None:
             found.append((-ys[-1], xs[0], table))
             # Exclude accepted cells from the borderless pass.
@@ -565,7 +632,7 @@ def _detect(page: PageObject) -> list[Table]:
                 if not (xs[0] <= p.x < xs[-1] and ys[0] <= p.y < ys[-1])
             ]
     for xs, ys in _text_grids(parts, horizontal):
-        table = _make_table(parts, xs, ys, False)
+        table = _make_table(parts, xs, ys)
         if table is not None:
             found.append((-ys[-1], xs[0], table))
     return [entry[2] for entry in sorted(found, key=lambda entry: entry[:2])]
