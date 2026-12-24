@@ -656,6 +656,13 @@ sharepoint2text --file document.docx --json
 # One self-contained version-2 envelope per unit
 sharepoint2text --file report.pdf --json-unit
 
+# Render Markdown or stream one JSON envelope per unit
+sharepoint2text --file report.pdf --markdown --output report.md
+sharepoint2text --file report.pdf --jsonl-unit --output pages.jsonl
+
+# Retain successful documents and exit 1 if any selected file fails
+sharepoint2text --folder ./docs --jsonl --strict --output documents.jsonl
+
 # Include image and attachment payloads as base64
 sharepoint2text --file report.pdf --json --include-binary
 

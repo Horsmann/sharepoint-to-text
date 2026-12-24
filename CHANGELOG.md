@@ -30,6 +30,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pipes so repeated letters and spaces no longer split single-column values.
 
 ### Added
+- Write Markdown, JSON Lines or unit-level JSON Lines from the CLI with
+  `--markdown`, `--jsonl` or `--jsonl-unit`. Folder errors identify each
+  failed file. Use `--strict` to return a failure status after processing.
 - Discover built-in formats with `supported_extensions()` and
   `supported_mime_types()`. Preserve source paths with `read_bytes(filename=...)`.
 - Read PPTX and PPTM speaker notes, nested EPUB tables and captions, and

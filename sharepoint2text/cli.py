@@ -46,7 +46,7 @@ _CLI_DESCRIPTION = """\
 Extract normalized text and structure from supported files.
 
 Choose one input source or use --list-formats. Plain text is written by
-default. Use --json or --json-unit for the stable version-2 JSON schema."""
+default. Choose Markdown, a version-2 JSON array or one envelope per line."""
 
 _CLI_EPILOG = """\
 examples:
@@ -57,7 +57,7 @@ examples:
   sharepoint2text --folder ./documents --output ./extracted
 
 Use --output with a file path to combine results, or with a directory path to
-write one .txt or .json file per input file while preserving subdirectories."""
+write .txt, .md, .json or .jsonl files while preserving subdirectories."""
 
 
 def _parse_zip_bomb_limit_multiplier(value: str) -> int | None:
@@ -248,6 +248,11 @@ def _add_folder_filter_arguments(group: argparse._ArgumentGroup) -> None:
             "descending into subdirectories."
         ),
     )
+    group.add_argument(
+        "--strict",
+        action="store_true",
+        help="Folder input only. Finish writing results and exit 1 if any selected file fails.",
+    )
 
 
 def _add_output_arguments(parser: argparse.ArgumentParser) -> None:
@@ -257,15 +262,15 @@ def _add_output_arguments(parser: argparse.ArgumentParser) -> None:
         parser: Parser that receives the output options.
     """
     group = parser.add_argument_group("output format and destination")
-    _add_json_output_arguments(group)
+    _add_format_arguments(group)
     _add_output_destination_argument(group)
 
 
-def _add_json_output_arguments(group: argparse._ArgumentGroup) -> None:
-    """Add mutually exclusive structured-output options.
+def _add_format_arguments(group: argparse._ArgumentGroup) -> None:
+    """Add mutually exclusive output formats.
 
     Args:
-        group: Argument group that receives the JSON output options.
+        group: Argument group that receives the format options.
     """
     output_group = group.add_mutually_exclusive_group()
     output_group.add_argument(
@@ -287,6 +292,21 @@ def _add_json_output_arguments(group: argparse._ArgumentGroup) -> None:
             "content unit. Binary payloads are omitted unless --include-binary is set."
         ),
     )
+    output_group.add_argument(
+        "--markdown",
+        action="store_true",
+        help="Render documents and tables as Markdown.",
+    )
+    output_group.add_argument(
+        "--jsonl",
+        action="store_true",
+        help="Write one version-2 JSON envelope per document per line.",
+    )
+    output_group.add_argument(
+        "--jsonl-unit",
+        action="store_true",
+        help="Write one version-2 JSON envelope per content unit per line.",
+    )
 
 
 def _add_output_destination_argument(group: argparse._ArgumentGroup) -> None:
@@ -303,7 +323,7 @@ def _add_output_destination_argument(group: argparse._ArgumentGroup) -> None:
         help=(
             "Write to PATH instead of stdout. For folder input, a file path "
             "combines results; an existing directory or new extensionless path "
-            "receives one .txt or .json file per input and preserves subdirectories. "
+            "receives one file per input and preserves subdirectories. "
             "Choose a different file for --file and a destination outside the "
             "input folder for --folder."
         ),
@@ -338,7 +358,7 @@ def _add_binary_extraction_argument(group: argparse._ArgumentGroup) -> None:
         help=(
             "Encode image and attachment payloads as base64. Image metadata is "
             "included even when binary payloads are omitted. "
-            "Requires --json or --json-unit and can increase processing time and "
+            "Requires --json or --json-unit, or their JSON Lines equivalents. Increases "
             "output size."
         ),
     )
@@ -391,7 +411,7 @@ def _add_annotation_extraction_argument(group: argparse._ArgumentGroup) -> None:
         dest="extract_annotations",
         action="store_true",
         help=(
-            "Include comments in DOCX, DOCM, PPTX and PPTM text, "
+            "Include supported comments, speaker notes and cell comments in text, "
             "including documents inside archives."
         ),
     )
@@ -476,8 +496,7 @@ def _serialize_results(
     Returns:
         Version-2 schema envelopes in source order.
     """
-    binary: BinaryMode = "base64" if include_binary else "omit"
-    return [document_to_dict(result, binary=binary) for result in results]
+    return list(_iter_serialized_results(iter(results), include_binary=include_binary))
 
 
 def _serialize_unit_results(
@@ -492,13 +511,9 @@ def _serialize_unit_results(
     Returns:
         Version-2 schema envelopes containing exactly one unit each.
     """
-    binary: BinaryMode = "base64" if include_binary else "omit"
-    serialized_units: list[dict[str, JsonValue]] = []
-    for result in results:
-        for unit in result.units:
-            unit_document = _document_for_unit(result, unit)
-            serialized_units.append(document_to_dict(unit_document, binary=binary))
-    return serialized_units
+    return list(
+        _iter_serialized_unit_results(iter(results), include_binary=include_binary)
+    )
 
 
 def _document_for_unit(
@@ -516,18 +531,6 @@ def _document_for_unit(
     properties = document.properties.copy()
     properties.pop("document.full_text", None)
     return replace(document, units=[unit], properties=properties)
-
-
-def _serialize_full_text(results: list[ExtractedDocument]) -> str:
-    """Join normalized document text using blank-line separators.
-
-    Args:
-        results: Normalized documents to render.
-
-    Returns:
-        Combined plain text with trailing whitespace removed.
-    """
-    return "\n\n".join(result.full_text.rstrip() for result in results).rstrip()
 
 
 def _iter_serialized_results(
@@ -589,25 +592,39 @@ def _write_json_array(
 
 
 def _write_full_text(
-    results: Iterator[ExtractedDocument], output_stream: TextIO
+    results: Iterator[ExtractedDocument],
+    output_stream: TextIO,
+    *,
+    markdown: bool = False,
 ) -> None:
     """Write normalized document text with blank-line separators.
 
     Args:
         results: Normalized documents to render.
         output_stream: Text stream receiving the output.
+        markdown: Render formatted Markdown when true.
     """
     first = True
     for result in results:
         if not first:
             output_stream.write("\n\n")
-        output_stream.write(result.full_text.rstrip())
+        text = sharepoint2text.render_markdown(result) if markdown else result.full_text
+        output_stream.write(text.rstrip())
         first = False
     output_stream.write("\n")
 
 
+def _is_json_output(args: argparse.Namespace) -> bool:
+    """Identify formats that use the version-2 document envelope."""
+    return bool(args.json or args.json_unit or args.jsonl or args.jsonl_unit)
+
+
 def _get_output_extension(args: argparse.Namespace) -> str:
     """Determine the output file extension based on output format."""
+    if args.jsonl or args.jsonl_unit:
+        return ".jsonl"
+    if args.markdown:
+        return ".md"
     if args.json or args.json_unit:
         return ".json"
     return ".txt"
@@ -625,7 +642,7 @@ def _compute_output_path(
         source_path: The original source file path.
         input_folder: The input folder being extracted.
         output_folder: The output folder to write to.
-        extension: The output file extension (.txt or .json).
+        extension: The output file extension chosen for the selected format.
 
     Returns:
         The computed output path within the output folder.
@@ -650,7 +667,7 @@ def _compute_output_path(
 
 
 def _write_results_to_file(
-    results: list[ExtractedDocument],
+    results: Iterator[ExtractedDocument],
     output_path: Path,
     args: argparse.Namespace,
 ) -> None:
@@ -664,46 +681,34 @@ def _write_results_to_file(
     Raises:
         ValueError: If ``results`` is empty.
     """
-    if not results:
+    first = next(results, None)
+    if first is None:
         raise ValueError("Cannot write an empty extraction result group")
 
     # Ensure parent directories exist
     output_path.parent.mkdir(parents=True, exist_ok=True)
 
-    with open(output_path, "w", encoding="utf-8") as f:
-        if args.json or args.json_unit:
-            include_binary = bool(args.include_binary)
-            if args.json_unit:
-                payload = _serialize_unit_results(
-                    results, include_binary=include_binary
-                )
-            else:
-                payload = _serialize_results(results, include_binary=include_binary)
-            json.dump(payload, f, indent=4)
-            f.write("\n")
-        else:
-            f.write(_serialize_full_text(results))
-            f.write("\n")
+    with open(output_path, "w", encoding="utf-8") as stream:
+        _write_stream(itertools.chain([first], results), stream, args)
 
 
 def _group_results_by_source(
     results: Iterator[ExtractedDocument],
-) -> Iterator[tuple[Path, list[ExtractedDocument]]]:
+) -> Iterator[tuple[Path, Iterator[ExtractedDocument]]]:
     """Group adjacent extraction documents that came from the same source.
 
     Args:
         results: Documents yielded in source order by ``read_many``.
 
     Yields:
-        Source paths paired with all documents yielded from that source.
+        Source paths paired with lazy groups. Consume each group before advancing.
     """
 
     def source_path(document: ExtractedDocument) -> Path:
         value = document.source.path or document.source.filename or "unknown"
         return Path(value)
 
-    for path, grouped_results in itertools.groupby(results, key=source_path):
-        yield path, list(grouped_results)
+    yield from itertools.groupby(results, key=source_path)
 
 
 def _file_id(path: Path) -> tuple[int, int]:
@@ -865,8 +870,28 @@ def _get_file_results(
     )
 
 
+@dataclass
+class _BatchReport:
+    """Print actionable per-file diagnostics without retaining failed documents."""
+
+    failures: int = 0
+
+    def __call__(self, result: sharepoint2text.BatchFileResult) -> None:
+        """Report a failed file on stderr, leaving stdout for extracted content.
+
+        Args:
+            result: Completed batch file and any recoverable error.
+
+        Returns:
+            None.
+        """
+        if result.error is not None:
+            self.failures += 1
+            print(f"sharepoint2text: {result.path}: {result.error}", file=sys.stderr)
+
+
 def _get_folder_results(
-    args: argparse.Namespace, max_file_size_bytes: int
+    args: argparse.Namespace, max_file_size_bytes: int, report: _BatchReport
 ) -> Iterator[ExtractedDocument]:
     """Get extraction results for a folder."""
     folder_path = Path(args.folder)
@@ -894,6 +919,7 @@ def _get_folder_results(
             force_plain_text=args.force_plain_text,
             include_attachments=not args.no_attachments,
             extract_annotations=args.extract_annotations,
+            on_file_result=report,
             recursive=not args.no_recursive,
             zip_bomb_limits=_build_zip_bomb_limits(args.zip_bomb_limit_multiplier),
         )
@@ -903,25 +929,27 @@ def _get_folder_results(
 def _write_stream(
     results: Iterator[ExtractedDocument], output: TextIO, args: argparse.Namespace
 ) -> None:
-    """Stream plain text or JSON to the selected destination."""
-    if args.json or args.json_unit:
-        serialize = (
-            _iter_serialized_unit_results
-            if args.json_unit
-            else _iter_serialized_results
-        )
-        _write_json_array(
-            serialize(results, include_binary=args.include_binary), output
-        )
+    """Write all output formats incrementally to stdout or a file."""
+    if not _is_json_output(args):
+        _write_full_text(results, output, markdown=args.markdown)
+        return
+    by_unit = args.json_unit or args.jsonl_unit
+    serialize = _iter_serialized_unit_results if by_unit else _iter_serialized_results
+    envelopes = serialize(results, include_binary=args.include_binary)
+    if args.jsonl or args.jsonl_unit:
+        for envelope in envelopes:
+            output.write(json.dumps(envelope, separators=(",", ":")) + "\n")
     else:
-        _write_full_text(results, output)
+        _write_json_array(envelopes, output)
 
 
-def _run_extraction(args: argparse.Namespace, max_file_size_bytes: int) -> None:
+def _run_extraction(
+    args: argparse.Namespace, max_file_size_bytes: int, report: _BatchReport
+) -> None:
     """Validate output paths before writing and wait for input before truncation."""
     output: Path | None = args.output
     if args.folder:
-        results = _get_folder_results(args, max_file_size_bytes)
+        results = _get_folder_results(args, max_file_size_bytes, report)
         if output is not None:
             guard = _FolderOutputGuard(args.folder, recursive=not args.no_recursive)
             guard.check(output)
@@ -976,13 +1004,16 @@ def main(argv: Sequence[str] | None = None) -> int:
         )
         return 1
 
-    if args.list_formats:
-        print(_list_formats())
-        return 0
-
     try:
-        if args.include_binary and not (args.json or args.json_unit):
-            raise ValueError("--include-binary requires --json or --json-unit")
+        if args.strict and not args.folder:
+            raise ValueError("--strict can only be used with --folder")
+        if args.list_formats:
+            print(_list_formats())
+            return 0
+        if args.include_binary and not _is_json_output(args):
+            raise ValueError(
+                "--include-binary requires --json, --json-unit, --jsonl or --jsonl-unit"
+            )
         if args.include_binary and args.no_images:
             raise ValueError("--include-binary and --no-images are incompatible")
         if args.max_file_size_mb < 0:
@@ -998,13 +1029,14 @@ def main(argv: Sequence[str] | None = None) -> int:
             "Starting CLI extraction",
             extra={
                 "folder_input": args.folder is not None,
-                "json_output": args.json,
-                "unit_output": args.json_unit,
+                "json_output": args.json or args.jsonl,
+                "unit_output": args.json_unit or args.jsonl_unit,
             },
         )
 
-        _run_extraction(args, max_file_size_bytes)
-        return 0
+        report = _BatchReport()
+        _run_extraction(args, max_file_size_bytes, report)
+        return 1 if args.strict and report.failures else 0
     except (
         FileNotFoundError,
         NotADirectoryError,

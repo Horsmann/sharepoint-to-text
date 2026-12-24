@@ -500,18 +500,15 @@ def _record_batch_failure(
     on_file_result: Callable[[BatchFileResult], None] | None,
 ) -> None:
     """Log and report one recoverable batch-file failure."""
-    if isinstance(error, ExtractionError):
-        logger.warning(
-            "Batch file extraction failed",
-            extra={
-                "file_index": statistics.files_found,
-                "error_type": type(error).__name__,
-                "documents_extracted": documents_extracted,
-            },
+    # Avoid a redundant last-resort stderr warning when a callback reports errors.
+    if on_file_result is None or logger.hasHandlers():
+        message = (
+            "Batch file extraction failed"
+            if isinstance(error, ExtractionError)
+            else "Batch file read failed"
         )
-    else:
         logger.warning(
-            "Batch file read failed",
+            message,
             extra={
                 "file_index": statistics.files_found,
                 "error_type": type(error).__name__,
