@@ -112,6 +112,8 @@ include = [
 
 [tool.hatch.build]
 exclude = [
+    ".agents/",
+    ".claude/",
     "/sharepoint2text/tests",
     "/sharepoint2text/tests/**",
 ]
