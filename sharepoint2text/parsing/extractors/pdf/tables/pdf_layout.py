@@ -326,12 +326,27 @@ def _complete_helvetica_map(font: Font) -> None:
         font.character_map.setdefault(chr(code), text)
 
 
+def _complete_times_map(font: Font) -> None:
+    """Recover missing glyphs in compact subsets with Times Roman metrics."""
+    # Check the code offsets in each run and the Times Roman advance widths.
+    anchors = {3: "$", 7: "(", 27: "A", 38: "L", 46: "T", 55: "a", 79: "y"}
+    if not all(
+        font.character_map.get(chr(code)) == text for code, text in anchors.items()
+    ):
+        return
+    glyphs = {4: ("%", 833), 39: ("M", 889), 49: ("W", 944), 80: ("z", 444)}
+    for code, (text, width) in glyphs.items():
+        if font.character_widths.get(chr(code)) == width:
+            font.character_map.setdefault(chr(code), text)
+
+
 def _layout_font(resource: DictionaryObject) -> Font:
     """Prefer explicit symbol glyphs when a subset retains a stale Unicode map."""
     font = Font.from_font_resource(resource)
     encoding = resource.get("/Encoding")
     if encoding == "/Identity-H":
         _complete_helvetica_map(font)
+        _complete_times_map(font)
     if not isinstance(encoding, DictionaryObject) or font.sub_type != "Type1":
         return font
     code = 0

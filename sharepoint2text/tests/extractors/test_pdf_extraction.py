@@ -1719,6 +1719,56 @@ def test_pdf_table_extraction_6() -> None:
     tc.assertEqual([table], list(pdf.iter_tables()))
 
 
+def test_pdf_table_extraction_7() -> None:
+    """Verify every cell of the FedEx Freight operating results and statistics."""
+    path = "sharepoint2text/tests/resources/pdf/tables/fedex-Annual-Report.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertIsNone(table.caption)
+    tc.assertEqual((31, 6), table.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "", "", "", "Percent of Revenue", ""],
+        ["", "2025", "2024", "Percent Change", "2025", "2024"],
+        ["Revenue", "$ 8,892", "$ 9,429", "(6)", "100.0 %", "100.0 %"],
+        ["Operating expenses:", None, None, None, None, None],
+        ["Salaries and employee benefits", "3,865", "3,923", "(1)", "43.5", "41.6"],
+        ["Purchased transportation", "807", "877", "(8)", "9.1", "9.3"],
+        ["Rentals", "287", "280", "3", "3.2", "3.0"],
+        ["Depreciation and amortization", "416", "404", "3", "4.7", "4.3"],
+        ["Fuel", "457", "571", "(20)", "5.1", "6.0"],
+        ["Maintenance and repairs", "332", "330", "1", "3.7", "3.5"],
+        ["Intercompany charges", "573", "543", "6", "6.5", "5.8"],
+        ["Other", "666", "680", "(2)", "7.5", "7.2"],
+        ["Total operating expenses", "7,403", "7,608", "(3)", "83.3 %", "80.7 %"],
+        ["Operating income", "$ 1,489", "$ 1,821", "(18)", None, None],
+        ["Operating margin", "16.7%", "19.3%", "(260) bp", None, None],
+        ["Average daily shipments (in thousands):", None, None, None, None, None],
+        ["Priority", "61.8", "64.9", "(5)", None, None],
+        ["Economy", "28.3", "29.1", "(3)", None, None],
+        ["Total average daily shipments", "90.1", "94.0", "(4)", None, None],
+        ["Weight per shipment (pounds):", None, None, None, None, None],
+        ["Priority", "941", "977", "(4)", None, None],
+        ["Economy", "873", "878", "(1)", None, None],
+        ["Composite weight per shipment", "920", "946", "(3)", None, None],
+        ["Revenue per shipment:", None, None, None, None, None],
+        ["Priority", "$ 358.84", "$ 361.38", "(1)", None, None],
+        ["Economy", "405.53", "411.25", "(1)", None, None],
+        ["Composite revenue per shipment", "$ 373.52", "$ 376.81", "(1)", None, None],
+        ["Revenue per hundredweight:", None, None, None, None, None],
+        ["Priority", "$ 38.13", "$ 36.98", "3", None, None],
+        ["Economy", "46.46", "46.86", "(1)", None, None],
+        ["Composite revenue per hundredweight", "$ 40.61", "$ 39.82", "2", None, None],
+    ], table.rows)
+    # fmt: on
+    tc.assertEqual([table], list(pdf.iter_tables()))
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()

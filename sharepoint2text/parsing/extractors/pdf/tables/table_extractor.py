@@ -42,6 +42,7 @@ FOOTNOTE_RISE = 0.6  # Maximum baseline shift in ems.
 FOOTNOTE_GAP = 2  # Maximum horizontal distance from the label in points.
 MAX_GRID_CELLS = 100_000  # Bound allocations on pages with dense vector artwork.
 SNAP = 1.5  # points, also collapses the two faces of a thin filled rule
+CELL_GUTTER = 2 * SNAP  # Adjacent cell borders can each be inset by SNAP.
 
 
 def _clusters(
@@ -216,7 +217,7 @@ def _spans(horizontal: list[Rule]) -> dict[tuple[int, int], Levels]:
         left, right = level[0].start, level[0].end
         joints: set[float] = set()
         for rule in level:
-            if rule.start > right + SNAP:
+            if rule.start > right + CELL_GUTTER:
                 add_span(left, right, y, joints)
                 left, right, joints = rule.start, rule.end, set()
             right = max(right, rule.end)
@@ -341,7 +342,7 @@ def _column_cuts(
             votes.extend([(v.axis, low), (v.axis, high)])
     cuts = [
         median(x for x, y in group)
-        for group in _clusters(votes, lambda v: v[0])
+        for group in _clusters(votes, lambda v: v[0], CELL_GUTTER)
         if len({y for x, y in group}) >= 2
     ]
     cuts = [x for x in cuts if left + 4 < x < right - 4]
