@@ -106,12 +106,12 @@ Maintenance Notes
 import io
 import logging
 import re
-import statistics
-from typing import Any, Generator, Iterable, Optional, Protocol
+from copy import copy
+from typing import Any, Generator, Optional, Protocol
 
-from pypdf import PdfReader
+from pypdf import PageObject, PdfReader
 from pypdf.errors import DependencyError, LimitReachedError, PyPdfError
-from pypdf.generic import ContentStream
+from pypdf.generic import ContentStream, NameObject
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
@@ -151,11 +151,6 @@ _DASH_RANGE_RE = re.compile(r"[\u2010-\u2013\u2212]")
 _WHITESPACE_RE = re.compile(r"\s+")
 
 # =============================================================================
-# Type Aliases
-# =============================================================================
-TextSegment = tuple[float, float, str, float]  # (y, x, text, font_size)
-
-# =============================================================================
 # PDF Filter to Image Format Mapping
 # =============================================================================
 # Maps PDF compression filter names to image format identifiers
@@ -187,18 +182,6 @@ class PageLike(Protocol):
     The protocol keeps page parsing testable without coupling helpers to a
     specific pypdf page implementation.
     """
-
-    def extract_text(self, *args: Any, **kwargs: Any) -> str:
-        """Extract visible text from this PDF page.
-
-        Args:
-            *args: Positional options forwarded to the PDF implementation.
-            **kwargs: Keyword options forwarded to the PDF implementation.
-
-        Returns:
-            Visible page text in content-stream order.
-        """
-        ...
 
     def get(self, key: str, default: Any = None) -> Any:
         """Return a page dictionary value with an optional default.
@@ -395,16 +378,7 @@ def read_pdf(
         for page_num, page in enumerate(reader.pages, start=1):
             images = [] if skip_images else _extract_image_bytes(page, page_num)
             total_images += len(images)
-            page_text, _spatial_lines = _extract_text_with_spacing(page)
-            units.append(
-                ContentUnit(
-                    number=page_num,
-                    kind="page",
-                    text=page_text,
-                    images=images,
-                    tables=extract_page_tables(page),
-                )
-            )
+            units.append(_extract_page(page, page_num, images))
 
         logger.debug(
             "Extracted PDF",
@@ -511,114 +485,26 @@ def _extract_image_bytes(page: PageLike, page_num: int) -> list[ImageAsset]:
     return found_images
 
 
-def _extract_text_with_spacing(page: PageLike) -> tuple[str, list[str]]:
-    """
-    Extract text lines from a PDF page with spatial awareness.
+def _extract_page(
+    page: PageObject, page_num: int, images: list[ImageAsset]
+) -> ContentUnit:
+    """Share one lazy byte stream between text and table extraction."""
+    stream = page.get_contents()
+    if stream is None:
+        return ContentUnit(number=page_num, kind="page", images=images)
 
-    Uses the text visitor API to capture text positioning, then reconstructs
-    lines based on vertical position and adds spacing between text segments
-    based on horizontal gaps.
-
-    This is more accurate than simple text extraction for:
-        - Preserving column layouts
-        - Detecting paragraph breaks
-        - Separating table data from prose
-
-    Returns:
-        Tuple of:
-            - raw page text (string)
-            - List of text lines with appropriate spacing.
-    """
-    # Collect text segments with position information
-    segments: list[TextSegment] = []
-
-    def visitor(
-        text: str,
-        _cm: Any,
-        tm: Iterable[float],
-        _font_dict: Any,
-        font_size: Any,
-    ) -> None:
-        """Callback to capture text with its transformation matrix."""
-        if not text:
-            return
-        try:
-            tm_list = list(tm)
-            x = float(tm_list[4])  # Horizontal position
-            y = float(tm_list[5])  # Vertical position
-        except (IndexError, TypeError, ValueError) as exc:
-            logger.warning(
-                "Ignoring malformed PDF text position",
-                extra={"error_type": type(exc).__name__},
-            )
-            return
-        size = float(font_size) if font_size else 0.0
-        segments.append((y, x, text, size))
-
-    # Try spatial extraction, fall back to simple extraction on failure
-    try:
-        page_text = page.extract_text(visitor_text=visitor) or ""
-    except (TypeError, ValueError, KeyError) as exc:
-        logger.warning(
-            "Using simple PDF text extraction",
-            extra={
-                "error_type": type(exc).__name__,
-                "fallback_strategy": "simple_text",
-            },
-        )
-        page_text = page.extract_text() or ""
-        return page_text, page_text.splitlines()
-
-    if not segments:
-        return page_text, page_text.splitlines()
-
-    # Calculate dynamic tolerances based on median font size
-    font_sizes = [size for _, _, _, size in segments if size > 0]
-    median_size = float(statistics.median(font_sizes)) if font_sizes else 10.0
-    line_tolerance = max(1.0, median_size * 0.5)  # Y-distance for same line
-    word_gap_threshold = max(1.0, median_size * 0.4)  # X-distance for word break
-
-    # Sort segments by Y (descending) then X (ascending) for reading order
-    segments.sort(key=lambda item: (-item[0], item[1]))
-
-    # Check if all segments are on approximately the same line (degenerate case)
-    y_values = [item[0] for item in segments]
-    if max(y_values) - min(y_values) < line_tolerance:
-        return page_text, page_text.splitlines()
-
-    # Group segments into lines based on vertical proximity
-    lines: list[dict[str, Any]] = []
-    for y, x, text, size in segments:
-        if not lines or abs(y - lines[-1]["y"]) > line_tolerance:
-            lines.append({"y": y, "segments": [(x, text)]})
-            continue
-        lines[-1]["segments"].append((x, text))
-
-    # Reconstruct line text with appropriate word spacing
-    line_texts: list[str] = []
-    line_positions: list[float] = []
-    for line in lines:
-        line_positions.append(line["y"])
-        parts = []
-        last_x = None
-        for x, text in sorted(line["segments"], key=lambda item: item[0]):
-            # Add space if there's a significant horizontal gap
-            if last_x is not None and x - last_x > word_gap_threshold:
-                # Don't add space if there's a hyphen at the break point
-                if not (
-                    (parts and parts[-1].endswith(("-", "–", "—")))
-                    or text.startswith(("-", "–", "—"))
-                ):
-                    parts.append(" ")
-            parts.append(text)
-            last_x = x
-        line_text = "".join(parts)
-        line_texts.append(re.sub(r"\s+", " ", line_text).strip())
-
-    if len(line_positions) < 2:
-        return page_text, line_texts
-
-    return page_text, line_texts
+    # Keep raw glyph codes for both decoders. Only the local copy should hold
+    # parsed operations, since the reader retains its pages for footnote lookup.
+    stream.forced_encoding = "bytes"
+    local_page = copy(page)
+    local_page[NameObject("/Contents")] = stream
+    return ContentUnit(
+        number=page_num,
+        kind="page",
+        text=local_page.extract_text() or "",
+        images=images,
+        tables=extract_page_tables(local_page),
+    )
 
 
 def _extract_image(

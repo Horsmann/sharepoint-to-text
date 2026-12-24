@@ -391,7 +391,9 @@ def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule
     }
     if not fonts:
         return [], [], []
-    stream = ContentStream(page["/Contents"], page.pdf, "bytes")
+    stream = page["/Contents"]
+    if not isinstance(stream, ContentStream) or stream.forced_encoding != "bytes":
+        stream = ContentStream(stream, page.pdf, "bytes")
     return _interpret(stream, fonts)
 
 
