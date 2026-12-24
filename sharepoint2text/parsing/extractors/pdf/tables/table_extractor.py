@@ -250,24 +250,129 @@ def _column_cuts(
     return cuts
 
 
+def _nested_rows(spans: dict[tuple[int, int], Levels]) -> None:
+    """Combine full-width group separators with shorter rules under detail columns."""
+    for (left, right), levels in list(spans.items()):
+        if len(levels) < 3 or (left, right) not in spans:
+            continue
+        # Segmented full rows already define cells. Shorter strokes over them
+        # can be shading, not additional row boundaries.
+        if any(len(joints) > 2 for _, joints in levels):
+            continue
+        low, high = levels[0][0], levels[-1][0]
+        for key, details in list(spans.items()):
+            if key[0] <= left or abs(key[1] - right) > SNAP or len(details) < 3:
+                continue
+            inside = [(y, joints) for y, joints in details if low < y < high]
+            if len(inside) < len(details) - 1 or len(inside) < MIN_ALIGNED_ROWS:
+                continue
+            if not all(len(joints) > 2 for _, joints in inside):
+                continue
+            levels.extend(inside)
+            levels.sort(key=lambda level: level[0])
+            del spans[key]
+
+
+def _external_header(
+    parts: list[Fragment], left: float, right: float, top: float
+) -> list[Fragment]:
+    """Collect adjacent bold lines directly above a grid without a top border."""
+    header: list[Fragment] = []
+    baseline = top
+    nearby = [f for f in parts if left <= f.x < right and f.y > top and not f.direction]
+    for line in reversed(list(_lines(nearby))):
+        size = median(f.size for f in line)
+        if line[0].y - baseline > 1.4 * size or not all(f.emphasized for f in line):
+            break
+        header.extend(line)
+        baseline = line[0].y
+    return header
+
+
+def _header_cuts(header: list[Fragment], inside: list[Fragment]) -> list[float]:
+    """Place boundaries in shared gaps near the spaces between header labels."""
+    rows = list(_spaced_rows(header))
+    if not rows or len(rows[-1][2]) < 3:
+        return []
+    fields = [field for _, _, line in _spaced_rows(inside + header) for field in line]
+    cuts = []
+    for first, second in pairwise(rows[-1][2]):
+        midpoint = (first[1] + second[0]) / 2
+        before = [end for start, end in fields if (start + end) / 2 < midpoint]
+        after = [start for start, end in fields if (start + end) / 2 >= midpoint]
+        if not before or not after or max(before) >= min(after):
+            return []
+        cuts.append((max(before) + min(after)) / 2)
+    return cuts
+
+
+def _matrix_grid(
+    parts: list[Fragment], left: float, right: float, edges: list[float]
+) -> Grid | None:
+    """Use rotated labels as column centers for a ruled checkmark matrix."""
+    top = edges[-1]
+    labels = [
+        f
+        for f in parts
+        if f.direction == 1 and left <= f.x < right and top <= f.y < top + 3 * f.size
+    ]
+    if len(labels) < MIN_ALIGNED_ROWS:
+        return None
+    marks = [
+        f
+        for f in parts
+        if f.text == "✓" and edges[0] < f.y < top and left <= f.x < right
+    ]
+    if len(marks) < MIN_ALIGNED_ROWS:
+        return None
+    size = median(f.size for f in labels)
+    centers = [
+        mean(f.x for f in group) for group in _clusters(labels, lambda f: f.x, size)
+    ]
+    if len(centers) < MIN_ALIGNED_ROWS:
+        return None
+    pitch = median(b - a for a, b in pairwise(centers))
+    cuts = [centers[0] - pitch / 2] + [(a + b) / 2 for a, b in pairwise(centers)]
+    bottom = max(edge for edge in edges if edge < min(f.y for f in marks))
+    header_top = max(f.y + f.width for f in labels)
+    return [left, *cuts, right], [edge for edge in edges if edge >= bottom] + [
+        header_top
+    ]
+
+
 def _rule_grids(
     horizontal: list[Rule], vertical: list[Rule], parts: list[Fragment]
 ) -> Iterator[Grid]:
-    for (left, right), levels in _spans(horizontal).items():
+    spans = _spans(horizontal)
+    _nested_rows(spans)
+    for (left, right), levels in spans.items():
         if len(levels) < 3:
             continue
         for section in _sections(levels, vertical, horizontal, left, right):
             edges = [y for y, _ in section]
             low, high = edges[0], edges[-1]
+            matrix = _matrix_grid(parts, left, right, edges)
+            if matrix:
+                yield matrix
+                continue
+            header = _external_header(parts, left, right, high)
             cuts = _column_cuts(section, vertical, left, right)
             if not cuts:
                 inside = [p for p in parts if low < p.y < high and left <= p.x < right]
-                cuts = _infer_cuts(list(_spaced_rows(inside)))
+                cuts = _header_cuts(header, inside) or _infer_cuts(
+                    list(_spaced_rows(inside))
+                )
             else:
                 cuts = sorted(
                     cuts + _extra_cuts(parts, [left, *cuts, right], low, high)
                 )
             if cuts:
+                if (
+                    header
+                    and len({bisect_right(cuts, f.x + f.width / 2) for f in header})
+                    == len(cuts) + 1
+                ):
+                    edges.append(max(f.y + f.size for f in header))
                 yield [left, *cuts, right], edges
 
 
@@ -430,7 +535,9 @@ def _caption_text(block: list[list[Fragment]], body_size: float) -> str | None:
         if not block:
             return None
         text = _cell_text(block[-1])
-        if not any(c.isalpha() for c in text) or text.endswith((".", "!", "?")):
+        if not any(c.isalpha() for c in text) or _cell_text(block[0]).endswith(
+            (".", "!", "?")
+        ):
             return None
     return _cell_text([p for line in block for p in line])
 
@@ -441,7 +548,11 @@ def _assign_cells(parts: list[Fragment], xs: list[float], ys: list[float]) -> Ce
         x = p.x + (p.width / 2 if not p.direction else -p.direction * p.size * 0.3)
         y = p.y + (p.direction * p.width / 2 if p.direction else p.size * 0.3)
         if xs[0] <= x < xs[-1] and ys[0] <= y < ys[-1]:
-            grid[-bisect_right(ys, y)][bisect_right(xs, x) - 1].append(p)
+            cell = grid[-bisect_right(ys, y)][bisect_right(xs, x) - 1]
+            # Slightly angled headings may use several rotated text runs.
+            if p.direction and cell and abs(cell[0].x - p.x) < p.size / 2:
+                p = p._replace(x=cell[0].x)
+            cell.append(p)
     return grid
 
 
@@ -455,7 +566,7 @@ def _numbered_list(rows: list[list[str]]) -> bool:
         return True
     if len(rows[0]) == 2:
         # Sequential superscript-like identifiers beside prose are footnotes.
-        ids = [row[0].rstrip(".") for row in rows]
+        ids = [row[0].strip("().") for row in rows]
         if (
             all(i.isdecimal() and len(i) < 6 for i in ids)
             and all(int(b) == int(a) + 1 for a, b in pairwise(ids))

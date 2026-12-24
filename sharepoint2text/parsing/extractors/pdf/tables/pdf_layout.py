@@ -145,7 +145,9 @@ def _runs(font: Font, item: bytes, state: _State) -> Iterator[tuple[str, float]]
     chars = font.get_unicode_characters(codes)
     # One code can map to a ligature or several Unicode characters.
     mask = "".join(" " if ch.isspace() else "x" for ch in chars)
-    for match in re.finditer(r" +|x+", mask):
+    # A large Tc can position separate cell values inside one text operand.
+    pattern = r" +|x" if state.char_space > state.size else r" +|x+"
+    for match in re.finditer(pattern, mask):
         start, end = match.span()
         run = codes[start:end]
         advance = state.scale * (
@@ -165,6 +167,26 @@ class _Path:
     pending: list[tuple[list[Rule], Rule]] = field(default_factory=list)
     point: Point | None = None
     origin: Point | None = None
+
+    curves: list[Point] = field(default_factory=list)
+    marks: list[Fragment] = field(default_factory=list)
+
+    def _checkmark(self) -> None:
+        """Recognize a closed tick by its low left elbow and high right tip."""
+        if not self.origin or self.point != self.origin or len(self.curves) < 4:
+            return
+        left, start = self.origin
+        right, top = max(self.curves, key=lambda point: point[1])
+        elbow, bottom = min(self.curves, key=lambda point: point[1])
+        width, height = right - left, top - bottom
+        if not (0 < height <= 2 * width and width <= 2 * height):
+            return
+        if not (
+            left < elbow < left + width / 2 and bottom < start < bottom + height / 2
+        ):
+            return
+        if all(left <= x <= right + AXIS_TOLERANCE for x, _ in self.curves):
+            self.marks.append(Fragment(left, bottom, width, height, "✓", 0))
 
     def _edge(self, destination: Point | None) -> None:
         start, self.point = self.point, destination
@@ -186,11 +208,13 @@ class _Path:
             self._edge(state._transform(x, y + height))
             self._edge(self.origin)
         elif op == b"m":
+            self.curves.clear()
             self.point = self.origin = state._transform(*args)
         elif op == b"l":
             self._edge(state._transform(*args))
         elif op in (b"c", b"v", b"y"):
             self.point = state._transform(*args[-2:])
+            self.curves.append(self.point)
         elif op == b"h":
             self._edge(self.origin)
         elif op in (b"n", b"S", b"s", b"f", b"F", b"f*", b"b", b"b*", b"B", b"B*"):
@@ -199,6 +223,9 @@ class _Path:
                     self._edge(self.origin)
                 for target, rule in self.pending:
                     target.append(rule)
+            if op in (b"f", b"f*") and self.curves:
+                self._checkmark()
+            self.curves.clear()
             self.pending.clear()
             self.point = self.origin = None
 
@@ -262,4 +289,6 @@ def _interpret(
                 state,
                 [] if any(pagination) else fragments,
             )
+    if any(part.direction for part in fragments):
+        fragments.extend(path.marks)
     return fragments, path.horizontal, path.vertical

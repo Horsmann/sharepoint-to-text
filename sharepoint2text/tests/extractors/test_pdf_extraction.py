@@ -1304,6 +1304,232 @@ def test_pdf_table_extraction_2() -> None:
     tc.assertEqual(expected, table.rows)
 
 
+def test_pdf_table_extraction_3() -> None:
+    """Verify one committee, qualifications and equity table on each respective page."""
+    path = "sharepoint2text/tests/resources/pdf/tables/microsoft_d908201ddef14a1.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(3, len(pdf.units))
+
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    committees = pdf.units[0].tables[0]
+    tc.assertIsNone(committees.caption)
+    tc.assertEqual((14, 5), committees.dimensions)
+    tc.assertEqual(
+        [
+            [
+                "Director",
+                "Audit",
+                "Compensation",
+                "Environmental, Social, and Public Policy",
+                "Governance and Nominating",
+            ],
+            ["Reid G. Hoffman", None, None, "Member", None],
+            ["Hugh F. Johnston", "Chair, Financial Expert", None, None, None],
+            ["Teri L. List", "Financial Expert and Member", None, None, "Member"],
+            ["Catherine MacGregor", None, "Member", "Member", None],
+            ["Mark A. L. Mason", None, None, None, "Member"],
+            ["Satya Nadella", None, None, None, None],
+            ["Sandra E. Peterson", None, "Member", None, "Chair"],
+            ["Penny S. Pritzker", None, None, "Chair", None],
+            [
+                "Carlos A. Rodriguez*",
+                "Financial Expert and Member",
+                "Chair",
+                None,
+                None,
+            ],
+            ["Charles W. Scharf", None, "Member", None, "Member"],
+            ["John W. Stanton", "Member", None, "Member", None],
+            ["Emma N. Walmsley", None, "Member", "Member", None],
+            ["Number of meetings in fiscal year 2025", "8", "5", "4", "4"],
+        ],
+        committees.rows,
+    )
+
+    tc.assertEqual(1, len(pdf.units[1].tables))
+    qualifications = pdf.units[1].tables[0]
+    tc.assertIsNone(qualifications.caption)
+    tc.assertEqual((8, 13), qualifications.dimensions)
+    tc.assertEqual(
+        [
+            [
+                "Qualifications and Expertise",
+                "Hoffman",
+                "Johnston",
+                "List",
+                "MacGregor",
+                "Mason",
+                "Nadella",
+                "Peterson",
+                "Pritzker",
+                "Rainey",
+                "Scharf",
+                "Stanton",
+                "Walmsley",
+            ],
+            [
+                "Board Diversity Representation of gender, ethnic, or other perspectives that expand the Board’s understanding of the needs and viewpoint of our customers, partners, employees, governments, and other stakeholders worldwide.",
+                None,
+                None,
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                None,
+                None,
+                None,
+                "✓",
+            ],
+            [
+                "Financial Leadership of a financial firm or management of the finance function of an enterprise, resulting in proficiency in complex financial management, capital allocation, and financial reporting processes.",
+                None,
+                "✓",
+                "✓",
+                None,
+                "✓",
+                None,
+                None,
+                None,
+                "✓",
+                "✓",
+                "✓",
+                None,
+            ],
+            [
+                "Global Business Experience driving business success in markets around the world, with an understanding of diverse business environments, economic conditions, cultures, and regulatory frameworks, and a broad perspective on global market opportunities.",
+                None,
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+            ],
+            [
+                "Leadership Extended leadership experience for a significant enterprise, resulting in a practical understanding of organizations, processes, strategic planning, and risk management. Demonstrated strengths in developing talent, planning succession, and driving change and long-term growth.",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+            ],
+            [
+                "Mergers and Acquisitions A history of leading growth through acquisitions and other business combinations, with the ability to assess “build or buy” decisions, analyze the fit of a target with a company’s strategy and culture, accurately value transactions, and evaluate operational integration plans.",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+                "✓",
+            ],
+            [
+                "Sales and Marketing Experience developing strategies to grow sales and market share, build brand awareness and equity, and enhance enterprise reputation.",
+                None,
+                None,
+                "✓",
+                "✓",
+                None,
+                "✓",
+                "✓",
+                None,
+                None,
+                "✓",
+                None,
+                "✓",
+            ],
+            [
+                "Technology A significant background working in technology, resulting in knowledge of how to anticipate technological trends, innovate through disruptive technologies like artificial intelligence, extend or create new business models, or oversee complex risks like cybersecurity.",
+                "✓",
+                None,
+                None,
+                None,
+                None,
+                "✓",
+                "✓",
+                None,
+                None,
+                "✓",
+                "✓",
+                None,
+            ],
+        ],
+        qualifications.rows,
+    )
+
+    tc.assertEqual(1, len(pdf.units[2].tables))
+    awards = pdf.units[2].tables[0]
+    tc.assertEqual("Stock Awards", awards.caption)
+    tc.assertEqual((33, 6), awards.dimensions)
+    tc.assertEqual(
+        [
+            [
+                "Named Executive",
+                "Award Date",
+                "Number of Shares or Units of Stock That Have Not Vested1 (#)",
+                "Market Value of Shares or Units of Stock That Have Not Vested2 ($)",
+                "Equity Incentive Plan Awards: Number of Unearned Shares, Units or Other Rights That Have Not Vested3 (#)",
+                "Equity Incentive Plan Awards: Market or Payout Value of Unearned Shares, Units, or Other Rights That Have Not Vested2 ($)",
+            ],
+            ["Satya Nadella", "9/19/2022", "308,8704", "153,635,027", None, None],
+            [None, "9/19/2023", None, None, "305,100", "151,759,791"],
+            [None, "9/16/2024", None, None, "119,865", "59,622,050"],
+            ["Amy E. Hood", "9/13/2021", "3,624", "1,802,614", None, None],
+            [None, "9/19/2022", "12,550", "6,242,496", None, None],
+            [None, "9/19/2022", "54,0534", "26,886,503", None, None],
+            [None, "9/18/2023", "16,686", "8,299,783", None, None],
+            [None, "9/18/2023", None, None, "53,394", "26,558,710"],
+            [None, "9/16/2024", "23,374", "11,626,461", None, None],
+            [None, "9/16/2024", None, None, "23,373", "11,625,964"],
+            ["Judson B. Althoff", "9/13/2021", "2,609", "1,297,743", None, None],
+            [None, "9/19/2022", "10,499", "5,222,308", None, None],
+            [None, "9/19/2022", "45,2204", "22,492,880", None, None],
+            [None, "9/18/2023", "15,866", "7,891,907", None, None],
+            [None, "9/18/2023", None, None, "50,772", "25,254,501"],
+            [None, "9/16/2024", "23,374", "11,626,461", None, None],
+            [None, "9/16/2024", None, None, "23,373", "11,625,964"],
+            ["Takeshi Numoto", "9/14/2020", "4045", "200,954", None, None],
+            [None, "9/13/2021", "1,155", "574,509", None, None],
+            [None, "9/19/2022", "3,999", "1,989,143", None, None],
+            [None, "9/19/2022", "17,2234", "8,566,892", None, None],
+            [None, "9/18/2023", "6,770", "3,367,466", None, None],
+            [None, "9/18/2023", None, None, "21,666", "10,776,885"],
+            [None, "9/16/2024", "8,511", "4,233,457", None, None],
+            [None, "9/16/2024", None, None, "8,511", "4,233,457"],
+            ["Bradford L. Smith", "9/13/2021", "3,210", "1,596,686", None, None],
+            [None, "9/19/2022", "11,116", "5,529,210", None, None],
+            [None, "9/19/2022", "47,8774", "23,814,499", None, None],
+            [None, "9/18/2023", "14,779", "7,351,222", None, None],
+            [None, "9/18/2023", None, None, "47,292", "23,523,514"],
+            [None, "9/16/2024", "23,374", "11,626,461", None, None],
+            [None, "9/16/2024", None, None, "23,373", "11,625,964"],
+        ],
+        awards.rows,
+    )
+    tc.assertEqual([committees, qualifications, awards], list(pdf.iter_tables()))
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()
