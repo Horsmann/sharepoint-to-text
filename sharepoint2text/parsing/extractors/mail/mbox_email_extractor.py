@@ -297,7 +297,7 @@ def _parse_message_date(value: str | None) -> str:
     try:
         return parsedate_to_datetime(decoded).isoformat()
     except (TypeError, ValueError):
-        logger.debug("Unable to parse message date header: %r", value)
+        logger.debug("Unable to parse message date header")
         return ""
 
 
@@ -595,7 +595,7 @@ def read_mbox_format_mail(
             message_count += 1
             yield m
 
-        logger.debug("Extracted MBOX: messages=%d", message_count)
+        logger.debug("Extracted MBOX", extra={"message_count": message_count})
     except ExtractionError:
         raise
     except (ValueError, TypeError, UnicodeDecodeError, OSError) as exc:

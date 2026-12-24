@@ -126,9 +126,8 @@ def read_csv(
                 rows.append(row)
 
         logger.debug(
-            "Extracted delimited text: rows=%d, encoding=%s",
-            len(rows),
-            detected_encoding,
+            "Extracted delimited text",
+            extra={"row_count": len(rows), "encoding": detected_encoding},
         )
 
         source_format = Path(path).suffix.lower().lstrip(".") if path else "csv"

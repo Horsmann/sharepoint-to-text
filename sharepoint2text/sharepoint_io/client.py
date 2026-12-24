@@ -296,8 +296,7 @@ class SharePointRestClient:
         token_url = _TOKEN_ENDPOINT_TEMPLATE.format(
             tenant_id=self._credentials.tenant_id
         )
-        logger.info("Fetching SharePoint access token")
-        logger.debug("SharePoint token endpoint: %s", token_url)
+        logger.debug("Fetching SharePoint access token")
         payload = urlencode(
             {
                 "client_id": self._credentials.client_id,
@@ -368,7 +367,6 @@ class SharePointRestClient:
                 url=url,
             )
         self._site_id = site_id
-        logger.debug("Resolved SharePoint site ID: %s", site_id)
         return site_id
 
     def list_all_files(
@@ -398,7 +396,7 @@ class SharePointRestClient:
                 continue
             files.append(file_meta)
 
-        logger.info("SharePoint listing complete: files=%d", len(files))
+        logger.info("SharePoint listing complete", extra={"file_count": len(files)})
         return files
 
     def list_files_filtered(
@@ -475,7 +473,7 @@ class SharePointRestClient:
                 )
             )
 
-        logger.info("SharePoint filter complete: matches=%d", len(matches))
+        logger.info("SharePoint filter complete", extra={"match_count": len(matches)})
         return matches
 
     def _walk_and_filter(
@@ -502,7 +500,7 @@ class SharePointRestClient:
             # Get the folder item ID first, then walk from there
             folder_item = self._get_folder_by_path(site_id, folder_path, drive_id)
             if folder_item is None:
-                logger.warning("SharePoint folder not found: %s", folder_path)
+                logger.warning("SharePoint folder not found")
                 return
             item_id = folder_item.get("id")
             parent_path = folder_path

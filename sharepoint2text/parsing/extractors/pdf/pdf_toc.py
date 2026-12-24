@@ -180,7 +180,9 @@ def extract_tables_of_contents(
         IndexError,
         RecursionError,
     ) as exc:
-        logger.warning("Cannot read PDF outline: %s", exc)
+        logger.warning(
+            "Cannot read PDF outline", extra={"error_type": type(exc).__name__}
+        )
         return []
     if not bookmarks:
         return []

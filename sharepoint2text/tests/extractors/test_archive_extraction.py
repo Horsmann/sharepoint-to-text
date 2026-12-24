@@ -631,18 +631,17 @@ def test_archive_path_traversal_logs_warning(caplog: Any) -> None:
         zf.writestr("../escape.txt", b"trying to escape")
     zip_buffer.seek(0)
 
-    with caplog.at_level(logging.WARNING):
-        list(read_archive(zip_buffer, path="test.zip"))
+    with caplog.at_level(logging.WARNING, logger=archive_module.__name__):
+        results = list(read_archive(zip_buffer, path="test.zip"))
 
-    # Should have logged a warning about the unsafe path
-    warning_messages = [
-        r.message for r in caplog.records if r.levelno == logging.WARNING
-    ]
-    tc.assertTrue(
-        any(
-            "unsafe" in msg.lower() or "skip" in msg.lower() for msg in warning_messages
-        ),
-        f"Expected warning about unsafe path, got: {warning_messages}",
+    tc.assertEqual(["safe"], [result.full_text for result in results])
+    tc.assertEqual(
+        [logging.WARNING],
+        [
+            record.levelno
+            for record in caplog.records
+            if record.name == archive_module.__name__
+        ],
     )
 
 

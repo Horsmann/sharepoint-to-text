@@ -323,12 +323,17 @@ def read_xls(
         if sheets:
             sheets[0].images = images
 
-        logger.debug(
-            "Extracted XLS: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            sum(len(unit.tables[0].rows) for unit in sheets if unit.tables),
-            len(images),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted XLS",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(unit.tables[0].rows) for unit in sheets if unit.tables
+                    ),
+                    "image_count": len(images),
+                },
+            )
 
         yield ExtractedDocument(
             format="xls",
@@ -363,7 +368,9 @@ def _extract_images_from_workbook(file_like: io.BytesIO) -> list[ImageAsset]:
                 return []
             data = ole.openstream("Workbook").read()
     except (OSError, IOError) as e:
-        logger.debug("Failed to read XLS Workbook stream: %s", e)
+        logger.debug(
+            "Failed to read XLS Workbook stream", extra={"error_type": type(e).__name__}
+        )
         return []
 
     if len(data) < 25:

@@ -374,7 +374,9 @@ def _extract_image(
                 },
             )
     except (KeyError, OSError, ValueError) as e:
-        logger.debug("Failed to extract image %s: %s", href, e)
+        logger.debug(
+            "Failed to extract ODP image", extra={"error_type": type(e).__name__}
+        )
         return ImageAsset(
             number=image_index,
             filename=name or href,
@@ -575,11 +577,14 @@ def read_odp(
             ctx.close()
 
         # Populate file metadata from path
-        logger.debug(
-            "Extracted ODP: slides=%d, images=%d",
-            len(slides),
-            sum(len(slide.images) for slide in slides),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted ODP",
+                extra={
+                    "slide_count": len(slides),
+                    "image_count": sum(len(slide.images) for slide in slides),
+                },
+            )
 
         slide_texts = [
             "\n".join(part for part in (slide.title, slide.text) if part).strip()

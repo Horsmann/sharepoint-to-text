@@ -369,7 +369,6 @@ def read_pdf(
                 raise ExtractionFileEncryptedError(
                     "PDF is encrypted or password-protected"
                 )
-        logger.debug("Parsing PDF with %d pages", len(reader.pages))
 
         skip_images = ignore_images or _should_skip_images(reader, file_like)
         if skip_images and not ignore_images:
@@ -393,9 +392,8 @@ def read_pdf(
             )
 
         logger.debug(
-            "Extracted PDF: pages=%d, images=%d",
-            len(reader.pages),
-            total_images,
+            "Extracted PDF",
+            extra={"page_count": len(reader.pages), "image_count": total_images},
         )
 
         yield ExtractedDocument(
@@ -487,7 +485,12 @@ def _extract_image_bytes(page: PageLike, page_num: int) -> list[ImageAsset]:
             found_images.append(image_data)
         except (KeyError, TypeError, ValueError, NotImplementedError) as e:
             logger.debug(
-                "Failed to extract image [%s] [%d]: %s", obj_name, image_index, e
+                "Failed to extract PDF image",
+                extra={
+                    "error_type": type(e).__name__,
+                    "page_number": page_num,
+                    "image_index": image_index,
+                },
             )
 
     return found_images
@@ -633,7 +636,9 @@ def _extract_image(
     try:
         data = image_obj.get_data()
     except (KeyError, ValueError, TypeError, NotImplementedError) as e:
-        logger.debug("Failed to extract PDF image data: %s", e)
+        logger.debug(
+            "Failed to extract PDF image data", extra={"error_type": type(e).__name__}
+        )
         data = image_obj._data if hasattr(image_obj, "_data") else b""
 
     resolved_caption = caption or _extract_image_alt_text(image_obj)
@@ -690,7 +695,9 @@ def _extract_page_mcid_data(
     try:
         stream = ContentStream(contents, page.pdf)
     except (TypeError, ValueError, KeyError) as e:
-        logger.debug("Failed to parse content stream: %s", e)
+        logger.debug(
+            "Failed to parse content stream", extra={"error_type": type(e).__name__}
+        )
         return [], [], {}
 
     # State tracking for nested marked content

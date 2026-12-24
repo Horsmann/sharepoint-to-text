@@ -306,7 +306,10 @@ class _RtfParser:
             full_text = "\n".join(p for p in self.paragraphs if p.strip())
             return self._build_document(full_text)
         except (UnicodeDecodeError, ValueError, re.error) as e:
-            logger.warning("RTF parsing failed; using plain-text fallback: %s", e)
+            logger.warning(
+                "Using plain text after RTF parsing failed",
+                extra={"error_type": type(e).__name__},
+            )
             try:
                 text = self._decode_rtf()
                 plain = self._strip_rtf_simple(text)
@@ -636,7 +639,9 @@ class _RtfParser:
             )
 
         if self.images:
-            logger.debug("Extracted RTF images: count=%d", len(self.images))
+            logger.debug(
+                "Extracted RTF images", extra={"image_count": len(self.images)}
+            )
 
     def _extract_tables(self, text: str) -> None:
         """Extract tables from RTF."""
@@ -688,7 +693,9 @@ class _RtfParser:
             )
 
         if self.tables:
-            logger.debug("Extracted RTF tables: count=%d", len(self.tables))
+            logger.debug(
+                "Extracted RTF tables", extra={"table_count": len(self.tables)}
+            )
 
     def _save_table(
         self, rows: list[list[str]], start_pos: int, page_breaks: list[int], idx: int

@@ -141,5 +141,7 @@ def split_notes(
     except LimitReachedError:
         raise
     except (PyPdfError, ValueError, TypeError, KeyError, IndexError) as exc:
-        logger.warning("Cannot read PDF notes: %s", exc)
+        logger.warning(
+            "Cannot read PDF notes", extra={"error_type": type(exc).__name__}
+        )
         return []

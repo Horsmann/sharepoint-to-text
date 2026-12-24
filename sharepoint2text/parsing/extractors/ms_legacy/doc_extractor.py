@@ -413,7 +413,7 @@ def read_doc(
     try:
         file_like.seek(0)
         if _is_docx_package(file_like):
-            logger.info("Detected a WordprocessingML package with a DOC extension")
+            logger.debug("Detected a WordprocessingML package with a DOC extension")
             yield from read_docx(
                 file_like=file_like, path=path, ignore_images=ignore_images
             )
@@ -423,12 +423,8 @@ def read_doc(
             document = doc.read()
             document.metadata = doc.get_metadata()
 
-            text_len = len(document.main_text)
             logger.debug(
-                "Extracted DOC: characters=%d, words=%d",
-                text_len,
-                document.metadata.properties.get("doc.num_words")
-                or len(document.main_text.split()),
+                "Extracted DOC", extra={"character_count": len(document.main_text)}
             )
             annotations = [
                 Annotation(kind=kind, text=text)
@@ -1167,5 +1163,7 @@ class _DocReader:
             UnicodeDecodeError,
             ValueError,
         ) as e:
-            logger.debug("Failed to extract DOC metadata: %s", e)
+            logger.debug(
+                "Failed to extract DOC metadata", extra={"error_type": type(e).__name__}
+            )
             return DocumentMetadata()

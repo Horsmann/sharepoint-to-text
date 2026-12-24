@@ -823,7 +823,9 @@ def _extract_images_from_context(
                 )
             )
         except (KeyError, ValueError, OSError, UnicodeDecodeError) as e:
-            logger.debug("Failed to extract DOCX image %s: %s", rel_id, e)
+            logger.debug(
+                "Failed to extract DOCX image", extra={"error_type": type(e).__name__}
+            )
             image_counter += 1
             images.append(
                 (
@@ -1111,10 +1113,12 @@ def read_docx(
             formulas = body_analysis.formulas
             comments = _extract_comments_from_context(ctx)
             logger.debug(
-                "Extracted DOCX: paragraphs=%d, tables=%d, images=%d",
-                len(paragraphs),
-                len(tables),
-                len(images),
+                "Extracted DOCX",
+                extra={
+                    "paragraph_count": len(paragraphs),
+                    "table_count": len(tables),
+                    "image_count": len(images),
+                },
             )
 
             annotations = [

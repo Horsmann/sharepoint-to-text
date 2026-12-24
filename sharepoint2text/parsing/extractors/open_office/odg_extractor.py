@@ -226,7 +226,8 @@ def read_odg(
             ctx.close()
 
         logger.debug(
-            "Extracted ODG: characters=%d, images=%d", len(full_text), len(images)
+            "Extracted ODG",
+            extra={"character_count": len(full_text), "image_count": len(images)},
         )
         yield ExtractedDocument(
             format="odg",

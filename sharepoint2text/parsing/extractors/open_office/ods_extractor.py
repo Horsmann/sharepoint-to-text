@@ -398,7 +398,10 @@ def _extract_images(
                         )
                     )
             except (KeyError, OSError, ValueError) as e:
-                logger.debug("Failed to extract image %s: %s", href, e)
+                logger.debug(
+                    "Failed to extract ODS image",
+                    extra={"error_type": type(e).__name__},
+                )
                 images.append(
                     ImageAsset(
                         number=image_counter,
@@ -599,12 +602,17 @@ def read_ods(
             ctx.close()
 
         # Populate file metadata from path
-        logger.debug(
-            "Extracted ODS: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            sum(len(sheet.tables[0].rows) for sheet in sheets if sheet.tables),
-            sum(len(sheet.images) for sheet in sheets),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted ODS",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(sheet.tables[0].rows) for sheet in sheets if sheet.tables
+                    ),
+                    "image_count": sum(len(sheet.images) for sheet in sheets),
+                },
+            )
 
         yield ExtractedDocument(
             format="ods",

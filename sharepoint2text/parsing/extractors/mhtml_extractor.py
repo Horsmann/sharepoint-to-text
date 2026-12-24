@@ -182,7 +182,9 @@ def _extract_from_mhtml(content: bytes) -> Optional[bytes]:
         if html_content:
             return html_content
     except (TypeError, ValueError) as e:
-        logger.debug("Standard MIME parsing failed: %s", e)
+        logger.debug(
+            "Standard MIME parsing failed", extra={"error_type": type(e).__name__}
+        )
 
     # Fallback: Try to find HTML content directly in the file
     # Some MHTML files have non-standard structure
@@ -225,7 +227,9 @@ def _extract_from_mhtml(content: bytes) -> Optional[bytes]:
             return html_match.group(1)
 
     except (AttributeError, ValueError, TypeError) as e:
-        logger.debug("Fallback HTML extraction failed: %s", e)
+        logger.debug(
+            "Fallback HTML extraction failed", extra={"error_type": type(e).__name__}
+        )
 
     return None
 
@@ -274,9 +278,7 @@ def read_mhtml(
         html_content = _extract_from_mhtml(content)
 
         if html_content is None:
-            logger.warning(
-                "No HTML content found in MHTML file: %s", path or "<in-memory>"
-            )
+            logger.warning("No HTML content found in MHTML file")
             yield ExtractedDocument(
                 format="mhtml",
                 source=source_metadata(path),
@@ -288,9 +290,7 @@ def read_mhtml(
         html_buffer = io.BytesIO(html_content)
         for result in read_html(html_buffer, path=path):
             logger.debug(
-                "Extracted MHTML: characters=%d, tables=%d",
-                len(result.full_text),
-                len(list(result.iter_tables())),
+                "Extracted MHTML", extra={"character_count": len(result.full_text)}
             )
             result.format = "mhtml"
             yield result

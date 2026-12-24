@@ -445,18 +445,16 @@ def _get_extractor(
 
     file_type = _resolve_file_type(path_str, force_plain_text=force_plain_text)
     if file_type is not None:
-        if force_plain_text:
-            logger.debug("Forcing plain text extraction for file: %s", path_str)
-        if _file_type_from_extension(path_lower):
+        if logger.isEnabledFor(logging.DEBUG):
+            if force_plain_text:
+                strategy = "forced"
+            elif _file_type_from_extension(path_lower):
+                strategy = "extension"
+            else:
+                strategy = "mime"
             logger.debug(
-                "Detected file type: %s (extension) for file: %s", file_type, path_str
-            )
-        elif mime_type is not None:
-            logger.debug(
-                "Detected file type: %s (MIME: %s) for file: %s",
-                file_type,
-                mime_type,
-                path_str,
+                "Selected extractor",
+                extra={"file_type": file_type, "routing_strategy": strategy},
             )
         extractor = _get_extractor_for_type(
             file_type,

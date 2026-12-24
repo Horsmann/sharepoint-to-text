@@ -164,16 +164,15 @@ def test_read_file_logs_one_debug_completion_without_info_noise(
     api_records = [
         record for record in caplog.records if record.name == "sharepoint2text._api"
     ]
-    completion_messages = [
-        record.getMessage()
-        for record in api_records
-        if record.getMessage().startswith("Extracted file:")
+    completions = [
+        record for record in api_records if hasattr(record, "documents_extracted")
     ]
 
     assert len(results) == 2
     assert not [record for record in api_records if record.levelno == logging.INFO]
-    assert len(completion_messages) == 1
-    assert completion_messages[0].endswith("(2 documents)")
+    assert len(completions) == 1
+    assert completions[0].levelno == logging.DEBUG
+    assert completions[0].documents_extracted == 2
 
 
 def test_package_exports_only_the_normalized_api() -> None:

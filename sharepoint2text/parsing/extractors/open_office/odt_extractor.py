@@ -621,7 +621,10 @@ def _extract_images_from_context(
                         )
                     )
             except (KeyError, OSError, ValueError) as e:
-                logger.debug("Failed to extract image %s: %s", href, e)
+                logger.debug(
+                    "Failed to extract ODT image",
+                    extra={"error_type": type(e).__name__},
+                )
                 images.append(
                     ImageAsset(
                         number=image_counter + 1,
@@ -680,7 +683,10 @@ def _extract_images_from_context(
                         )
                         processed_hrefs.add(href)
                 except (KeyError, OSError, ValueError) as e:
-                    logger.debug("Failed to extract image %s: %s", href, e)
+                    logger.debug(
+                        "Failed to extract ODT image",
+                        extra={"error_type": type(e).__name__},
+                    )
                     images.append(
                         ImageAsset(
                             number=image_counter + 1,
@@ -1009,10 +1015,12 @@ def read_odt(
             ctx.close()
 
         logger.debug(
-            "Extracted ODT: paragraphs=%d, tables=%d, images=%d",
-            len(paragraphs),
-            len(tables),
-            len(images),
+            "Extracted ODT",
+            extra={
+                "paragraph_count": len(paragraphs),
+                "table_count": len(tables),
+                "image_count": len(images),
+            },
         )
 
         units = _build_units(paragraphs, full_text, metadata.title, images, tables)

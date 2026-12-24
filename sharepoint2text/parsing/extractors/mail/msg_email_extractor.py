@@ -431,7 +431,7 @@ def read_msg_format_mail(
             try:
                 sent_date = parsedate_to_datetime(msg.sent_date).isoformat()
             except (TypeError, ValueError):
-                logger.debug("Unable to parse MSG sent_date: %r", msg.sent_date)
+                logger.debug("Unable to parse MSG sent_date")
 
         # Parse sender - expecting at least one result
         # msg.sender may be a single string or list depending on version
@@ -473,7 +473,7 @@ def read_msg_format_mail(
             message_id=msg.message_id or "",
         )
 
-        logger.debug("Extracted MSG: attachments=%d", len(attachments))
+        logger.debug("Extracted MSG", extra={"attachment_count": len(attachments)})
         yield content
     except ExtractionError:
         raise

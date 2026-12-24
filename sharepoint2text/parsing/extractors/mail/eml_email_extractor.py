@@ -205,9 +205,7 @@ def _read_eml_format(
                 try:
                     data = base64.b64decode(payload)
                 except (ValueError, TypeError):
-                    logger.debug(
-                        "Unable to base64-decode EML attachment payload: %s", filename
-                    )
+                    logger.debug("Unable to base64-decode EML attachment payload")
                     data = b""
             else:
                 if isinstance(payload, str):
@@ -305,8 +303,7 @@ def read_eml_format_mail(
         content.source = source_metadata(path)
 
         logger.debug(
-            "Extracted EML: attachments=%d",
-            len(content.attachments),
+            "Extracted EML", extra={"attachment_count": len(content.attachments)}
         )
 
         yield content

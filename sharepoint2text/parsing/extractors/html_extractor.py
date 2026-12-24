@@ -707,7 +707,10 @@ def read_html(
             root = parser.get_tree()
         except (ValueError, RecursionError) as exc:
             # Last resort: return empty content
-            logger.warning("Failed to parse HTML; returning empty content: %s", exc)
+            logger.warning(
+                "Returning empty content after HTML parsing failed",
+                extra={"error_type": type(exc).__name__},
+            )
             yield ExtractedDocument(
                 format="html",
                 source=source_metadata(path, encoding=encoding),
@@ -720,10 +723,12 @@ def read_html(
         text = extractor.extract(path)
 
         logger.debug(
-            "Extracted HTML: characters=%d, tables=%d, links=%d",
-            len(text),
-            len(extractor.tables),
-            len(extractor.links),
+            "Extracted HTML",
+            extra={
+                "character_count": len(text),
+                "table_count": len(extractor.tables),
+                "link_count": len(extractor.links),
+            },
         )
 
         metadata_properties = (
