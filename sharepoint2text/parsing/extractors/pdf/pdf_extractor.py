@@ -2,7 +2,7 @@
 PDF Content Extractor
 =====================
 
-Extracts text content, metadata, and embedded images from Portable Document
+Extracts text, tables, metadata, and embedded images from Portable Document
 Format (PDF) files using the pypdf library.
 
 File Format Background
@@ -47,6 +47,7 @@ Extracted Content
 -----------------
 Per-page content includes:
     - text: Extracted text content (may have layout artifacts)
+    - tables: Ruled and whitespace-aligned tables in page reading order
     - images: List of PdfImage objects with:
         - Binary data in original format
         - Dimensions (width, height)
@@ -120,6 +121,9 @@ from sharepoint2text.parsing.exceptions import (
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
 from sharepoint2text.parsing.extractors.pdf.pdf_toc import extract_tables_of_contents
+from sharepoint2text.parsing.extractors.pdf.tables.table_extractor import (
+    extract_page_tables,
+)
 from sharepoint2text.parsing.models import (
     ContentUnit,
     DocumentMetadata,
@@ -332,7 +336,7 @@ def read_pdf(
     Extract all relevant content from a PDF file.
 
     Primary entry point for PDF extraction. Uses pypdf to parse the document
-    structure, extract text from each page's content stream, and extract
+    structure, detect tables and text on each page, and extract
     embedded images from XObject resources.
 
     This function uses a generator pattern for API consistency with other
@@ -348,7 +352,7 @@ def read_pdf(
 
     Yields:
         ExtractedDocument: Single canonical PDF document containing:
-            - units: Canonical page content units in document order
+            - units: Pages with text, tables and images in document order
             - metadata: Canonical document and source metadata
 
     Note:
@@ -398,6 +402,7 @@ def read_pdf(
                     kind="page",
                     text=page_text,
                     images=images,
+                    tables=extract_page_tables(page),
                 )
             )
 

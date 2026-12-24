@@ -1,5 +1,9 @@
 import logging
+from io import BytesIO
 from unittest import TestCase
+
+from pypdf import PdfWriter
+from pypdf.generic import DecodedStreamObject, DictionaryObject, NameObject
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
@@ -70,9 +74,6 @@ def test_pdf__1() -> None:
     units = list(pdf.units)
     tc.assertEqual(1, units[0].number)
     tc.assertEqual("page", units[0].kind)
-
-    # tables
-    tc.assertEqual(0, len(list(pdf.iter_tables())))
 
 
 def test_pdf__2() -> None:
@@ -899,3 +900,100 @@ def test_pdf__3_table_of_contents() -> None:
 
     tc.assertEqual("Inhalt", toc.name)
     tc.assertEqual(10, len(toc.entries))
+
+
+def test_pdf_table_extraction_1() -> None:
+    """Verify the first report table through both page and document access."""
+    path = "sharepoint2text/tests/resources/pdf/tables/DHL-Group-Halbjahresbericht-2026.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+
+    expected = [
+        ["", "", "H1 2025", "H1 2026", "+/- %", "Q2 2025", "Q2 2026", "+/- %"],
+        ["Umsatz", "MIO €", "40.634", "42.787", "5,3", "19.826", "22.367", "12,8"],
+        [
+            "Ergebnis der betrieblichen Tätigkeit (EBIT)",
+            "MIO €",
+            "2.799",
+            "3.335",
+            "19,1",
+            "1.429",
+            "1.858",
+            "30,0",
+        ],
+        ["Umsatzrendite1", "%", "6,9", "7,8", "-", "7,2", "8,3", "-"],
+        [
+            "ROIC (Return on Invested Capital, Kapitalrendite)",
+            "%",
+            "13,8",
+            "14,9",
+            "-",
+            "-",
+            "-",
+            "-",
+        ],
+        [
+            "Konzernperiodenergebnis2",
+            "MIO €",
+            "1.602",
+            "1.818",
+            "13,5",
+            "815",
+            "1.010",
+            "23,9",
+        ],
+        [
+            "Free Cashflow ohne Akquisitionen und Desinvestitionen",
+            "MIO €",
+            "1.061",
+            "1.776",
+            "67,4",
+            "329",
+            "569",
+            "72,8",
+        ],
+        ["Nettofinanzverschuldung3", "MIO €", "21.516", "22.724", "5,6", "-", "-", "-"],
+        ["Ergebnis je Aktie4", "€", "1,40", "1,63", "16,7", "0,72", "0,91", "26,9"],
+        ["Anzahl der Beschäftigten5", None, "573.100", "576.627", "0,6", "-", "-", "-"],
+    ]
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertEqual("Ausgewählte Kennzahlen", table.caption)
+    tc.assertEqual((10, 8), table.dimensions)
+    tc.assertEqual(expected, table.rows)
+    tc.assertIs(table, next(pdf.iter_tables()))
+
+
+def test_pdf_borderless_table_after_blank_page() -> None:
+    """Keep a borderless table on its source page and preserve leading zeros."""
+    writer = PdfWriter()
+    writer.add_blank_page(width=200, height=200)
+    page = writer.add_blank_page(width=200, height=200)
+    font = DictionaryObject(
+        {
+            NameObject("/Type"): NameObject("/Font"),
+            NameObject("/Subtype"): NameObject("/Type1"),
+            NameObject("/BaseFont"): NameObject("/Helvetica"),
+        }
+    )
+    page[NameObject("/Resources")] = DictionaryObject(
+        {NameObject("/Font"): DictionaryObject({NameObject("/F1"): font})}
+    )
+    content = DecodedStreamObject()
+    content.set_data(
+        b"BT /F1 10 Tf 20 160 Td (Item) Tj 90 0 Td (Code) Tj "
+        b"-90 -16 Td (Hat) Tj 90 0 Td (001) Tj "
+        b"-90 -16 Td (Bag) Tj 90 0 Td (002) Tj ET"
+    )
+    page[NameObject("/Contents")] = content
+    stream = BytesIO()
+    writer.write(stream)
+
+    (document,) = read_pdf(stream)
+
+    tc.assertEqual([], document.units[0].tables)
+    tc.assertEqual(1, len(document.units[1].tables))
+    table = document.units[1].tables[0]
+    tc.assertEqual([["Item", "Code"], ["Hat", "001"], ["Bag", "002"]], table.rows)
+    tc.assertEqual([table], list(document.iter_tables()))

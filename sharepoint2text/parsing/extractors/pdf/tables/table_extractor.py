@@ -1,0 +1,596 @@
+"""Automatic, page-local table detection and extraction for text PDFs."""
+
+import logging
+import re
+import unicodedata
+from bisect import bisect_right
+from collections import Counter, defaultdict
+from collections.abc import Callable, Iterable, Iterator
+from itertools import groupby, pairwise
+from statistics import mean, median
+from typing import TypeVar
+
+from pypdf import PageObject
+from pypdf.errors import LimitReachedError, PyPdfError
+
+from sharepoint2text.parsing.models import CellValue, Table
+
+from .pdf_layout import Fragment, Rule, read_layout
+
+logger = logging.getLogger(__name__)
+Item = TypeVar("Item")
+Fields = list[list[float]]
+Row = tuple[float, float, Fields]
+Grid = tuple[list[float], list[float]]
+Levels = list[tuple[float, set[float]]]
+Cells = list[list[list[Fragment]]]
+MIN_ALIGNED_ROWS = 3
+MIN_TABLE_GAP = 60  # Points between separate ruled tables with shared margins.
+ALIGNMENT_TOLERANCE = 3
+BASELINE_TOLERANCE = 2
+WORD_GAP = 0.13  # Fraction of the local font size.
+FIELD_GAP = 0.85
+HEADER_SCALE = 1.12
+MAX_GRID_CELLS = 100_000  # Bound allocations on pages with dense vector artwork.
+SNAP = 1.5  # points, also collapses the two faces of a thin filled rule
+
+
+def _clusters(
+    values: Iterable[Item], key: Callable[[Item], float], tolerance: float = SNAP
+) -> Iterator[list[Item]]:
+    group: list[Item] = []
+    for value in sorted(values, key=key):
+        if group and key(value) - key(group[0]) > tolerance:
+            yield group
+            group = []
+        group.append(value)
+    if group:
+        yield group
+
+
+def _lines(parts: list[Fragment]) -> Iterator[list[Fragment]]:
+    """Sort in reading coordinates, including quarter-turn column headings."""
+    for direction, items in groupby(
+        sorted(parts, key=lambda p: p.direction), lambda p: p.direction
+    ):
+
+        def baseline(p: Fragment) -> float:
+            return direction * p.x if direction else -p.y
+
+        def start(p: Fragment) -> float:
+            return direction * p.y if direction else p.x
+
+        for line in _clusters(items, baseline, BASELINE_TOLERANCE):
+            yield sorted(line, key=start)
+
+
+def _cell_text(parts: list[Fragment]) -> str:
+    # Keep raised footnote markers after the label they annotate.
+    if parts and not any(p.direction for p in parts):
+        size = max(p.size for p in parts)
+        normal = [p for p in parts if p.size >= 0.8 * size]
+        adjusted = []
+        for p in parts:
+            if p.size < 0.8 * size and p.text.isdigit():
+                for q in normal:
+                    if 0 < p.y - q.y < 0.6 * size and abs(q.x + q.width - p.x) < 2:
+                        p = p._replace(y=q.y)
+                        break
+            adjusted.append(p)
+        parts = adjusted
+    result = ""
+    for line in _lines(parts):
+        text = ""
+        end = None
+        for p in line:
+            start = p.direction * p.y if p.direction else p.x
+            if end is not None and start - end > WORD_GAP * p.size:
+                text += " "
+            text += p.text
+            end = start + p.width
+        if result.endswith("-") and text[:1].islower():
+            result = result[:-1] + text
+        else:
+            result += " " + text
+    return unicodedata.normalize("NFC", result.replace("\xad", "")).strip()
+
+
+def _spaced_rows(parts: list[Fragment]) -> Iterator[Row]:
+    for line in _lines([p for p in parts if not p.direction]):
+        end = line[0].x
+        fields: Fields = []
+        for p in line:
+            if not fields or p.x - end > FIELD_GAP * p.size:
+                fields.append([p.x, p.x + p.width])
+            end = p.x + p.width
+            fields[-1][1] = end
+        yield line[0].y, median(p.size for p in line), fields
+
+
+def _infer_cuts(rows: list[Row]) -> list[float]:
+    """Find whitespace shared by the dominant row layout (left or right aligned)."""
+    counts = Counter(len(fields) for _, _, fields in rows if len(fields) > 1)
+    if not counts:
+        return []
+    n, count = counts.most_common(1)[0]
+    if count < 2:
+        return []
+    samples = [fields for _, _, fields in rows if len(fields) == n]
+    cuts = []
+    for left, right in pairwise(zip(*samples)):
+        lo = max(b for a, b in left)
+        hi = min(a for a, b in right)
+        if hi <= lo:
+            return []
+        cuts.append((hi + lo) / 2)
+    return cuts
+
+
+def _spans(horizontal: list[Rule]) -> dict[tuple[int, int], Levels]:
+    # Combine adjacent strokes into a row boundary but retain their junctions.
+    spans: dict[tuple[int, int], Levels] = defaultdict(list)
+
+    def add_span(left: float, right: float, y: float, joints: set[float]) -> None:
+        # Slightly thicker closing strokes can round to a different integer.
+        key = next(
+            (
+                k
+                for k in spans
+                if abs(k[0] - left) <= SNAP and abs(k[1] - right) <= SNAP
+            ),
+            (round(left), round(right)),
+        )
+        spans[key].append((y, joints))
+
+    for level in _clusters(horizontal, lambda r: r.axis):
+        y = median(r.axis for r in level)
+        level.sort(key=lambda rule: rule.start)
+        left, right = level[0].start, level[0].end
+        joints: set[float] = set()
+        for rule in level:
+            if rule.start > right + SNAP:
+                add_span(left, right, y, joints)
+                left, right, joints = rule.start, rule.end, set()
+            right = max(right, rule.end)
+            joints.update((rule.start, rule.end))
+        add_span(left, right, y, joints)
+
+    return spans
+
+
+def _sections(
+    levels: Levels, vertical: list[Rule], left: float, right: float
+) -> Iterator[Levels]:
+    ys = [y for y, _ in levels]
+    # Split separate tables sharing page margins across a large blank gap.
+    limit = max(MIN_TABLE_GAP, median(b - a for a, b in pairwise(ys)) * 3)
+    breaks = (
+        [0]
+        + [
+            i
+            for i, (a, b) in enumerate(pairwise(ys), 1)
+            if b - a > limit
+            and not any(
+                v.start <= a + SNAP
+                and v.end >= b - SNAP
+                and left - SNAP <= v.axis <= right + SNAP
+                for v in vertical
+            )
+        ]
+        + [len(ys)]
+    )
+    for start, end in pairwise(breaks):
+        if end - start >= 3:
+            yield levels[start:end]
+
+
+def _extra_cuts(
+    parts: list[Fragment], edges: list[float], low: float, high: float
+) -> list[float]:
+    # Shading can mark only some columns. Look for additional
+    # aligned fields inside each band, independently of the others.
+    extra = []
+    for a, b in pairwise(edges):
+        band = [
+            p for p in parts if low < p.y < high and a <= p.x < b and not p.direction
+        ]
+        rows = [fields for _, _, fields in _spaced_rows(band)]
+        if not rows:
+            continue
+        count, freq = Counter(map(len, rows)).most_common(1)[0]
+        if count < 2 or freq < max(3, len(rows) * 0.5):
+            continue
+        samples = [fields for fields in rows if len(fields) == count]
+        for lhs, rhs in pairwise(zip(*samples)):
+            lo = max(x[1] for x in lhs)
+            hi = min(x[0] for x in rhs)
+            if hi > lo and max(x[1] for x in rhs) - min(x[1] for x in rhs) < 4:
+                # Right-aligned numbers often have wider headings.
+                extra.append(lo + min(2, (hi - lo) / 2))
+    return extra
+
+
+def _column_cuts(
+    levels: Levels, vertical: list[Rule], left: float, right: float
+) -> list[float]:
+    low, high = levels[0][0], levels[-1][0]
+    votes: list[tuple[float, float]] = []
+    for y, joints in levels:
+        votes.extend((x, y) for x in joints)
+    for v in vertical:
+        if v.start <= low + SNAP and v.end >= high - SNAP:
+            votes.extend([(v.axis, low), (v.axis, high)])
+    cuts = [
+        median(x for x, y in group)
+        for group in _clusters(votes, lambda v: v[0])
+        if len({y for x, y in group}) >= 2
+    ]
+    cuts = [x for x in cuts if left + 4 < x < right - 4]
+    return cuts
+
+
+def _rule_grids(
+    horizontal: list[Rule], vertical: list[Rule], parts: list[Fragment]
+) -> Iterator[Grid]:
+    for (left, right), levels in _spans(horizontal).items():
+        if len(levels) < 3:
+            continue
+        for section in _sections(levels, vertical, left, right):
+            edges = [y for y, _ in section]
+            low, high = edges[0], edges[-1]
+            cuts = _column_cuts(section, vertical, left, right)
+            if not cuts:
+                inside = [p for p in parts if low < p.y < high and left <= p.x < right]
+                cuts = _infer_cuts(list(_spaced_rows(inside)))
+            else:
+                cuts = sorted(
+                    cuts + _extra_cuts(parts, [left, *cuts, right], low, high)
+                )
+            if cuts:
+                yield [left, *cuts, right], edges
+
+
+def _aligned(a: Fields, b: Fields) -> bool:
+    # Compare left edges, centres and right edges independently per column.
+    return len(a) == len(b) and all(
+        min(abs(left - x), abs(right - y), abs(left + right - x - y) / 2)
+        < ALIGNMENT_TOLERANCE
+        for (left, right), (x, y) in zip(a, b)
+    )
+
+
+def _header_gap(first: Row, second: Row, parts: list[Fragment]) -> bool:
+    """Allow extra whitespace after a styled column header."""
+    y, size, anchor = first
+    base, height, fields = second
+    return (
+        _aligned(anchor, fields)
+        and y - base <= 6 * height
+        and (
+            size >= HEADER_SCALE * height
+            or all(
+                any(
+                    p.emphasized
+                    and abs(p.y - y) < BASELINE_TOLERANCE
+                    and left <= p.x < right
+                    for p in parts
+                )
+                for left, right in anchor
+            )
+        )
+    )
+
+
+def _aligned_block(
+    rows: list[Row], i: int, parts: list[Fragment]
+) -> tuple[list[int], int, float]:
+    y, size, anchor = rows[i]
+    j = i + 1
+    starts = [i]
+    if j < len(rows) and _header_gap(rows[i], rows[j], parts):
+        starts.append(j)
+        size = rows[j][1]
+        j += 1
+    while j < len(rows):
+        base, height, fields = rows[j]
+        if rows[j - 1][0] - base > 2.6 * size or abs(height - size) > size * 0.35:
+            break
+        if _aligned(anchor, fields):
+            starts.append(j)
+        elif len(fields) != 1 or not any(
+            abs(fields[0][0] - x) < 3 for x, _ in anchor[1:]
+        ):
+            break
+        j += 1
+    return starts, j, size
+
+
+def _decoration(
+    block: list[Row], horizontal: list[Rule], size: float, count: int, cut: float
+) -> bool:
+    y, _, anchor = block[0]
+    # A rule on the baseline connecting fields is often a TOC leader.
+    if (
+        sum(
+            any(abs(h.axis - base) < 1 and h.start < cut < h.end for h in horizontal)
+            for base, _, _ in block
+        )
+        >= count / 2
+    ):
+        return True
+    # Small repeated swatches next to text indicate a chart legend.
+    ticks = [
+        h
+        for h in horizontal
+        if block[-1][0] - size < h.axis < y + size and h.end - h.start < size * 1.2
+    ]
+    return len(ticks) >= count * len(anchor)
+
+
+def _text_grids(parts: list[Fragment], horizontal: list[Rule]) -> Iterator[Grid]:
+    rows = list(_spaced_rows(parts))
+    i = 0
+    while i < len(rows):
+        if len(rows[i][2]) < 2:
+            i += 1
+            continue
+        starts, j, size = _aligned_block(rows, i, parts)
+        if len(starts) < MIN_ALIGNED_ROWS:
+            i += 1
+            continue
+        block = rows[i:j]
+        i = j
+        cuts = _infer_cuts(block)
+        if not cuts or _decoration(block, horizontal, size, len(starts), cuts[-1]):
+            continue
+        xs = [
+            min(fields[0][0] for _, _, fields in block) - 1,
+            *cuts,
+            max(fields[-1][1] for _, _, fields in block) + 1,
+        ]
+        ys = [rows[j - 1][0] - 0.3 * size] + [
+            rows[k][0] + 0.85 * size for k in reversed(starts)
+        ]
+        yield xs, ys
+
+
+CAPTION = re.compile(r"^(?:table|tabelle|tab\.?)\s*(?:[A-Z]?\d+|[IVX]+\b|[:–—])", re.I)
+
+
+def _find_headline(
+    parts: list[Fragment], bbox: tuple[float, float, float, float], body_size: float
+) -> str | None:
+    """Look across a generous blank gap, but never skip intervening prose."""
+    left, _, right, top = bbox
+    nearby = [
+        p
+        for p in parts
+        if not p.direction
+        and top < p.y <= top + 10 * body_size
+        and left - body_size <= p.x + p.width / 2 <= right + body_size
+    ]
+    block: list[list[Fragment]] = []
+    for line in reversed(list(_lines(nearby))):
+        size = median(p.size for p in line)
+        if block and line[0].y - block[-1][0].y > 1.8 * size:
+            break
+        text = _cell_text(line)
+        labeled = CAPTION.match(text)
+        # Exclude running heads with a distant page number, and prior data rows.
+        if not labeled and any(
+            b.x - a.x - a.width > 3 * size for a, b in pairwise(line)
+        ):
+            break
+        block.append(line)
+        if labeled or len(block) == 4:
+            break
+    if not block:
+        return None
+
+    return _caption_text(block, body_size)
+
+
+def _caption_text(block: list[list[Fragment]], body_size: float) -> str | None:
+    text = _cell_text(block[-1])
+    if not CAPTION.match(text):
+        # Trim ordinary prose above an unnumbered heading.
+        for i, line in enumerate(block):
+            if median(p.size for p in line) < HEADER_SCALE * body_size and sum(
+                p.width for p in line if p.emphasized
+            ) < 0.5 * sum(p.width for p in line):
+                block = block[:i]
+                break
+        if not block:
+            return None
+        text = _cell_text(block[-1])
+        if not any(c.isalpha() for c in text) or text.endswith((".", "!", "?")):
+            return None
+    return _cell_text([p for line in block for p in line])
+
+
+def _assign_cells(parts: list[Fragment], xs: list[float], ys: list[float]) -> Cells:
+    grid: Cells = [[[] for _ in xs[1:]] for _ in ys[1:]]
+    for p in parts:
+        x = p.x + (p.width / 2 if not p.direction else -p.direction * p.size * 0.3)
+        y = p.y + (p.direction * p.width / 2 if p.direction else p.size * 0.3)
+        if xs[0] <= x < xs[-1] and ys[0] <= y < ys[-1]:
+            grid[-bisect_right(ys, y)][bisect_right(xs, x) - 1].append(p)
+    return grid
+
+
+def _numbered_list(rows: list[list[str]]) -> bool:
+    # Contents pages can place two independent lists of numbered headings side by side.
+    if len(rows[0]) in (2, 3) and all(
+        re.match(r"^\d{1,4}\s*[^\W\d_]", " ".join(row[:-1]))
+        and re.match(r"^\d{1,4}\s*[^\W\d_]", row[-1])
+        for row in rows
+    ):
+        return True
+    if len(rows[0]) == 2:
+        # Sequential superscript-like identifiers beside prose are footnotes.
+        ids = [row[0].rstrip(".") for row in rows]
+        if (
+            all(i.isdecimal() and len(i) < 6 for i in ids)
+            and all(int(b) == int(a) + 1 for a, b in pairwise(ids))
+            and mean(len(row[1]) for row in rows) > 35
+        ):
+            return True
+
+    return False
+
+
+def _title(grid: Cells, rows: list[list[str]]) -> str | None:
+    # A spanning title can straddle multiple leaf columns, even mid-word.
+    top = [p for cell in grid[0] for p in cell]
+    runs = list(_spaced_rows(top))
+    if (
+        len(rows) > 2
+        and len(runs) == 1
+        and len(runs[0][2]) == 1
+        and not any(p.direction for p in top)
+        and sum(map(bool, rows[0])) < len(rows[0])
+    ):
+        return _cell_text(top)
+    return None
+
+
+def _has_header(
+    grid: Cells,
+    rows: list[list[str]],
+    ruled: bool,
+    body: list[Fragment],
+    body_size: float,
+) -> bool:
+    def numbers(row: list[str]) -> int:
+        return sum(bool(re.fullmatch(r"[+−-]?\d+(?:[.,]\d+)?%?", v)) for v in row)
+
+    first = [p for cell in grid[0] for p in cell]
+    styled_header = bool(first) and (
+        median(p.size for p in first) >= HEADER_SCALE * body_size
+        or (
+            all(any(p.emphasized for p in cell) for cell in grid[0] if cell)
+            and mean(p.emphasized for p in body) < 0.4
+        )
+    )
+    return (
+        styled_header
+        or any(p.direction for cell in grid[0] for p in cell)
+        or numbers(rows[0]) < median(numbers(row) for row in rows[1:])
+        or (ruled and not numbers(rows[0]))
+        or (
+            ruled
+            and any(len(list(_lines(cell))) > 1 for cell in grid[0])
+            and numbers(rows[0]) > 0
+        )
+    )
+
+
+def _values(rows: list[list[str]], header: bool) -> list[list[CellValue]]:
+    values: list[list[CellValue]] = []
+    if header:
+        # Keep duplicate and blank labels. Some PDFs omit the gap before a year.
+        values.append(
+            [
+                re.sub(r"^([HQ][1-4])((?:19|20)\d{2})$", r"\1 \2", label)
+                for label in rows.pop(0)
+            ]
+        )
+    values.extend([[value or None for value in row] for row in rows])
+    return values
+
+
+def _make_table(
+    parts: list[Fragment], xs: list[float], ys: list[float], ruled: bool
+) -> Table | None:
+    if (len(xs) - 1) * (len(ys) - 1) > MAX_GRID_CELLS:
+        return None
+    grid = _assign_cells(parts, xs, ys)
+    original_height = len(grid)
+    # Narrow decorative bands at either edge can look like empty header rows.
+    while grid and not any(grid[0]):
+        grid.pop(0)
+        ys = ys[:-1]
+    while grid and not any(grid[-1]):
+        grid.pop()
+        ys = ys[1:]
+    rows = [[_cell_text(cell) for cell in row] for row in grid]
+    populated = sum(sum(bool(v) for v in row) >= 2 for row in rows)
+    if populated < max(2, original_height * 0.5):
+        return None
+    if not ruled and _numbered_list(rows):
+        return None
+    title = _title(grid, rows) if ruled else None
+    if title:
+        rows.pop(0)
+        grid.pop(0)
+    body = [p for row in grid[1:] for cell in row for p in cell]
+    body_size = median(p.size for p in body)
+    values = _values(rows, _has_header(grid, rows, ruled, body, body_size))
+    caption = _find_headline(parts, (xs[0], ys[0], xs[-1], ys[-1]), body_size)
+    return Table(rows=values, name=title, caption=caption)
+
+
+def _visible_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
+    parts, horizontal, vertical = read_layout(page)
+    if not parts:
+        return [], [], []
+    box = page.cropbox
+    parts = [
+        p for p in parts if box.left <= p.x < box.right and box.bottom <= p.y < box.top
+    ]
+    horizontal = [
+        r
+        for r in horizontal
+        if box.left <= r.start < box.right and box.bottom <= r.axis <= box.top
+    ]
+    vertical = [
+        r
+        for r in vertical
+        if box.left <= r.axis <= box.right and box.bottom <= r.start < box.top
+    ]
+    return parts, horizontal, vertical
+
+
+def _detect(page: PageObject) -> list[Table]:
+    parts, horizontal, vertical = _visible_layout(page)
+    found: list[tuple[float, float, Table]] = []
+    for xs, ys in _rule_grids(horizontal, vertical, parts):
+        table = _make_table(parts, xs, ys, True)
+        if table is not None:
+            found.append((-ys[-1], xs[0], table))
+            # Exclude accepted cells from the borderless pass.
+            parts = [
+                p
+                for p in parts
+                if not (xs[0] <= p.x < xs[-1] and ys[0] <= p.y < ys[-1])
+            ]
+    for xs, ys in _text_grids(parts, horizontal):
+        table = _make_table(parts, xs, ys, False)
+        if table is not None:
+            found.append((-ys[-1], xs[0], table))
+    return [entry[2] for entry in sorted(found, key=lambda entry: entry[:2])]
+
+
+def extract_page_tables(page: PageObject) -> list[Table]:
+    """Detect ruled and whitespace-aligned tables on one PDF page.
+
+    Args:
+        page: Source page from the open PDF reader.
+
+    Returns:
+        Tables in reading order, or an empty list for unreadable layouts.
+
+    Raises:
+        LimitReachedError: If pypdf reaches a decompression limit.
+
+    Example:
+        >>> extract_page_tables(PageObject.create_blank_page(width=100, height=100))
+        []
+    """
+    try:
+        return _detect(page)
+    except LimitReachedError:
+        raise
+    except (PyPdfError, ValueError, TypeError, LookupError, ArithmeticError):
+        logger.warning("Unable to read PDF table layout", exc_info=True)
+        return []
