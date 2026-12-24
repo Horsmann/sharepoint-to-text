@@ -1798,6 +1798,48 @@ def test_pdf_table_extraction_8() -> None:
     tc.assertEqual([table], list(pdf.iter_tables()))
 
 
+def test_pdf_table_extraction_9() -> None:
+    """Verify both DPDHL guidance tables in left-to-right reading order."""
+    path = "sharepoint2text/tests/resources/pdf/tables/DPDHL-Presentation-Q1-2022.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(2, len(pdf.units[0].tables))
+
+    annual = pdf.units[0].tables[0]
+    tc.assertIsNone(annual.name)
+    tc.assertEqual("in € bn", annual.caption)
+    tc.assertEqual((8, 2), annual.dimensions)
+    tc.assertEqual(
+        [
+            ["EBIT", "2022 Guidance"],
+            ["Group", "8.0 +/- 5%"],
+            ["DHL", "7.0 +/- 4%"],
+            ["P&P Germany", "1.5 +/- 10%"],
+            ["Group Functions", "~-0.45"],
+            ["Free Cash Flow", "3.6 +/- 5%"],
+            ["Gross Capex (excl. leases)", "~4.2"],
+            ["Tax Rate", "~29%"],
+        ],
+        annual.rows,
+    )
+
+    mid_term = pdf.units[0].tables[1]
+    tc.assertEqual("Mid-term Guidance", mid_term.name)
+    tc.assertIsNone(mid_term.caption)
+    tc.assertEqual((3, 2), mid_term.dimensions)
+    tc.assertEqual(
+        [
+            ["2024 Group EBIT", "~8.5"],
+            ["Free Cash Flow 2022-2024 cumulative", "~11"],
+            ["Gross Capex (excl. leases) 2022-2024 cumulative", "~12"],
+        ],
+        mid_term.rows,
+    )
+    tc.assertEqual([annual, mid_term], list(pdf.iter_tables()))
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()
