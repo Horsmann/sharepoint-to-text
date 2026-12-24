@@ -7,63 +7,91 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
-### Fixed
-- Read each SharePoint folder page once, follow drive pagination, retain
-  drive-relative paths and compare fractional timestamps during filtering.
-- Keep ODS comments separate from cell values and preserve word boundaries
-  across hard line breaks in HTML and EPUB tables.
-- Match MIME hints case-insensitively and ignore parameters, including for
-  DOCM, PPTM, XLSM and XLSB. Macro-enabled Word documents report `docm`.
-- Keep Excel subjects separate from descriptions, retain XLS table names
-  and leave missing author and date fields empty.
-- Honor `extract_annotations` for documents inside ZIP, TAR and 7z archives.
-- Render HTML-only email bodies as readable text while preserving the original HTML.
-- Protect input files from accidental overwrites through CLI `--output`,
-  including symbolic links and hard links. Folder exports now require a
-  destination outside the input folder and preserve subdirectories when
-  the input path is relative.
-- Number colliding filenames in mirrored CLI exports and reject recursive
-  destinations reachable through directory links in the input tree.
-- Treat folder names such as `report[1]` literally in `read_many` and the CLI.
-- Keep decoded `--json-unit` text local to the selected unit.
-- Restrict CSV and TSV delimiter detection to commas, semicolons, tabs and
-  pipes so repeated letters and spaces no longer split single-column values.
-
 ### Added
-- Write Markdown, JSON Lines or unit-level JSON Lines from the CLI with
-  `--markdown`, `--jsonl` or `--jsonl-unit`. Folder errors identify each
-  failed file. Use `--strict` to return a failure status after processing.
-- Discover built-in formats with `supported_extensions()` and
-  `supported_mime_types()`. Preserve source paths with `read_bytes(filename=...)`.
-- Read PPTX and PPTM speaker notes, nested EPUB tables and captions, and
-  spreadsheet comments with cell addresses.
-- Traverse nested mail with `iter_attachments(recursive=True)` or extract
-  supported children lazily with `iter_attachment_documents()`.
-- Expose `TableOfContents` and `TocEntry` at the package root. Read EPUB 3
-  navigation and EPUB 2 NCX through `document.tables_of_contents` while
-  retaining the flat `epub.toc` links.
-- Report Excel sheet visibility and read XLSB core metadata.
-- [Extract tables from PDF pages](README.md#extract-tables-from-a-pdf)
-  automatically using drawn borders or aligned text. Read rows and optional
-  captions through `page.tables`, `document.iter_tables()`, or
-  [CLI JSON](doc/cli.md#pdf-tables). Detection works one page at a time
-  and does not perform OCR on scans or screenshots.
-- List built-in extensions and registered MIME types with
-  [`sharepoint2text --list-formats`](doc/cli.md#supported-formats).
-- [Navigate DOCX, ODT, and PDF documents by chapter and section](README.md#navigate-by-table-of-contents)
-  with `ExtractedDocument.tables_of_contents`. Entries expose nested sections,
-  page labels, section text, and footnotes where available. Extraction requires
-  a generated table of contents in DOCX or ODT, or bookmarks in PDF.
-  A manually typed contents list alone does not create entries.
+- List built-in extensions and MIME types with
+  [`sharepoint2text --list-formats`](doc/cli.md#supported-formats) or the
+  Python functions `supported_extensions()` and `supported_mime_types()`.
+- Export Markdown with `--markdown` or stream [JSON Lines](doc/cli.md#json-lines)
+  per document (`--jsonl`) or content unit (`--jsonl-unit`). Both JSON Lines
+  modes support `--include-binary`.
+- Folder exports report each failed file on stderr and keep successful
+  results. Use [`--strict`](doc/cli.md#batch-errors) to exit with status 1
+  after processing if any selected file failed.
+- Pass `filename` to [`read_bytes()`](README.md#read-from-bytes) to preserve
+  source paths, including archive member paths. An explicit `extension`
+  overrides the filename suffix. An unknown suffix falls back to `mime_type`.
+- Traverse [nested attachments](README.md#recursively-read-mail-attachments) with
+  `iter_attachments(recursive=True)` or lazily extract supported documents
+  with `iter_attachment_documents()`, which recurses by default. Both
+  iterators accept `max_depth` and default to a limit of five levels.
+- [Navigate by chapter and section](README.md#navigate-by-table-of-contents)
+  through `ExtractedDocument.tables_of_contents`. Read generated tables of
+  contents in DOCX and ODT, PDF bookmarks, and EPUB 3 navigation or EPUB 2
+  NCX links. Manually typed contents lists alone do not create entries.
+- Import `TableOfContents` and `TocEntry` from `sharepoint2text` to work with
+  nested sections, page labels, section text and footnotes where available.
+  EPUB also retains the flat `epub.toc` links.
 - Version 2 JSON preserves tables of contents. Older version 2 documents
   without the field load with an empty list.
+- [Extract tables from PDF pages](README.md#extract-tables-from-a-pdf)
+  automatically using drawn borders or aligned text. Read rows, names and
+  captions where available through `page.tables`, `document.iter_tables()` or
+  [CLI JSON](doc/cli.md#pdf-tables). Detection works one page at a time
+  and does not perform OCR on scans or screenshots.
+- Read PPTX and PPTM speaker notes as slide annotations and traditional
+  Excel and ODS comments as sheet annotations with A1 cell addresses.
+  Use `extract_annotations=True` or `--extract-annotations` to include
+  notes and comments in extracted text.
+- Report whether Excel sheets are hidden and read XLSB core metadata.
 
 ### Changed
-- [HTML tables](README.md#extracted-tables) retain their own captions.
+- Mirrored CLI exports stream messages from each mailbox into one file
+  without buffering the entire mailbox.
+- [HTML and EPUB tables](README.md#extracted-tables) retain their own captions.
   Nested tables follow their parent without duplicating their contents
   in the parent cells.
 - Markdown renders table captions and names, escapes backslashes and pipes
   in cells, and converts cell line breaks to `<br>`.
+- PDF text and table extraction share a single parse of each page's content
+  stream and reuse layout fonts across pages in the same document.
+- Extraction and SharePoint logs use structured fields for counts, request
+  status and error types. Routine log messages omit file paths and SharePoint
+  identifiers. Recoverable parsing failures and fallbacks now emit warnings.
+
+### Fixed
+- Protect input files from accidental overwrites through CLI `--output`,
+  including symbolic links and hard links. [Folder exports](doc/cli.md#file-and-folder-destinations)
+  require a destination outside the input folder. Recursive exports also
+  reject destinations reachable through directory links in the input tree.
+- Preserve existing CLI output when the input is missing or extraction
+  produces no results.
+- Preserve subdirectories for relative input paths and number colliding
+  filenames in mirrored exports, such as `report.txt` and `report.2.txt`.
+- Treat folder names such as `report[1]` literally in `read_many` and the CLI.
+- Keep decoded `--json-unit` text local to the selected unit.
+- Read each SharePoint folder page once and follow drive pagination.
+  Preserve drive-relative paths and correctly encode nested folder names
+  containing spaces or special characters.
+- Compare fractional seconds when filtering SharePoint files by creation
+  or modification time.
+- Match MIME hints case-insensitively and ignore parameters, including for
+  DOCM, PPTM, XLSM and XLSB. Both `.docm` and `.dotm` files report `docm`.
+- Keep Excel subjects separate from descriptions, use XLS sheet names as
+  table names and leave missing author and date fields empty.
+- Keep ODS comments separate from cell values and account for merged
+  cells when determining column positions.
+- Honor `extract_annotations` for documents inside ZIP, TAR and 7z archives.
+- Render HTML email bodies as readable text when no visible plain-text
+  alternative exists. Preserve the original HTML in EML, MSG and MBOX.
+- Preserve word boundaries across hard line breaks in HTML and EPUB tables.
+- Restrict CSV and TSV delimiter detection to commas, semicolons, tabs and
+  pipes so repeated letters and spaces no longer split single-column values.
+
+### Maintenance
+- Exclude `.agents/` and `.claude/` from package builds and correct the
+  project version in `uv.lock` to match 3.0.0.
+- Update GitHub Actions to `astral-sh/setup-uv` 10.4.2 and
+  `peter-evans/create-pull-request` 8.1.4.
 
 ## [3.0.0] - 2026-12-13
 ### Changed
