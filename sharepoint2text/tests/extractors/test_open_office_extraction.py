@@ -749,3 +749,17 @@ def test_read_odt_units() -> None:
     tc.assertEqual("Another Slide", units[1].title)
     tc.assertEqual("Good day!", units[1].text)
     tc.assertEqual(2, units[1].number)
+
+
+def test_odt_toc_content() -> None:
+    path = "sharepoint2text/tests/resources/open_office/odt-libre-toc.odt"
+    odt: ExtractedDocument = next(read_odt(read_file_to_file_like(path=path)))
+
+    tc.assertEqual(1, len(odt.tables_of_contents))
+
+    toc = odt.tables_of_contents[0]
+    tc.assertEqual("Table of Contents", toc.name)
+    tc.assertEqual("Chapter", toc.entries[0].name)
+    tc.assertEqual("1", toc.entries[0].start_page)
+    tc.assertEqual("", toc.entries[1].level)
+    tc.assertEqual("This is a sentence", toc.entries[0].text)
