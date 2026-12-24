@@ -366,8 +366,11 @@ def _extract_metadata_from_context(ctx: _PptxContext) -> DocumentMetadata:
     if revision_elem is not None and revision_elem.text:
         try:
             metadata.properties["pptx.revision"] = int(revision_elem.text)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.warning(
+                "Ignoring invalid PPTX revision",
+                extra={"error_type": type(exc).__name__},
+            )
 
     return metadata
 
@@ -408,7 +411,10 @@ def _extract_slide_comments_from_context(
                 )
             )
     except (AttributeError, TypeError, ValueError) as e:
-        logger.debug("Failed to extract comments for slide %d: %s", slide_number, e)
+        logger.warning(
+            "Failed to extract comments for slide",
+            extra={"error_type": type(e).__name__, "slide_number": slide_number},
+        )
 
     return comments
 
@@ -476,7 +482,11 @@ def _get_shape_position(shape_elem: ET.Element) -> tuple[int, int]:
                         return (999999998, 0)
 
         return (999999999, 999999999)
-    except (AttributeError, TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError) as exc:
+        logger.warning(
+            "Placing shape with unknown position last",
+            extra={"error_type": type(exc).__name__},
+        )
         return (999999999, 999999999)
 
 
@@ -707,7 +717,13 @@ def _process_slide_from_context(
                             (position, "image_caption", f"[Image: {description}]")
                         )
             except (KeyError, ValueError, OSError) as e:
-                logger.debug("Failed to extract image on slide %d: %s", slide_number, e)
+                logger.warning(
+                    "Failed to extract image on slide",
+                    extra={
+                        "error_type": type(e).__name__,
+                        "slide_number": slide_number,
+                    },
+                )
             continue
 
         # Table extraction
@@ -720,7 +736,13 @@ def _process_slide_from_context(
                     if table_text:
                         ordered_content.append((position, "table", table_text))
             except (AttributeError, TypeError, ValueError) as e:
-                logger.debug("Failed to extract table on slide %d: %s", slide_number, e)
+                logger.warning(
+                    "Failed to extract table on slide",
+                    extra={
+                        "error_type": type(e).__name__,
+                        "slide_number": slide_number,
+                    },
+                )
             continue
 
         # Shape (text) extraction
@@ -917,12 +939,16 @@ def read_pptx(
                 )
                 slides_result.append(slide)
 
-            total_images = sum(len(slide.images) for slide in slides_result)
-            logger.debug(
-                "Extracted PPTX: slides=%d, images=%d",
-                len(slides_result),
-                total_images,
-            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Extracted PPTX",
+                    extra={
+                        "slide_count": len(slides_result),
+                        "image_count": sum(
+                            len(slide.images) for slide in slides_result
+                        ),
+                    },
+                )
 
             source_format = (
                 path.rsplit(".", 1)[-1].lower() if path and "." in path else "pptx"

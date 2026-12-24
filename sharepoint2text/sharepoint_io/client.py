@@ -265,7 +265,11 @@ def _parse_iso_datetime(dt_string: str) -> datetime | None:
             else:
                 dt_string = base
         return datetime.fromisoformat(dt_string)
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError) as exc:
+        logger.warning(
+            "Excluding SharePoint file with invalid timestamp",
+            extra={"error_type": type(exc).__name__},
+        )
         return None
 
 
@@ -296,8 +300,7 @@ class SharePointRestClient:
         token_url = _TOKEN_ENDPOINT_TEMPLATE.format(
             tenant_id=self._credentials.tenant_id
         )
-        logger.info("Fetching SharePoint access token")
-        logger.debug("SharePoint token endpoint: %s", token_url)
+        logger.debug("Fetching SharePoint access token")
         payload = urlencode(
             {
                 "client_id": self._credentials.client_id,
@@ -368,7 +371,6 @@ class SharePointRestClient:
                 url=url,
             )
         self._site_id = site_id
-        logger.debug("Resolved SharePoint site ID: %s", site_id)
         return site_id
 
     def list_all_files(
@@ -389,6 +391,10 @@ class SharePointRestClient:
             A list of file metadata objects. Each item contains the file name,
             id, URLs, timestamps, and any detected custom fields.
         """
+        logger.debug(
+            "Starting SharePoint listing",
+            extra={"include_root_files": include_root_files},
+        )
         site_id = self.get_site_id()
         files: list[SharePointFileMetadata] = []
 
@@ -398,7 +404,7 @@ class SharePointRestClient:
                 continue
             files.append(file_meta)
 
-        logger.info("SharePoint listing complete: files=%d", len(files))
+        logger.info("SharePoint listing complete", extra={"file_count": len(files)})
         return files
 
     def list_files_filtered(
@@ -451,6 +457,10 @@ class SharePointRestClient:
         site_id = self.get_site_id()
         target_folders = file_filter.get_target_folders()
 
+        logger.debug(
+            "Starting SharePoint filter",
+            extra={"target_folder_count": len(target_folders)},
+        )
         matches: list[SharePointFileMetadata] = []
 
         if target_folders:
@@ -475,7 +485,7 @@ class SharePointRestClient:
                 )
             )
 
-        logger.info("SharePoint filter complete: matches=%d", len(matches))
+        logger.info("SharePoint filter complete", extra={"match_count": len(matches)})
         return matches
 
     def _walk_and_filter(
@@ -502,7 +512,7 @@ class SharePointRestClient:
             # Get the folder item ID first, then walk from there
             folder_item = self._get_folder_by_path(site_id, folder_path, drive_id)
             if folder_item is None:
-                logger.warning("SharePoint folder not found: %s", folder_path)
+                logger.warning("SharePoint folder not found")
                 return
             item_id = folder_item.get("id")
             parent_path = folder_path
@@ -909,8 +919,14 @@ class SharePointRestClient:
             if response is not None:
                 try:
                     response.close()  # type: ignore[union-attr]
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as exc:
+                    logger.warning(
+                        "Could not close SharePoint response",
+                        extra={
+                            "request_kind": request_kind,
+                            "error_type": type(exc).__name__,
+                        },
+                    )
 
         if status is None or not (200 <= status < 300):
             raise SharePointRequestError(
@@ -919,4 +935,8 @@ class SharePointRestClient:
                 body=body.decode("utf-8", errors="replace") if body else None,
                 url=request.full_url,
             )
+        logger.debug(
+            "SharePoint request succeeded",
+            extra={"request_kind": request_kind, "status_code": status},
+        )
         return status, body

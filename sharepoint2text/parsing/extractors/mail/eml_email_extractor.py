@@ -172,7 +172,10 @@ def _read_eml_format(
     if mail.date:
         try:
             date_str = mail.date.isoformat()
-        except AttributeError:
+        except AttributeError as exc:
+            logger.warning(
+                "Keeping unformatted EML date", extra={"error_type": type(exc).__name__}
+            )
             date_str = str(mail.date)
 
     # Body extraction - mailparser uses text_plain/text_html attributes
@@ -204,9 +207,10 @@ def _read_eml_format(
             if is_binary:
                 try:
                     data = base64.b64decode(payload)
-                except (ValueError, TypeError):
-                    logger.debug(
-                        "Unable to base64-decode EML attachment payload: %s", filename
+                except (ValueError, TypeError) as exc:
+                    logger.warning(
+                        "Returning empty EML attachment data",
+                        extra={"error_type": type(exc).__name__},
                     )
                     data = b""
             else:
@@ -305,8 +309,7 @@ def read_eml_format_mail(
         content.source = source_metadata(path)
 
         logger.debug(
-            "Extracted EML: attachments=%d",
-            len(content.attachments),
+            "Extracted EML", extra={"attachment_count": len(content.attachments)}
         )
 
         yield content

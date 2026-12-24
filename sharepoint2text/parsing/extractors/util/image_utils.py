@@ -9,8 +9,11 @@ These utilities handle the OfficeArt BLIP (Binary Large Image Picture)
 format used to embed images in OLE2 compound documents.
 """
 
+import logging
 import struct
 from typing import Optional
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # OfficeArt BLIP Record Type Constants (from MS-ODRAW specification)
@@ -134,7 +137,10 @@ def wrap_dib_as_bmp(dib_data: bytes) -> bytes | None:
         bmp_header = b"BM" + struct.pack("<IHHI", file_size, 0, 0, pixel_offset)
         return bmp_header + dib_data
 
-    except struct.error:
+    except struct.error as exc:
+        logger.warning(
+            "Skipping malformed bitmap", extra={"error_type": type(exc).__name__}
+        )
         return None
 
 
@@ -181,8 +187,10 @@ def get_image_dimensions(
             height = struct.unpack_from("<H", data, 8)[0]
             return (width, height)
 
-    except (struct.error, IndexError):
-        pass
+    except (struct.error, IndexError) as exc:
+        logger.warning(
+            "Image dimensions unavailable", extra={"error_type": type(exc).__name__}
+        )
 
     return (None, None)
 

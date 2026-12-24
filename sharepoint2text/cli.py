@@ -3,6 +3,7 @@ from __future__ import annotations
 import argparse
 import itertools
 import json
+import logging
 import os
 import sys
 from dataclasses import replace
@@ -28,6 +29,10 @@ from sharepoint2text.parsing.router import (
     _EXTENSION_ALIASES,
     _EXTRACTOR_REGISTRY,
 )
+
+logger = logging.getLogger(__name__)
+# Keep the default CLI diagnostic on stderr when no application handler exists.
+logger.addHandler(logging.NullHandler())
 
 _MIN_ZIP_BOMB_LIMIT_MULTIPLIER = 2
 _MAX_ZIP_BOMB_LIMIT_MULTIPLIER = 10
@@ -621,7 +626,11 @@ def _compute_output_path(
     # Get the relative path from the input folder
     try:
         relative_path = source_path.relative_to(input_folder)
-    except ValueError:
+    except ValueError as exc:
+        logger.warning(
+            "Using filename outside input directory",
+            extra={"error_type": type(exc).__name__},
+        )
         # If source_path is not relative to input_folder, use just the filename
         relative_path = Path(source_path.name)
 
@@ -740,6 +749,10 @@ def _process_folder_to_folder(
         files_written += 1
         print(f"Extracted: {source_path} -> {output_path}", file=sys.stderr)
 
+    logger.debug(
+        "Finished folder output",
+        extra={"output_destination": "folder", "files_written": files_written},
+    )
     return files_written
 
 
@@ -863,6 +876,15 @@ def main(argv: Sequence[str] | None = None) -> int:
 
         max_file_size_bytes = int(args.max_file_size_mb * 1024 * 1024)
 
+        logger.debug(
+            "Starting CLI extraction",
+            extra={
+                "folder_input": args.folder is not None,
+                "json_output": args.json,
+                "unit_output": args.json_unit,
+            },
+        )
+
         # Check for folder-to-folder output mode
         if args.folder and args.output and args.output.is_dir():
             # Folder extraction with folder output: write each file separately
@@ -945,6 +967,12 @@ def main(argv: Sequence[str] | None = None) -> int:
             if output_file is not None:
                 output_file.close()
 
+        logger.debug(
+            "Finished writing extraction results",
+            extra={
+                "output_destination": "file" if output_file is not None else "stdout"
+            },
+        )
         return 0
     except (
         FileNotFoundError,
@@ -956,6 +984,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         TypeError,
         sharepoint2text.ExtractionError,
     ) as exc:
+        logger.error("CLI extraction failed", extra={"error_type": type(exc).__name__})
         print(f"sharepoint2text: {exc}", file=sys.stderr)
         return 1
 

@@ -6,6 +6,8 @@ These tests mock HTTP calls so no actual SharePoint connection is needed.
 
 import io
 import json
+import logging
+from unittest import TestCase
 from unittest.mock import MagicMock
 from urllib.parse import urlparse
 
@@ -649,3 +651,118 @@ class TestSharePointFileMetadata:
         assert meta.size is None
         assert meta.custom_fields is None
         assert meta.parent_path is None
+
+
+def test_request_flow_logging(
+    credentials: EntraIDAppCredentials, site_url: str
+) -> None:
+    """Trace authentication, site lookup and download without exposing payloads.
+
+    Args:
+        credentials (EntraIDAppCredentials): Test credentials.
+        site_url (str): Test site address.
+    """
+    responses = [
+        _make_mock_response({"access_token": "private"}),
+        _make_mock_response({"id": "private"}),
+        _make_mock_response(b"private"),
+    ]
+    responses[-1].close.side_effect = OSError("private")
+    client = SharePointRestClient(
+        site_url, credentials, request_func=MagicMock(side_effect=responses)
+    )
+    tc = TestCase()
+    with tc.assertLogs(
+        "sharepoint2text.sharepoint_io.client", level="DEBUG"
+    ) as captured:
+        tc.assertEqual(b"private", client.download_file("private"))
+    tc.assertEqual(
+        [("token", 200), ("API", 200), ("file download", 200)],
+        [
+            (record.request_kind, record.status_code)
+            for record in captured.records
+            if hasattr(record, "status_code")
+        ],
+    )
+    (warning,) = [
+        record for record in captured.records if record.levelno == logging.WARNING
+    ]
+    tc.assertEqual("OSError", warning.error_type)
+    tc.assertEqual("file download", warning.request_kind)
+    tc.assertIsNone(warning.exc_info)
+
+
+def test_listing_flow_logging(
+    credentials: EntraIDAppCredentials, site_url: str
+) -> None:
+    """Check that empty listings have a start decision and an explicit outcome.
+
+    Args:
+        credentials (EntraIDAppCredentials): Test credentials.
+        site_url (str): Test site address.
+    """
+    responses = [
+        _make_mock_response({"access_token": "private"}),
+        _make_mock_response({"id": "private"}),
+        _make_mock_response({"value": []}),
+        _make_mock_response({"value": []}),
+        _make_mock_response({"value": []}),
+        _make_mock_response({"value": []}),
+    ]
+    client = SharePointRestClient(
+        site_url, credentials, request_func=MagicMock(side_effect=responses)
+    )
+    tc = TestCase()
+    with tc.assertLogs(
+        "sharepoint2text.sharepoint_io.client", level="DEBUG"
+    ) as captured:
+        tc.assertEqual([], client.list_all_files(include_root_files=False))
+        tc.assertEqual([], client.list_files_filtered(FileFilter()))
+    listing, listed, filtering, filtered = [
+        record
+        for record in captured.records
+        if hasattr(record, "include_root_files")
+        or hasattr(record, "target_folder_count")
+        or record.levelno == logging.INFO
+    ]
+    tc.assertEqual(logging.DEBUG, listing.levelno)
+    tc.assertIs(False, listing.include_root_files)
+    tc.assertEqual(logging.INFO, listed.levelno)
+    tc.assertEqual(0, listed.file_count)
+    tc.assertEqual(logging.DEBUG, filtering.levelno)
+    tc.assertEqual(0, filtering.target_folder_count)
+    tc.assertEqual(logging.INFO, filtered.levelno)
+    tc.assertEqual(0, filtered.match_count)
+
+
+def test_each_invalid_listing_date_warns(
+    credentials: EntraIDAppCredentials, site_url: str
+) -> None:
+    """Report each malformed date encountered while filtering a library.
+
+    Args:
+        credentials (EntraIDAppCredentials): Test credentials.
+        site_url (str): Test site address.
+    """
+    from datetime import datetime, timezone
+
+    items = [{"file": {}, "createdDateTime": "private"} for _ in range(3)]
+    responses = [
+        _make_mock_response({"access_token": "private"}),
+        _make_mock_response({"id": "private"}),
+        _make_mock_response({"value": items}),
+        _make_mock_response({"value": []}),
+    ]
+    client = SharePointRestClient(
+        site_url, credentials, request_func=MagicMock(side_effect=responses)
+    )
+    tc = TestCase()
+    cutoff = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    with tc.assertLogs("sharepoint2text", level="WARNING") as captured:
+        tc.assertEqual([], client.list_files_created_since(cutoff))
+    tc.assertEqual(3, len(captured.records))
+    for warning in captured.records:
+        tc.assertEqual(logging.WARNING, warning.levelno)
+        tc.assertEqual("ValueError", warning.error_type)
+        tc.assertIsNone(warning.exc_info)
+        tc.assertEqual((), warning.args)

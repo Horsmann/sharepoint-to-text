@@ -274,14 +274,20 @@ def _extract_pdf_metadata(reader: PdfReader) -> DocumentMetadata:
     if info.creation_date:
         try:
             metadata.created = info.creation_date.isoformat()
-        except (AttributeError, ValueError):
-            pass
+        except (AttributeError, ValueError) as exc:
+            logger.warning(
+                "Ignoring invalid PDF creation date",
+                extra={"error_type": type(exc).__name__},
+            )
 
     if info.modification_date:
         try:
             metadata.modified = info.modification_date.isoformat()
-        except (AttributeError, ValueError):
-            pass
+        except (AttributeError, ValueError) as exc:
+            logger.warning(
+                "Ignoring invalid PDF modification date",
+                extra={"error_type": type(exc).__name__},
+            )
 
     # Format-specific properties
     if info.creator:
@@ -310,7 +316,11 @@ def _should_skip_images(reader: PdfReader, file_like: io.BytesIO) -> bool:
             file_like.seek(0, io.SEEK_END)
             data_size = file_like.tell()
             file_like.seek(pos)
-    except (AttributeError, BufferError, OSError, ValueError):
+    except (AttributeError, BufferError, OSError, ValueError) as exc:
+        logger.warning(
+            "Could not determine encrypted PDF size",
+            extra={"error_type": type(exc).__name__},
+        )
         return False
     return data_size >= _AES_FALLBACK_IMAGE_SKIP_THRESHOLD_BYTES
 
@@ -369,7 +379,6 @@ def read_pdf(
                 raise ExtractionFileEncryptedError(
                     "PDF is encrypted or password-protected"
                 )
-        logger.debug("Parsing PDF with %d pages", len(reader.pages))
 
         skip_images = ignore_images or _should_skip_images(reader, file_like)
         if skip_images and not ignore_images:
@@ -393,9 +402,8 @@ def read_pdf(
             )
 
         logger.debug(
-            "Extracted PDF: pages=%d, images=%d",
-            len(reader.pages),
-            total_images,
+            "Extracted PDF",
+            extra={"page_count": len(reader.pages), "image_count": total_images},
         )
 
         yield ExtractedDocument(
@@ -486,8 +494,13 @@ def _extract_image_bytes(page: PageLike, page_num: int) -> list[ImageAsset]:
             image_data = _extract_image(obj, obj_name, image_index, page_num, caption)
             found_images.append(image_data)
         except (KeyError, TypeError, ValueError, NotImplementedError) as e:
-            logger.debug(
-                "Failed to extract image [%s] [%d]: %s", obj_name, image_index, e
+            logger.warning(
+                "Failed to extract PDF image",
+                extra={
+                    "error_type": type(e).__name__,
+                    "page_number": page_num,
+                    "image_index": image_index,
+                },
             )
 
     return found_images
@@ -528,7 +541,11 @@ def _extract_text_with_spacing(page: PageLike) -> tuple[str, list[str]]:
             tm_list = list(tm)
             x = float(tm_list[4])  # Horizontal position
             y = float(tm_list[5])  # Vertical position
-        except (IndexError, TypeError, ValueError):
+        except (IndexError, TypeError, ValueError) as exc:
+            logger.warning(
+                "Ignoring malformed PDF text position",
+                extra={"error_type": type(exc).__name__},
+            )
             return
         size = float(font_size) if font_size else 0.0
         segments.append((y, x, text, size))
@@ -536,7 +553,14 @@ def _extract_text_with_spacing(page: PageLike) -> tuple[str, list[str]]:
     # Try spatial extraction, fall back to simple extraction on failure
     try:
         page_text = page.extract_text(visitor_text=visitor) or ""
-    except (TypeError, ValueError, KeyError):
+    except (TypeError, ValueError, KeyError) as exc:
+        logger.warning(
+            "Using simple PDF text extraction",
+            extra={
+                "error_type": type(exc).__name__,
+                "fallback_strategy": "simple_text",
+            },
+        )
         page_text = page.extract_text() or ""
         return page_text, page_text.splitlines()
 
@@ -633,7 +657,9 @@ def _extract_image(
     try:
         data = image_obj.get_data()
     except (KeyError, ValueError, TypeError, NotImplementedError) as e:
-        logger.debug("Failed to extract PDF image data: %s", e)
+        logger.warning(
+            "Failed to extract PDF image data", extra={"error_type": type(e).__name__}
+        )
         data = image_obj._data if hasattr(image_obj, "_data") else b""
 
     resolved_caption = caption or _extract_image_alt_text(image_obj)
@@ -690,7 +716,9 @@ def _extract_page_mcid_data(
     try:
         stream = ContentStream(contents, page.pdf)
     except (TypeError, ValueError, KeyError) as e:
-        logger.debug("Failed to parse content stream: %s", e)
+        logger.warning(
+            "Failed to parse content stream", extra={"error_type": type(e).__name__}
+        )
         return [], [], {}
 
     # State tracking for nested marked content

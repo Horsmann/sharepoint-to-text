@@ -151,7 +151,11 @@ def _iter_records(data: bytes, start: int = 0) -> Iterator[_PptBinaryRecord]:
     while offset <= data_len - min_size:
         try:
             ver_instance, rec_type, rec_len = _RECORD_HEADER.unpack_from(data, offset)
-        except struct.error:
+        except struct.error as exc:
+            logger.warning(
+                "Stopping at an invalid PPT record",
+                extra={"error_type": type(exc).__name__},
+            )
             break
 
         # Validate record length
@@ -185,7 +189,10 @@ def _decode_text(rec_type: int, data: bytes) -> str | None:
         if rec_type == RT_TEXT_BYTES_ATOM:
             return data.decode("latin-1")
         return data.decode("utf-16-le")  # TextCharsAtom and CString
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError) as exc:
+        logger.warning(
+            "Skipping undecodable PPT text", extra={"error_type": type(exc).__name__}
+        )
         return None
 
 
@@ -248,11 +255,14 @@ def read_ppt(
         content = _extract_ppt_content_structured(
             file_like_binary, ignore_images=ignore_images
         )
-        logger.debug(
-            "Extracted PPT: slides=%d, images=%d",
-            len(content.units),
-            sum(len(slide.images) for slide in content.units),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted PPT",
+                extra={
+                    "slide_count": len(content.units),
+                    "image_count": sum(len(slide.images) for slide in content.units),
+                },
+            )
         content.source = source_metadata(path)
         yield content
     except ExtractionError:
@@ -362,7 +372,9 @@ def _extract_metadata(ole: olefile.OleFileIO) -> DocumentMetadata:
                 result.properties[f"ppt.{dst}"] = int(val)
 
     except (OSError, AttributeError, TypeError, UnicodeDecodeError, ValueError) as e:
-        logger.debug("Failed to extract PPT metadata: %s", e)
+        logger.warning(
+            "Failed to extract PPT metadata", extra={"error_type": type(e).__name__}
+        )
 
     return result
 
@@ -409,6 +421,10 @@ def _parse_ppt_document(data: bytes) -> list[ContentUnit]:
 
     # Fallback: raw extraction if no text found
     if not slides:
+        logger.debug(
+            "Scanning PPT without slide structure",
+            extra={"fallback_strategy": "raw_text"},
+        )
         raw_texts = _extract_all_text_raw(data)
         if raw_texts:
             slides = [ContentUnit(number=1, kind="slide", text="\n".join(raw_texts))]
@@ -643,7 +659,9 @@ def _extract_images_from_pictures_stream(ole: olefile.OleFileIO) -> list[ImageAs
     try:
         data = ole.openstream("Pictures").read()
     except (OSError, IOError) as e:
-        logger.debug("Failed to read PPT Pictures stream: %s", e)
+        logger.warning(
+            "Failed to read PPT Pictures stream", extra={"error_type": type(e).__name__}
+        )
         return []
 
     if len(data) < 25:

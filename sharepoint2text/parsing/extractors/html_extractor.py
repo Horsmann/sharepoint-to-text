@@ -697,7 +697,11 @@ def read_html(
 
         try:
             html_text = content.decode(encoding, errors="replace")
-        except (UnicodeDecodeError, LookupError):
+        except (UnicodeDecodeError, LookupError) as exc:
+            logger.warning(
+                "Using UTF-8 for HTML",
+                extra={"error_type": type(exc).__name__, "fallback_encoding": "utf-8"},
+            )
             html_text = content.decode("utf-8", errors="replace")
 
         # Parse the HTML
@@ -707,7 +711,10 @@ def read_html(
             root = parser.get_tree()
         except (ValueError, RecursionError) as exc:
             # Last resort: return empty content
-            logger.warning("Failed to parse HTML; returning empty content: %s", exc)
+            logger.error(
+                "Returning empty content after HTML parsing failed",
+                extra={"error_type": type(exc).__name__},
+            )
             yield ExtractedDocument(
                 format="html",
                 source=source_metadata(path, encoding=encoding),
@@ -720,10 +727,12 @@ def read_html(
         text = extractor.extract(path)
 
         logger.debug(
-            "Extracted HTML: characters=%d, tables=%d, links=%d",
-            len(text),
-            len(extractor.tables),
-            len(extractor.links),
+            "Extracted HTML",
+            extra={
+                "character_count": len(text),
+                "table_count": len(extractor.tables),
+                "link_count": len(extractor.links),
+            },
         )
 
         metadata_properties = (

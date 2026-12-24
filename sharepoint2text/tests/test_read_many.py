@@ -215,18 +215,20 @@ def test_read_many_logs_only_batch_lifecycle_at_info(
     with caplog.at_level(logging.INFO, logger="sharepoint2text"):
         results = list(read_many(tmp_path, suffixes=[".txt"]))
 
-    info_messages = [
-        record.getMessage()
+    info_records = [
+        record
         for record in caplog.records
         if record.levelno == logging.INFO and record.name.startswith("sharepoint2text")
     ]
 
-    assert len(results) == 2
-    assert len(info_messages) == 2
-    assert info_messages[0].startswith("Starting batch extraction")
-    assert info_messages[1].endswith(
-        "files_found=2, documents_extracted=2, files_skipped=0"
-    )
+    tc.assertEqual(2, len(results))
+    tc.assertEqual(2, len(info_records))
+    start, summary = info_records
+    tc.assertIs(True, start.recursive)
+    tc.assertIs(False, start.extract_all_supported)
+    tc.assertEqual(2, summary.files_found)
+    tc.assertEqual(2, summary.documents_extracted)
+    tc.assertEqual(0, summary.files_skipped)
 
 
 def test_read_many_no_matching_files() -> None:

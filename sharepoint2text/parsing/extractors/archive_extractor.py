@@ -355,7 +355,7 @@ def _should_skip_file(
     """
     # Reject path traversal attempts (absolute paths or '..' components)
     if _is_unsafe_archive_path(filename):
-        logger.warning("Skipping unsafe archive entry path: %s", filename)
+        logger.warning("Skipping unsafe archive entry path")
         return True
 
     # Fast path: check hidden patterns
@@ -418,7 +418,9 @@ def _process_archive_entry(
             yield content
 
     except (ExtractionError, OSError, ValueError, UnicodeDecodeError) as e:
-        logger.warning("Failed to extract %s from archive: %s", filename, e)
+        logger.warning(
+            "Archive entry extraction failed", extra={"error_type": type(e).__name__}
+        )
 
 
 @contextmanager
@@ -484,9 +486,7 @@ def _extract_from_zip_optimized(
                     continue
 
                 if _is_zip_symlink(info):
-                    logger.warning(
-                        "Skipping symbolic link in ZIP archive: %s", info.filename
-                    )
+                    logger.warning("Skipping symbolic link in ZIP archive")
                     continue
 
                 # Check encryption (bit 0 of flag_bits)
@@ -566,9 +566,7 @@ def _extract_from_tar_optimized(
                     )
 
                 if _is_tar_symlink(member):
-                    logger.warning(
-                        "Skipping symbolic link in TAR archive: %s", member.name
-                    )
+                    logger.warning("Skipping symbolic link in TAR archive")
                     continue
 
                 # Skip directories and non-regular files
@@ -616,7 +614,10 @@ def _extract_from_tar_optimized(
                             )
 
                 except (tarfile.TarError, OSError, ExtractionError) as e:
-                    logger.warning("Failed to extract %s from TAR: %s", filename, e)
+                    logger.warning(
+                        "TAR entry extraction failed",
+                        extra={"error_type": type(e).__name__},
+                    )
                     continue
 
     except tarfile.TarError as e:
@@ -677,10 +678,7 @@ def _extract_from_7z_optimized(
                     continue
 
                 if _is_7z_symlink(file_info):
-                    logger.warning(
-                        "Skipping symbolic link in 7z archive: %s",
-                        file_info.filename,
-                    )
+                    logger.warning("Skipping symbolic link in 7z archive")
                     continue
 
                 total_entries += 1
@@ -772,19 +770,15 @@ def _process_7z_files_sequential(
                 real_extracted == real_temp
                 or real_extracted.startswith(real_temp + os.sep)
             ):
-                logger.warning(
-                    "Skipping 7z entry with path escaping temp dir: %s", filename
-                )
+                logger.warning("Skipping 7z entry with path escaping temp dir")
                 continue
 
             if not os.path.exists(extracted_path):
-                logger.warning("Extracted file not found: %s", filename)
+                logger.warning("Extracted file not found")
                 continue
 
             if os.path.islink(extracted_path):
-                logger.warning(
-                    "Skipping symbolic link extracted from 7z archive: %s", filename
-                )
+                logger.warning("Skipping symbolic link extracted from 7z archive")
                 continue
 
             with open(extracted_path, "rb") as extracted_file:
@@ -798,7 +792,9 @@ def _process_7z_files_sequential(
                 )
 
         except (FileNotFoundError, PermissionError, OSError, ExtractionError) as e:
-            logger.warning("Failed to process %s from 7z: %s", filename, e)
+            logger.warning(
+                "7z entry processing failed", extra={"error_type": type(e).__name__}
+            )
             continue
 
 
@@ -830,7 +826,6 @@ def read_archive(
         ...     for content in read_archive(io.BytesIO(f.read())):
         ...         print(f"Extracted: {content.source.filename}")
     """
-    source_path = path or "<in-memory>"
     start_time = time.perf_counter()
 
     try:
@@ -841,9 +836,11 @@ def read_archive(
             raise ExtractionFailedError("Unable to detect archive type")
 
         logger.debug(
-            "Detected %s archive in %.3fs",
-            archive_type,
-            time.perf_counter() - start_time,
+            "Detected archive format",
+            extra={
+                "archive_type": archive_type,
+                "duration_seconds": time.perf_counter() - start_time,
+            },
         )
 
         # Route to optimized extractor
@@ -880,4 +877,4 @@ def read_archive(
         ) from exc
     finally:
         total_time = time.perf_counter() - start_time
-        logger.debug("Finished archive extraction: %s (%.3fs)", source_path, total_time)
+        logger.debug("Archive extraction ended", extra={"duration_seconds": total_time})

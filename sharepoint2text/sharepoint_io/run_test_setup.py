@@ -83,6 +83,7 @@ Troubleshooting
 
 import base64
 import json
+import logging
 import os
 from datetime import datetime, timedelta, timezone
 
@@ -94,7 +95,12 @@ from sharepoint2text.sharepoint_io.client import (
     SharePointFileMetadata,
     SharePointRestClient,
 )
-from sharepoint2text.sharepoint_io.exceptions import SharePointRequestError
+from sharepoint2text.sharepoint_io.exceptions import (
+    SharePointError,
+    SharePointRequestError,
+)
+
+logger = logging.getLogger(__name__)
 
 
 def save_file_as_json(
@@ -194,10 +200,17 @@ if __name__ == "__main__":
     try:
         token = client.fetch_access_token()
         _print_token_claims(token)
-    except SharePointRequestError as exc:
-        print(f"Token request failed: {exc}")
-        if exc.body:
-            print(f"Token error body: {exc.body}")
+    except SharePointError as exc:
+        logger.error(
+            "SharePoint setup request failed",
+            extra={
+                "request_kind": "token",
+                "error_type": type(exc).__name__,
+                "status_code": (
+                    exc.status_code if isinstance(exc, SharePointRequestError) else None
+                ),
+            },
+        )
         raise
 
     try:
@@ -256,8 +269,15 @@ if __name__ == "__main__":
             if len(pdf_files) > 5:
                 print(f"    ... and {len(pdf_files) - 5} more")
 
-    except SharePointRequestError as exc:
-        print(f"\nSharePoint request failed: {exc}")
-        if exc.body:
-            print(f"Error body: {exc.body}")
+    except SharePointError as exc:
+        logger.error(
+            "SharePoint setup request failed",
+            extra={
+                "request_kind": "API",
+                "error_type": type(exc).__name__,
+                "status_code": (
+                    exc.status_code if isinstance(exc, SharePointRequestError) else None
+                ),
+            },
+        )
         raise

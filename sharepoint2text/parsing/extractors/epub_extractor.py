@@ -378,7 +378,9 @@ class _EpubContext(ZipContext):
                 else:
                     self._opf_dir = ""
         except (KeyError, ET.ParseError, UnicodeDecodeError, OSError) as e:
-            logger.warning("Failed to parse container.xml: %s", e)
+            logger.warning(
+                "Failed to parse container.xml", extra={"error_type": type(e).__name__}
+            )
 
     def _parse_opf(self) -> None:
         """Parse the OPF (Open Packaging Format) file."""
@@ -391,7 +393,9 @@ class _EpubContext(ZipContext):
             self._parse_manifest()
             self._parse_spine()
         except (KeyError, ET.ParseError, UnicodeDecodeError, OSError) as e:
-            logger.warning("Failed to parse OPF file: %s", e)
+            logger.warning(
+                "Failed to parse OPF file", extra={"error_type": type(e).__name__}
+            )
 
     def _parse_metadata(self) -> None:
         """Extract Dublin Core and EPUB metadata from OPF."""
@@ -587,13 +591,15 @@ def _extract_chapter(
         return None, image_counter, []
 
     if not ctx.exists(href):
-        logger.debug("Content document not found: %s", href)
+        logger.debug("Content document not found")
         return None, image_counter, []
 
     try:
         content = ctx.read_text(href)
     except (KeyError, UnicodeDecodeError, OSError, ValueError) as e:
-        logger.debug("Failed to read content document %s: %s", href, e)
+        logger.warning(
+            "Failed to read content document", extra={"error_type": type(e).__name__}
+        )
         return None, image_counter, []
 
     # Parse the XHTML content
@@ -601,7 +607,9 @@ def _extract_chapter(
     try:
         parser.feed(content)
     except (ValueError, UnicodeError) as e:
-        logger.debug("Failed to parse content document %s: %s", href, e)
+        logger.warning(
+            "Failed to parse content document", extra={"error_type": type(e).__name__}
+        )
         return None, image_counter, []
 
     text = parser.get_text()
@@ -663,7 +671,9 @@ def _extract_images(ctx: _EpubContext) -> List[ImageAsset]:
                 )
             )
         except (KeyError, OSError, ValueError) as e:
-            logger.debug("Failed to extract image %s: %s", href, e)
+            logger.warning(
+                "Failed to extract EPUB image", extra={"error_type": type(e).__name__}
+            )
 
     return images
 
@@ -716,7 +726,9 @@ def _parse_nav_document(ctx: _EpubContext, href: str) -> List[Dict[str, str]]:
                 toc.append({"title": title, "href": link_href})
         return toc
     except (KeyError, UnicodeDecodeError, OSError, ValueError) as e:
-        logger.debug("Failed to parse nav document: %s", e)
+        logger.warning(
+            "Failed to parse nav document", extra={"error_type": type(e).__name__}
+        )
         return []
 
 
@@ -754,7 +766,7 @@ def _parse_ncx(ctx: _EpubContext, href: str) -> List[Dict[str, str]]:
         extract_nav_points(nav_map)
         return toc
     except (KeyError, ET.ParseError, AttributeError, ValueError) as e:
-        logger.debug("Failed to parse NCX: %s", e)
+        logger.warning("Failed to parse NCX", extra={"error_type": type(e).__name__})
         return []
 
 
@@ -770,8 +782,11 @@ def _is_epub_encrypted(ctx: _EpubContext) -> bool:
             )
             if encrypted:
                 return True
-        except (KeyError, ET.ParseError, OSError):
-            pass
+        except (KeyError, ET.ParseError, OSError) as exc:
+            logger.warning(
+                "Could not read EPUB encryption metadata",
+                extra={"error_type": type(exc).__name__},
+            )
 
     # Check for rights.xml (Adobe DRM)
     if ctx.exists("META-INF/rights.xml"):
@@ -862,10 +877,12 @@ def read_epub(
             chapters[0].images.extend(images)
 
         logger.debug(
-            "Extracted EPUB: chapters=%d, images=%d, toc_entries=%d",
-            len(chapters),
-            len(images),
-            len(toc),
+            "Extracted EPUB",
+            extra={
+                "chapter_count": len(chapters),
+                "image_count": len(images),
+                "toc_entry_count": len(toc),
+            },
         )
 
         properties = {"epub.toc": toc} if toc else {}

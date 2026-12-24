@@ -266,7 +266,7 @@ def read_odf(
         finally:
             ctx.close()
 
-        logger.debug("Extracted ODF: characters=%d", len(full_text))
+        logger.debug("Extracted ODF", extra={"character_count": len(full_text)})
         yield ExtractedDocument(
             format="odf",
             source=source_metadata(path),

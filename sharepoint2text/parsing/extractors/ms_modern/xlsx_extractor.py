@@ -298,8 +298,11 @@ def _extract_images_from_zip(
                             try:
                                 width = int(ext.get("cx", "0")) // EMU_PER_PIXEL
                                 height = int(ext.get("cy", "0")) // EMU_PER_PIXEL
-                            except ValueError:
-                                pass
+                            except ValueError as exc:
+                                logger.warning(
+                                    "Ignoring invalid XLSX image dimensions",
+                                    extra={"error_type": type(exc).__name__},
+                                )
 
                         # Get caption and description
                         caption, description = "", ""
@@ -353,13 +356,18 @@ def _extract_images_from_zip(
                         )
 
                     except (KeyError, ValueError, OSError) as e:
-                        logger.debug("Failed to extract image from drawing: %s", e)
+                        logger.warning(
+                            "Failed to extract image from drawing",
+                            extra={"error_type": type(e).__name__},
+                        )
 
             if sheet_images:
                 images_by_sheet[sheet_idx] = sheet_images
 
     except (zipfile.BadZipFile, KeyError, ValueError, OSError) as e:
-        logger.debug("Failed to extract images from XLSX: %s", e)
+        logger.warning(
+            "Failed to extract images from XLSX", extra={"error_type": type(e).__name__}
+        )
     finally:
         ctx.close()
 
@@ -493,11 +501,20 @@ def read_xlsx(
             validate_zip_bytesio(file_like, source="read_xlsb")
             file_like.seek(0)
             content = _read_xlsb(file_like, path=path)
-            logger.debug(
-                "Extracted XLSB: sheets=%d, rows=%d",
-                len(content.units),
-                sum(len(unit.tables[0].rows) for unit in content.units if unit.tables),
-            )
+            if logger.isEnabledFor(logging.DEBUG):
+                logger.debug(
+                    "Extracted XLSB",
+                    extra={
+                        "sheet_count": len(content.units),
+                        "row_count": sum(
+                            (
+                                len(unit.tables[0].rows)
+                                for unit in content.units
+                                if unit.tables
+                            )
+                        ),
+                    },
+                )
             yield content
             return
 
@@ -520,14 +537,17 @@ def read_xlsx(
                 if sheet_idx < len(sheets):
                     sheets[sheet_idx].images = sheet_images
 
-        total_rows = sum(len(unit.tables[0].rows) for unit in sheets if unit.tables)
-        total_images = sum(len(sheet.images) for sheet in sheets)
-        logger.debug(
-            "Extracted XLSX: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            total_rows,
-            total_images,
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted XLSX",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(unit.tables[0].rows) for unit in sheets if unit.tables
+                    ),
+                    "image_count": sum(len(sheet.images) for sheet in sheets),
+                },
+            )
 
         source_format = Path(path).suffix.lower().lstrip(".") if path else "xlsx"
         yield ExtractedDocument(

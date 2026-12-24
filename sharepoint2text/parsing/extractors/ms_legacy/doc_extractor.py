@@ -413,7 +413,7 @@ def read_doc(
     try:
         file_like.seek(0)
         if _is_docx_package(file_like):
-            logger.info("Detected a WordprocessingML package with a DOC extension")
+            logger.debug("Detected a WordprocessingML package with a DOC extension")
             yield from read_docx(
                 file_like=file_like, path=path, ignore_images=ignore_images
             )
@@ -423,12 +423,8 @@ def read_doc(
             document = doc.read()
             document.metadata = doc.get_metadata()
 
-            text_len = len(document.main_text)
             logger.debug(
-                "Extracted DOC: characters=%d, words=%d",
-                text_len,
-                document.metadata.properties.get("doc.num_words")
-                or len(document.main_text.split()),
+                "Extracted DOC", extra={"character_count": len(document.main_text)}
             )
             annotations = [
                 Annotation(kind=kind, text=text)
@@ -582,7 +578,11 @@ class _DocReader:
                     compression,
                     size_image,
                 ) = _DIB24.unpack_from(word_doc, i)
-            except struct.error:
+            except struct.error as exc:
+                logger.warning(
+                    "Skipping malformed DOC bitmap header",
+                    extra={"error_type": type(exc).__name__},
+                )
                 i += 1
                 continue
 
@@ -703,8 +703,11 @@ class _DocReader:
                                 )
                             )
                         break
-            except (struct.error, IndexError, ValueError):
-                pass
+            except (struct.error, IndexError, ValueError) as exc:
+                logger.warning(
+                    "Skipping malformed DOC image",
+                    extra={"error_type": type(exc).__name__},
+                )
 
             offset = start + 1
 
@@ -1063,6 +1066,10 @@ class _DocReader:
                 return offset, False
 
         # Fallback: assume text starts at 0x800, CP1252 encoding
+        logger.debug(
+            "Using default DOC text location",
+            extra={"fallback_strategy": "default_offset", "encoding": "cp1252"},
+        )
         return 0x800, False
 
     @staticmethod
@@ -1167,5 +1174,7 @@ class _DocReader:
             UnicodeDecodeError,
             ValueError,
         ) as e:
-            logger.debug("Failed to extract DOC metadata: %s", e)
+            logger.warning(
+                "Failed to extract DOC metadata", extra={"error_type": type(e).__name__}
+            )
             return DocumentMetadata()

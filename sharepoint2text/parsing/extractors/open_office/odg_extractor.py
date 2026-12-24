@@ -177,6 +177,10 @@ def _extract_images(ctx: ZipContext, drawing_root: ET.Element) -> list[ImageAsse
                     )
                 )
         except (KeyError, OSError, ValueError) as exc:
+            logger.warning(
+                "Keeping ODG image metadata without content",
+                extra={"error_type": type(exc).__name__},
+            )
             images.append(
                 ImageAsset(
                     number=image_counter,
@@ -226,7 +230,8 @@ def read_odg(
             ctx.close()
 
         logger.debug(
-            "Extracted ODG: characters=%d, images=%d", len(full_text), len(images)
+            "Extracted ODG",
+            extra={"character_count": len(full_text), "image_count": len(images)},
         )
         yield ExtractedDocument(
             format="odg",

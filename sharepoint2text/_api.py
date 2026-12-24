@@ -376,10 +376,11 @@ def _iter_many(
     """Yield documents from a validated folder extraction request."""
     statistics = _BatchStatistics()
     logger.info(
-        "Starting batch extraction from folder: %s (recursive=%s, extract_all_supported=%s)",
-        folder,
-        recursive,
-        extract_all_supported,
+        "Starting batch extraction",
+        extra={
+            "recursive": recursive,
+            "extract_all_supported": extract_all_supported,
+        },
     )
     for file_path in _iter_folder_files(folder, recursive=recursive):
         statistics.files_found += 1
@@ -403,11 +404,12 @@ def _iter_many(
             zip_bomb_limits=zip_bomb_limits,
         )
     logger.info(
-        "Batch extraction complete: files_found=%d, documents_extracted=%d, "
-        "files_skipped=%d",
-        statistics.files_found,
-        statistics.documents_extracted,
-        statistics.files_skipped,
+        "Batch extraction complete",
+        extra={
+            "files_found": statistics.files_found,
+            "documents_extracted": statistics.documents_extracted,
+            "files_skipped": statistics.files_skipped,
+        },
     )
 
 
@@ -433,7 +435,7 @@ def _should_process_file(
     if extract_all_supported:
         supported = force_plain_text or is_supported_file(str(file_path))
         if not supported:
-            logger.debug("Skipping unsupported file: %s", file_path)
+            logger.debug("Skipping unsupported file")
         return supported
     path_lower = str(file_path).lower()
     return any(path_lower.endswith(suffix) for suffix in normalized_suffixes)
@@ -452,6 +454,7 @@ def _iter_batch_file(
     zip_bomb_limits: ZipBombLimits | None,
 ) -> Iterator[ExtractedDocument]:
     """Yield one selected file's documents while recording recoverable failures."""
+    logger.debug("Selected batch file", extra={"file_index": statistics.files_found})
     documents_extracted = 0
     try:
         for result in read_file(
@@ -493,9 +496,23 @@ def _record_batch_failure(
 ) -> None:
     """Log and report one recoverable batch-file failure."""
     if isinstance(error, ExtractionError):
-        logger.warning("Failed to extract %s: %s", file_path, error)
+        logger.warning(
+            "Batch file extraction failed",
+            extra={
+                "file_index": statistics.files_found,
+                "error_type": type(error).__name__,
+                "documents_extracted": documents_extracted,
+            },
+        )
     else:
-        logger.warning("IO error reading %s: %s", file_path, error)
+        logger.warning(
+            "Batch file read failed",
+            extra={
+                "file_index": statistics.files_found,
+                "error_type": type(error).__name__,
+                "documents_extracted": documents_extracted,
+            },
+        )
     statistics.files_skipped += 1
     _notify_file_result(
         on_file_result,
@@ -616,7 +633,13 @@ def _iter_file(
     zip_bomb_limits: ZipBombLimits | None,
 ) -> Iterator[ExtractedDocument]:
     """Open and lazily extract a validated filesystem source."""
-    logger.debug("Extracting file: %s", path)
+    logger.debug(
+        "Starting file extraction",
+        extra={
+            "file_type": resolved_file_type,
+            "custom_zip_limits": zip_bomb_limits is not None,
+        },
+    )
     with open(path, "rb") as file_like:
         try:
             records = extractor(file_like, str(path))
@@ -627,10 +650,11 @@ def _iter_file(
                 documents_extracted += 1
                 yield result
             logger.debug(
-                "Extracted file: %s (%d document%s)",
-                path,
-                documents_extracted,
-                "" if documents_extracted == 1 else "s",
+                "Extracted file",
+                extra={
+                    "file_type": resolved_file_type,
+                    "documents_extracted": documents_extracted,
+                },
             )
         except ExtractionError:
             raise
@@ -763,6 +787,10 @@ def _build_in_memory_plan(
             extension_error = error
             if not mime_type:
                 raise
+            logger.warning(
+                "Unsupported extension, trying MIME type",
+                extra={"error_type": type(error).__name__, "fallback_strategy": "mime"},
+            )
     return _plan_for_mime_type(
         mime_type,
         extension_error=extension_error,
@@ -811,6 +839,13 @@ def _plan_for_mime_type(
         raise ExtractionFileFormatNotSupportedError(
             f"File type not supported for MIME type '{mime_type}'"
         )
+    logger.debug(
+        "Resolved in-memory format from MIME type",
+        extra={
+            "file_type": resolved_file_type,
+            "extension_rejected": extension_error is not None,
+        },
+    )
     return _plan_for_file_type(
         resolved_file_type,
         f"in_memory.{resolved_file_type}",
@@ -850,7 +885,6 @@ def _iter_bytes(
     """Lazily extract validated in-memory content."""
     file_like = io.BytesIO(data) if isinstance(data, bytes) else data
     file_like.seek(0)
-    logger.debug("Extracting in-memory file: %s", plan.virtual_path)
     try:
         records = plan.extractor(file_like, plan.virtual_path)
         if plan.resolved_file_type == "pdf":
@@ -860,10 +894,11 @@ def _iter_bytes(
             documents_extracted += 1
             yield result
         logger.debug(
-            "Extracted in-memory file: %s (%d document%s)",
-            plan.virtual_path,
-            documents_extracted,
-            "" if documents_extracted == 1 else "s",
+            "Extracted in-memory file",
+            extra={
+                "file_type": plan.resolved_file_type,
+                "documents_extracted": documents_extracted,
+            },
         )
     except ExtractionError:
         raise

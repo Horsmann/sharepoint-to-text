@@ -111,9 +111,11 @@ def _detect_and_decode(content: bytes) -> tuple[str, str]:
     if best_match is not None:
         encoding = best_match.encoding
         logger.debug(
-            "Detected text encoding: %s (coherence=%.2f%%)",
-            encoding,
-            best_match.percent_coherence,
+            "Detected text encoding",
+            extra={
+                "encoding": encoding,
+                "coherence_percent": best_match.percent_coherence,
+            },
         )
         try:
             # Use the detected encoding
@@ -121,7 +123,8 @@ def _detect_and_decode(content: bytes) -> tuple[str, str]:
             return text, encoding
         except (UnicodeDecodeError, LookupError, ValueError) as e:
             logger.warning(
-                "Failed to decode with detected encoding %s: %s", encoding, e
+                "Detected encoding failed to decode text",
+                extra={"error_type": type(e).__name__, "encoding": encoding},
             )
 
     # Fallback to UTF-8 with replacement characters
@@ -183,6 +186,7 @@ def read_plain_text(
             text = content
             detected_encoding = "utf-8"  # Already a string, assume UTF-8
 
+        logger.debug("Decoded plain text", extra={"character_count": len(text)})
         source_format = Path(path).suffix.lower().lstrip(".") if path else "txt"
         yield ExtractedDocument(
             format=source_format or "txt",

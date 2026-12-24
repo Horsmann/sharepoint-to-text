@@ -306,12 +306,18 @@ class _RtfParser:
             full_text = "\n".join(p for p in self.paragraphs if p.strip())
             return self._build_document(full_text)
         except (UnicodeDecodeError, ValueError, re.error) as e:
-            logger.warning("RTF parsing failed; using plain-text fallback: %s", e)
             try:
                 text = self._decode_rtf()
                 plain = self._strip_rtf_simple(text)
+                logger.warning(
+                    "Using plain text after RTF parsing failed",
+                    extra={"error_type": type(e).__name__},
+                )
                 return self._build_document(plain)
-            except (UnicodeDecodeError, ValueError):
+            except (UnicodeDecodeError, ValueError) as exc:
+                logger.error(
+                    "RTF text recovery failed", extra={"error_type": type(exc).__name__}
+                )
                 return self._build_document("")
 
     def _build_document(self, full_text: str) -> ExtractedDocument:
@@ -621,8 +627,11 @@ class _RtfParser:
             if hex_match:
                 try:
                     data = bytes.fromhex(hex_match.group(1))
-                except ValueError:
-                    pass
+                except ValueError as exc:
+                    logger.warning(
+                        "Ignoring invalid RTF image data",
+                        extra={"error_type": type(exc).__name__},
+                    )
 
             self.images.append(
                 ImageAsset(
@@ -636,7 +645,9 @@ class _RtfParser:
             )
 
         if self.images:
-            logger.debug("Extracted RTF images: count=%d", len(self.images))
+            logger.debug(
+                "Extracted RTF images", extra={"image_count": len(self.images)}
+            )
 
     def _extract_tables(self, text: str) -> None:
         """Extract tables from RTF."""
@@ -688,7 +699,9 @@ class _RtfParser:
             )
 
         if self.tables:
-            logger.debug("Extracted RTF tables: count=%d", len(self.tables))
+            logger.debug(
+                "Extracted RTF tables", extra={"table_count": len(self.tables)}
+            )
 
     def _save_table(
         self, rows: list[list[str]], start_pos: int, page_breaks: list[int], idx: int
@@ -867,8 +880,11 @@ class _RtfParser:
                             char_val = chr(int(text[i + 2 : i + 4], 16))
                             current_page.append(char_val)
                             result.append(char_val)
-                        except ValueError:
-                            pass
+                        except ValueError as exc:
+                            logger.warning(
+                                "Skipping invalid RTF character escape",
+                                extra={"error_type": type(exc).__name__},
+                            )
                         i += 4
                     else:
                         i += 2

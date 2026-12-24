@@ -251,7 +251,11 @@ def _extract_cell_value(cell: ET.Element) -> tuple[Any, str]:
                 if float_val == int(float_val):
                     return int(float_val), value
                 return float_val, value
-            except ValueError:
+            except ValueError as exc:
+                logger.warning(
+                    "Keeping unconverted ODS cell value",
+                    extra={"error_type": type(exc).__name__},
+                )
                 return value, value
 
     # For date/time values
@@ -398,7 +402,10 @@ def _extract_images(
                         )
                     )
             except (KeyError, OSError, ValueError) as e:
-                logger.debug("Failed to extract image %s: %s", href, e)
+                logger.warning(
+                    "Failed to extract ODS image",
+                    extra={"error_type": type(e).__name__},
+                )
                 images.append(
                     ImageAsset(
                         number=image_counter,
@@ -599,12 +606,17 @@ def read_ods(
             ctx.close()
 
         # Populate file metadata from path
-        logger.debug(
-            "Extracted ODS: sheets=%d, rows=%d, images=%d",
-            len(sheets),
-            sum(len(sheet.tables[0].rows) for sheet in sheets if sheet.tables),
-            sum(len(sheet.images) for sheet in sheets),
-        )
+        if logger.isEnabledFor(logging.DEBUG):
+            logger.debug(
+                "Extracted ODS",
+                extra={
+                    "sheet_count": len(sheets),
+                    "row_count": sum(
+                        len(sheet.tables[0].rows) for sheet in sheets if sheet.tables
+                    ),
+                    "image_count": sum(len(sheet.images) for sheet in sheets),
+                },
+            )
 
         yield ExtractedDocument(
             format="ods",
