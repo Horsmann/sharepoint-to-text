@@ -10,7 +10,9 @@ Extracts text content and metadata from Microsoft Excel spreadsheet files.
 import datetime
 import io
 import logging
+import posixpath
 import shutil
+import struct
 import tempfile
 import zipfile
 from pathlib import Path
@@ -27,6 +29,10 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors._spreadsheet import (
+    _append_cell_comments,
+    _cell_address,
+)
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     _CP_KEYWORDS,
     _CP_LASTMODIFIEDBY,
@@ -56,8 +62,12 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_shared import (
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_ooxml_encrypted
 from sharepoint2text.parsing.extractors.util.zip_bomb import validate_zip_bytesio
-from sharepoint2text.parsing.extractors.util.zip_utils import read_zip_xml_root
+from sharepoint2text.parsing.extractors.util.zip_utils import (
+    parse_relationships,
+    read_zip_xml_root,
+)
 from sharepoint2text.parsing.models import (
+    Annotation,
     CellValue,
     ContentUnit,
     DocumentMetadata,
@@ -412,6 +422,80 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
     return sheets
 
 
+def _sheet_comments(archive: zipfile.ZipFile, sheet_path: str) -> list[Annotation]:
+    """Follow internal comments relationships, even when sheet numbers differ."""
+    folder, filename = posixpath.split(sheet_path)
+    rels = posixpath.join(folder, "_rels", filename + ".rels")
+    if rels not in archive.NameToInfo:
+        return []
+    try:
+        for rel in parse_relationships(read_zip_xml_root(archive, rels)):
+            if (
+                not rel["type"].endswith("/comments")
+                or rel["target_mode"] == "External"
+            ):
+                continue
+            target = posixpath.normpath(posixpath.join(folder, rel["target"])).lstrip(
+                "/"
+            )
+            if target.endswith(".bin"):
+                return _binary_comments(archive, target)
+            return _xml_comments(read_zip_xml_root(archive, target))
+    except (KeyError, ValueError, ET.ParseError, struct.error) as error:
+        logger.warning(
+            "Ignoring invalid worksheet comments",
+            extra={"error_type": type(error).__name__},
+        )
+    return []
+
+
+def _xml_comments(root: ET.Element) -> list[Annotation]:
+    """Collect all text runs and resolve author IDs for traditional Excel comments."""
+    authors = [author.text for author in root.findall("{*}authors/{*}author")]
+    comments = []
+    for comment in root.findall("{*}commentList/{*}comment"):
+        author_id = int(comment.get("authorId", "-1"))
+        author = authors[author_id] if 0 <= author_id < len(authors) else None
+        text = "".join(run.text or "" for run in comment.findall("{*}text//{*}t"))
+        comments.append(Annotation("comment", text, author or None, comment.get("ref")))
+    return comments
+
+
+def _binary_string(data: bytes, offset: int = 0) -> str:
+    """Read an XLSB length-prefixed UTF-16 string without rich-text formatting runs."""
+    (length,) = struct.unpack_from("<I", data, offset)
+    start = offset + struct.calcsize("<I")
+    return data[start : start + length * 2].decode("utf-16le")
+
+
+def _binary_comments(archive: zipfile.ZipFile, target: str) -> list[Annotation]:
+    """Read author, cell range and rich string records from an XLSB comments part."""
+    authors: list[str] = []
+    comments: list[Annotation] = []
+    current: Annotation | None = None
+    with archive.open(target) as stream:
+        reader = BIFF12Reader(stream)
+        while (tag := reader.read_id()) is not None:
+            size = reader.read_len()
+            if size is None:
+                break
+            data = stream.read(size)
+            if tag == biff12.AUTHOR:
+                authors.append(_binary_string(data))
+            elif tag == biff12.COMMENT:
+                author_id, row, _, column, _ = struct.unpack_from("<IIIII", data)
+                author = authors[author_id] if author_id < len(authors) else None
+                current = Annotation(
+                    "comment", author=author or None, target=_cell_address(row, column)
+                )
+            elif tag == biff12.TEXT and current is not None:
+                current.text = _binary_string(data, offset=1)  # Skip rich string flags.
+            elif tag == biff12.COMMENT_END and current is not None:
+                comments.append(current)
+                current = None
+    return comments
+
+
 def _read_content_from_workbook(wb: Any, sheet_names: list[str]) -> list[ContentUnit]:
     """Read all sheets from an openpyxl workbook and extract content."""
     sheets: list[ContentUnit] = []
@@ -432,6 +516,7 @@ def _read_content_from_workbook(wb: Any, sheet_names: list[str]) -> list[Content
                 kind="sheet",
                 title=str(sheet_name),
                 properties={"xlsx.hidden": ws.sheet_state != "visible"},
+                annotations=_sheet_comments(wb._archive, ws._worksheet_path),
                 text=str(sheet_name) + "\n" + text.strip(),
                 tables=[
                     Table(
@@ -504,6 +589,9 @@ def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocum
 
         with open_workbook(str(workbook_path)) as workbook:
             sheet_names = [str(name) for name in workbook.sheets]
+            sheet_paths = [
+                posixpath.join("xl", path).lstrip("/") for _, path in workbook._sheets
+            ]
             sheets = [
                 _read_xlsb_sheet(workbook, sheet_index, sheet_name)
                 for sheet_index, sheet_name in enumerate(sheet_names, start=1)
@@ -511,6 +599,8 @@ def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocum
 
     with zipfile.ZipFile(file_like) as archive:
         metadata = _excel_metadata(archive, "xlsb")
+        for sheet, sheet_path in zip(sheets, sheet_paths):
+            sheet.annotations = _sheet_comments(archive, sheet_path)
         for unit, hidden in zip(sheets, _xlsb_visibility(archive)):
             unit.properties["xlsb.hidden"] = hidden
     return ExtractedDocument(
@@ -522,7 +612,11 @@ def _read_xlsb(file_like: io.BytesIO, path: str | None = None) -> ExtractedDocum
 
 
 def read_xlsx(
-    file_like: io.BytesIO, path: str | None = None, *, ignore_images: bool = False
+    file_like: io.BytesIO,
+    path: str | None = None,
+    *,
+    ignore_images: bool = False,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Extract all relevant content from an Excel XLSX or XLSB file.
@@ -534,6 +628,7 @@ def read_xlsx(
         file_like: BytesIO object containing the XLSX or XLSB file data.
         path: Optional path to the source file for metadata.
         ignore_images: If True, skip image extraction.
+        extract_annotations: Include cell comments in sheet text.
     """
     try:
         file_like.seek(0)
@@ -561,6 +656,8 @@ def read_xlsx(
                         ),
                     },
                 )
+            if extract_annotations:
+                _append_cell_comments(content.units)
             yield content
             return
 
@@ -577,6 +674,9 @@ def read_xlsx(
             sheets = _read_content_from_workbook(wb, sheet_names)
         finally:
             wb.close()
+
+        if extract_annotations:
+            _append_cell_comments(sheets)
 
         if not ignore_images:
             file_like.seek(0)

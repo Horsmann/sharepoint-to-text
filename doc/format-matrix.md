@@ -6,13 +6,13 @@ Every row below produces `ExtractedDocument`; differences are represented by
 | Format family | Example extensions | Typical documents yielded | Unit shape | Notes |
 |---|---|---:|---|---|
 | Word-like documents | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf`, `.txt`, `.md`, `.json` | 1 | Document or section units | Macro-enabled Word documents report `format="docm"` |
-| Spreadsheets | `.xlsx`, `.xls`, `.xlsb`, `.xlsm`, `.ods` | 1 | One `sheet` unit per sheet | Sheet names use `unit.title` |
-| Presentations | `.pptx`, `.ppt`, `.pptm`, `.odp` | 1 | One `slide` unit per slide | Notes may be included when supported |
+| Spreadsheets | `.xlsx`, `.xls`, `.xlsb`, `.xlsm`, `.ods` | 1 | One `sheet` unit per sheet | Sheet names use `unit.title`. Cell comments use A1 targets |
+| Presentations | `.pptx`, `.ppt`, `.pptm`, `.odp` | 1 | One `slide` unit per slide | Speaker notes use `kind="note"` in slide annotations |
 | PDF | `.pdf` | 1 | One `page` unit per page | [Ruled and borderless tables](../README.md#extract-tables-from-a-pdf) from positioned text, no OCR |
 | Email | `.eml`, `.msg` | 1 | One `message` unit | Attachment records use `document.attachments` |
 | Mailbox | `.mbox` | Many | One `message` unit per yielded document | Iterate the result generator |
 | HTML-like | `.html`, `.htm`, `.mhtml`, `.mht` | 1 | Usually one document unit | HTML [tables](../README.md#extracted-tables) retain captions and nested tables appear separately |
-| Ebook | `.epub` | 1 | `chapter` units | Reading order follows the spine. EPUB 3 navigation and EPUB 2 NCX populate `tables_of_contents` |
+| Ebook | `.epub` | 1 | `chapter` units | Reading order follows the spine. EPUB 3 navigation and EPUB 2 NCX populate `tables_of_contents`. Nested tables retain their own captions |
 | Archives | `.zip`, `.tar`, `.7z`, `.tgz`, `.tbz2`, `.txz` | Many | Depends on member format | Nested archives are skipped |
 
 ## Common Operations

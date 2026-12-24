@@ -383,7 +383,7 @@ class _HtmlTextExtractor:
         """Read inline content and tails while leaving nested tables independent."""
         parts = [node.get("text") or ""]
         for child in node.get("children", []):
-            if child.get("tag") != "table":
+            if child.get("tag") not in {"table", "br"}:
                 parts.append(self._table_text(child))
             else:
                 parts.append(" ")
@@ -398,8 +398,8 @@ class _HtmlTextExtractor:
             elif child.get("tag") in ("thead", "tbody", "tfoot"):
                 yield from self._table_rows(child)
 
-    def _extract_table(self, table_node: Dict) -> str:
-        """Record one table and return its aligned plain text."""
+    def _read_table(self, table_node: Dict) -> Table:
+        """Read a single HTML or EPUB table independently of its nested tables."""
         caption = next(
             (
                 self._table_text(child)
@@ -417,13 +417,16 @@ class _HtmlTextExtractor:
             ]
             if row:
                 rows.append(row)
-        self.tables.append(
-            Table(
-                rows=cast(list[list[CellValue]], rows),
-                caption=_RE_WS.sub(" ", caption.strip()) or None,
-            )
+        return Table(
+            rows=cast(list[list[CellValue]], rows),
+            caption=_RE_WS.sub(" ", caption.strip()) or None,
         )
-        return self._format_table_as_text(rows)
+
+    def _extract_table(self, table_node: Dict) -> str:
+        """Record one table and return its aligned plain text."""
+        table = self._read_table(table_node)
+        self.tables.append(table)
+        return self._format_table_as_text(cast(list[list[str]], table.rows))
 
     def _format_table_as_text(self, table_data: List[List[str]]) -> str:
         """Format a table as readable text with aligned columns."""

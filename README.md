@@ -48,13 +48,15 @@ print(document.source.path)
 import sharepoint2text
 
 document = next(
-    sharepoint2text.read_bytes(b"hello from memory", extension="txt")
+    sharepoint2text.read_bytes(b"hello from memory", filename="Documents/Report.TXT")
 )
 print(document.full_text)
 ```
 
-`read_bytes` accepts either an `extension` or a `mime_type` routing hint.
-A supported extension takes precedence. MIME matching ignores case and
+`filename` preserves the original name and path in source metadata without
+opening the file. An explicit `extension` overrides the filename suffix.
+If the selected suffix is unknown or missing, supply `mime_type` as a
+fallback. MIME matching ignores case and
 parameters, so `Text/Plain; charset=UTF-8` routes like `text/plain`.
 
 ### Read a folder
@@ -272,8 +274,14 @@ for XLSX and XLSM, `"xlsb.hidden"` for XLSB, or `"xls.hidden"` for XLS.
 The workbook subject is in `metadata.subject`. A separate description, when
 present, is in `metadata.properties["xlsx.description"]` or `"xlsb.description"`.
 
-Set `extract_annotations=True` to include Word and PowerPoint comments in
-the extracted text, including for supported documents inside archives.
+PPTX and PPTM speaker notes appear as `kind="note"` in slide annotations.
+XLS, XLSX, XLSM, XLSB and ODS expose cell comments on the owning sheet
+with `kind="comment"` and the A1 address in `target`. Excel support covers
+traditional notes. Threaded discussions are outside this model.
+
+Set `extract_annotations=True` to include these comments and notes in
+extracted text alongside supported Word and PowerPoint comments. This
+also works inside archives. Spreadsheet table values stay separate.
 
 ### Extracted tables
 
@@ -288,7 +296,7 @@ none, it checks the line immediately below for an explicit label such as
 `Table 1` or `Tabelle 2`. A title spanning the grid or a reporting period
 can appear in `table.name`. Both fields are optional.
 
-HTML tables retain their own captions. Nested tables follow their parent in
+HTML and EPUB tables retain their own captions. Nested tables follow their parent in
 document order, with their contents excluded from the parent cells.
 
 `sharepoint2text.render_markdown(document)` appends a `## Tables` section
@@ -314,6 +322,7 @@ sharepoint2text.read_file(
 sharepoint2text.read_bytes(
     data,
     *,
+    filename=None,
     extension=None,
     mime_type=None,
     max_file_size=100 * 1024 * 1024,
@@ -340,6 +349,8 @@ sharepoint2text.read_many(
 )
 
 sharepoint2text.is_supported_file(path)
+sharepoint2text.supported_extensions()  # sorted tuple, including .dotx and .tar.gz
+sharepoint2text.supported_mime_types()  # sorted tuple of registered MIME types
 ```
 
 ### File-size limits
@@ -593,46 +604,26 @@ assert not document_without_attachments.attachments
 
 ### Recursively read mail attachments
 
-`.mbox` yields one `ExtractedDocument` per message. Attachments are retained as
-records but are not eagerly parsed, so feed `attachment.data` back into
-`read_bytes` to extract attached documents or attached email messages. The
-following depth-first loop handles attachments nested at any depth and skips
-only unsupported attachment formats:
+Use `iter_attachments()` for direct records or pass `recursive=True` to
+visit nested records depth first. To read the content of each supported
+attachment, including every document in a mailbox or archive, use
+`iter_attachment_documents()`.
 
 ```python
 import sharepoint2text
 
-pending = list(sharepoint2text.read_file("mailbox.mbox"))
-
-while pending:
-    document = pending.pop()
-    print(document.source.filename, document.full_text)
-
-    if not document.attachments:
-        continue
-
-    for attachment in document.attachments:
-        print("attachment:", attachment.filename, attachment.media_type)
-        if attachment.data is None:
-            continue
-
-        try:
-            child_documents = list(
-                sharepoint2text.read_bytes(
-                    attachment.data,
-                    extension=attachment.filename,
-                    mime_type=attachment.media_type,
-                )
-            )
-        except sharepoint2text.ExtractionFileFormatNotSupportedError:
-            continue
-
-        pending.extend(child_documents)
+for message in sharepoint2text.read_file("mailbox.mbox"):
+    for child in message.iter_attachment_documents(max_depth=3):
+        print(child.source.path, child.full_text)
 ```
 
-Passing the complete attachment filename as `extension` preserves compound
-suffix routing such as `.tar.gz`; `mime_type` acts as a fallback. Other
-extraction failures are intentionally not suppressed by this example.
+The document iterator is recursive by default. Pass `recursive=False` for
+direct children only. Both iterators count direct attachments as level one
+and limit traversal to five levels by default. They reuse any existing
+`extracted_document` and otherwise parse bytes lazily using the default
+`read_bytes` limits. They leave the source records unchanged. Missing
+payloads and unsupported types produce no child documents. Other extraction
+errors propagate to the caller.
 
 ## Supported Formats
 
@@ -733,7 +724,7 @@ client = SharePointRestClient(
 
 file_path = "Documents/report.pdf"
 data = client.download_file_by_path(file_path)
-for document in sharepoint2text.read_bytes(data, extension=file_path):
+for document in sharepoint2text.read_bytes(data, filename=file_path):
     print(document.full_text)
 ```
 

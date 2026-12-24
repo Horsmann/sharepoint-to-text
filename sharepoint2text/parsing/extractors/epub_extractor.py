@@ -101,9 +101,12 @@ from sharepoint2text.parsing.extractors._epub_toc import (
     _Navigation,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.html_extractor import (
+    _HtmlTextExtractor,
+    _HtmlTreeBuilder,
+)
 from sharepoint2text.parsing.extractors.util.zip_context import ZipContext
 from sharepoint2text.parsing.models import (
-    CellValue,
     ContentUnit,
     DocumentMetadata,
     ExtractedDocument,
@@ -188,18 +191,22 @@ class _XhtmlTextExtractor(HTMLParser):
         self.anchors: dict[str, int] = {"": 0}
         self.skip_depth = 0
         self.in_block = False
-        self.tables: List[List[List[str]]] = []
-        self._current_table: List[List[str]] = []
-        self._current_row: List[str] = []
-        self._current_cell: List[str] = []
-        self._in_table = False
-        self._in_cell = False
+        self.tables: list[Table] = []
+        self._table_builder: _HtmlTreeBuilder | None = None
+        self._table_depth = 0
         self._title: str = ""
         self._in_title = False
 
-    @staticmethod
-    def _normalize_ws(value: str) -> str:
-        return " ".join(value.split()).strip()
+    def _finish_table(self) -> None:
+        """Collect parent and nested tables in source order using HTML cell rules."""
+        if self._table_builder is None:
+            return
+        tree = self._table_builder.get_tree()
+        reader = _HtmlTextExtractor(tree)
+        self.tables.extend(
+            reader._read_table(node) for node in reader._find_nodes(tree, "table")
+        )
+        self._table_builder = None
 
     def handle_starttag(self, tag: str, attrs: List[Tuple[str, Optional[str]]]) -> None:
         """Record an opening markup element in the extraction tree.
@@ -230,16 +237,16 @@ class _XhtmlTextExtractor(HTMLParser):
             return
 
         if tag == "table":
-            self._in_table = True
-            self._current_table = []
+            if self._table_builder is None:
+                self._table_builder = _HtmlTreeBuilder()
+                if self.text_parts and not self.text_parts[-1].strip():
+                    self.text_parts[-1] = "\n"
+                else:
+                    self.text_parts.append("\n")
+            self._table_depth += 1
+        if self._table_builder is not None:
+            self._table_builder.handle_starttag(tag, attrs)
             return
-
-        if self._in_table:
-            if tag == "tr":
-                self._current_row = []
-            elif tag in ("td", "th"):
-                self._in_cell = True
-                self._current_cell = []
 
         if tag in BLOCK_TAGS:
             self.text_parts.append("\n")
@@ -267,24 +274,13 @@ class _XhtmlTextExtractor(HTMLParser):
             self._in_title = False
             return
 
-        if tag == "table":
-            if self._current_table:
-                self.tables.append(self._current_table)
-            self._current_table = []
-            self._in_table = False
+        if self._table_builder is not None:
+            self._table_builder.handle_endtag(tag)
+            if tag == "table":
+                self._table_depth -= 1
+                if self._table_depth == 0:
+                    self._finish_table()
             return
-
-        if self._in_table:
-            if tag == "tr":
-                if self._current_row:
-                    self._current_table.append(self._current_row)
-                self._current_row = []
-            elif tag in ("td", "th"):
-                cell_text = " ".join(self._current_cell).strip()
-                cell_text = self._normalize_ws(cell_text)
-                self._current_row.append(cell_text)
-                self._current_cell = []
-                self._in_cell = False
 
         if tag in BLOCK_TAGS:
             self.text_parts.append("\n")
@@ -306,8 +302,8 @@ class _XhtmlTextExtractor(HTMLParser):
             self._title += data
             return
 
-        if self._in_cell:
-            self._current_cell.append(data)
+        if self._table_builder is not None:
+            self._table_builder.handle_data(data)
             return
 
         self.text_parts.append(data)
@@ -354,11 +350,11 @@ class _XhtmlTextExtractor(HTMLParser):
         """
         return self._title.strip()
 
-    def get_tables(self) -> List[List[List[str]]]:
+    def get_tables(self) -> list[Table]:
         """Get extracted tables.
 
         Returns:
-            Tables represented as rows of string cell values.
+            Captioned tables, with parents preceding their nested tables.
         """
         return self.tables
 
@@ -650,7 +646,7 @@ def _chapter_unit(
         properties={"epub.href": href},
         title=title or None,
         text=text,
-        tables=[Table(rows=cast(list[list[CellValue]], table)) for table in tables],
+        tables=tables,
     )
 
 

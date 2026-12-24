@@ -8,12 +8,13 @@ legacy binary formats, plus PDF documents.
 
 import io
 import logging
+import os
 import sys
 import threading
 from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 from typing import Callable, Generator, Iterator, TypeVar
 
 from sharepoint2text.parsing.exceptions import (
@@ -30,8 +31,10 @@ from sharepoint2text.parsing.extractors.util.zip_bomb import (
 from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.parsing.router import (
+    _COMPOUND_EXTENSIONS,
     ExtractorFunction,
     _get_extractor,
+    _is_archive_file_type,
     _resolve_file_type,
     is_supported_file,
 )
@@ -143,7 +146,7 @@ class BatchFileResult:
         error: Recoverable extraction or I/O error, or ``None`` on success.
 
     Example:
-        >>> from pathlib import Path
+        >>> from pathlib import Path, PurePosixPath
         >>> result = BatchFileResult(Path("report.pdf"), 1)
         >>> result.succeeded
         True
@@ -270,8 +273,8 @@ def read_many(
         force_plain_text: If True, treat selected files as plain text, including
             files with unknown extensions in ``extract_all_supported`` mode.
         include_attachments: If False, skip email attachment extraction.
-        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
-            and PPTM text, including documents inside archives. When enabled,
+        extract_annotations: If True, include supported document comments,
+            speaker notes and cell comments in text, including in archives. When enabled,
             ``full_text`` equals the concatenated unit texts.
         recursive: If True, traverse subdirectories recursively. Default is True.
         on_file_result: Optional callback invoked once after each selected file
@@ -562,8 +565,8 @@ def read_file(
                       Useful for unknown or custom plain-text file formats.
         include_attachments: If False, skip extracting/storing email attachment
                       payloads for email file formats.
-        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
-            and PPTM text, including documents inside archives. When enabled,
+        extract_annotations: If True, include supported document comments,
+            speaker notes and cell comments in text, including in archives. When enabled,
             ``full_text`` equals the concatenated unit texts.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
@@ -666,11 +669,45 @@ def _iter_file(
             ) from exc
 
 
+def _source_name(filename: str | os.PathLike[str] | None) -> str | None:
+    """Validate a virtual source name without looking it up on disk."""
+    if filename is None:
+        return None
+    name = os.fspath(filename).replace("\\", "/")
+    if "\0" in name or name.split("/")[-1].strip() in {"", ".", ".."}:
+        raise ValueError("filename must contain a file name")
+    return name
+
+
+def _filename_suffix(name: str) -> str:
+    """Use only the last component to route a named in-memory source."""
+    lower = name.lower()
+    for suffix in _COMPOUND_EXTENSIONS:
+        if lower.endswith(suffix):
+            return suffix
+    return PurePosixPath(lower).suffix
+
+
+def _set_source_name(
+    document: ExtractedDocument, plan: _InMemoryExtractionPlan, name: str
+) -> None:
+    """Restore the caller's path after routing, retaining archive member names."""
+    source = document.source
+    if _is_archive_file_type(plan.resolved_file_type) and source.path:
+        name += source.path.removeprefix(plan.virtual_path)
+    path = PurePosixPath(name)
+    source.path = name
+    source.filename = path.name
+    source.extension = path.suffix or None
+    source.folder = str(path.parent) if path.parent != PurePosixPath(".") else None
+
+
 def read_bytes(
     data: bytes | io.BytesIO,
     *,
     mime_type: str | None = None,
     extension: str | None = None,
+    filename: str | os.PathLike[str] | None = None,
     max_file_size: int = 100 * 1024 * 1024,  # 100MB default
     ignore_images: bool = False,
     force_plain_text: bool = False,
@@ -682,11 +719,13 @@ def read_bytes(
     Read and extract content from in-memory bytes.
 
     This is an alternative to ``read_file`` for content that is already loaded
-    in memory. Routing is done via ``extension`` (preferred) or ``mime_type``.
+    in memory. Routing prefers an explicit extension, then the filename suffix
+    when no extension was supplied, with MIME type as a fallback.
 
     Args:
         data: Raw file bytes or a ``io.BytesIO`` buffer.
         mime_type: MIME type hint (for example ``"application/pdf"``).
+        filename: Optional original name or path, preserved as source metadata.
         extension: File extension hint (for example ``"pdf"`` or ``".pdf"``).
         max_file_size: Maximum file size in bytes (default: 100MB).
                       Set to 0 to disable size checking.
@@ -697,8 +736,8 @@ def read_bytes(
                       Useful for unknown or custom plain-text file formats.
         include_attachments: If False, skip extracting/storing email attachment
             payloads for email file formats.
-        extract_annotations: If True, include comments in DOCX, DOCM, PPTX
-            and PPTM text, including documents inside archives. When enabled,
+        extract_annotations: If True, include supported document comments,
+            speaker notes and cell comments in text, including in archives. When enabled,
             ``full_text`` equals the concatenated unit texts.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
@@ -707,8 +746,8 @@ def read_bytes(
         A lazy iterator of normalized documents from the in-memory source.
 
     Raises:
-        ValueError: If both ``mime_type`` and ``extension`` are missing/empty,
-            unless ``force_plain_text=True``.
+        ValueError: If the filename is invalid or no routing hint is available
+            without ``force_plain_text=True``.
         TypeError: If ``data`` has the wrong type or ``zip_bomb_limits`` is not
             ``None`` or ``ZipBombLimits``.
         sharepoint2text.parsing.exceptions.ExtractionFileFormatNotSupportedError:
@@ -732,7 +771,10 @@ def read_bytes(
     if not isinstance(data, (bytes, io.BytesIO)):
         raise TypeError("data must be bytes or io.BytesIO")
 
+    name = _source_name(filename)
     normalized_extension = extension.strip().lower() if extension else ""
+    if not normalized_extension and name:
+        normalized_extension = _filename_suffix(name)
     normalized_mime_type = mime_type.strip().lower() if mime_type else ""
     if normalized_extension.startswith("."):
         normalized_extension = normalized_extension[1:]
@@ -750,6 +792,7 @@ def read_bytes(
     return _iter_bytes(
         data,
         plan,
+        filename=name,
         max_file_size=max_file_size,
         zip_bomb_limits=zip_bomb_limits,
     )
@@ -881,6 +924,7 @@ def _iter_bytes(
     data: bytes | io.BytesIO,
     plan: _InMemoryExtractionPlan,
     *,
+    filename: str | None,
     max_file_size: int,
     zip_bomb_limits: ZipBombLimits | None,
 ) -> Iterator[ExtractedDocument]:
@@ -894,6 +938,8 @@ def _iter_bytes(
         documents_extracted = 0
         for result in _iterate_with_zip_bomb_limits(records, zip_bomb_limits):
             documents_extracted += 1
+            if filename is not None:
+                _set_source_name(result, plan, filename)
             yield result
         logger.debug(
             "Extracted in-memory file",

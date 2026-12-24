@@ -68,7 +68,7 @@ Known Limitations
 - SmartArt text extraction may be incomplete
 - Chart data/labels are not extracted as text
 - Grouped shapes may not extract all nested text
-- Speaker notes are not currently extracted
+- Speaker notes are read from linked notes slides, excluding layout placeholders
 - Audio/video content is not extracted
 - Password-protected files are not supported
 - Very large presentations may use significant memory
@@ -100,6 +100,7 @@ Maintenance Notes
 
 import io
 import logging
+import posixpath
 from typing import Any, Generator, List, cast
 
 from sharepoint2text.parsing import _defused_xml as ET
@@ -294,7 +295,7 @@ class _PptxContext(OOXMLZipContext):
         rels_path = f"{slide_dir}/_rels/{slide_name}.rels"
         for rel in self.read_relationships_if_exists(rels_path):
             rel_id = rel["id"]
-            if not rel_id:
+            if not rel_id or rel["target_mode"] == "External":
                 continue
             relationships[rel_id] = {
                 "type": rel["type"],
@@ -524,6 +525,30 @@ def _extract_text_from_paragraphs(elem: ET.Element) -> str:
 
         paragraphs.append("".join(texts))
     return "\n".join(paragraphs)
+
+
+def _speaker_notes(
+    ctx: _PptxContext, slide_path: str, relationships: dict[str, dict[str, str]]
+) -> list[Annotation]:
+    """Read linked notes bodies and custom text boxes, excluding slide furniture."""
+    notes: list[Annotation] = []
+    for rel in relationships.values():
+        if not rel["type"].endswith("/notesSlide"):
+            continue
+        path = posixpath.join(posixpath.dirname(slide_path), rel["target"])
+        root = ctx.read_xml_root_if_exists(posixpath.normpath(path).lstrip("/"))
+        if root is None:
+            continue
+        for shape in root.iter(P_SP):
+            placeholder = next(shape.iter(P_PH), None)
+            if placeholder is not None and placeholder.get("type") != "body":
+                continue
+            body = shape.find(P_TXBODY)
+            if body is not None and (
+                text := _extract_text_from_paragraphs(body).strip()
+            ):
+                notes.append(Annotation(kind="note", text=text))
+    return notes
 
 
 def _extract_table_from_graphic_frame(elem: ET.Element) -> list[list[str]] | None:
@@ -828,6 +853,9 @@ def _process_slide_from_context(
         )
         for formula in formulas
     )
+    notes = _speaker_notes(ctx, slide_path, slide_rels)
+    if extract_annotations:
+        text_parts.extend(f"[Note: {note.text}]" for note in notes)
     return ContentUnit(
         number=slide_number,
         kind="slide",
@@ -835,7 +863,7 @@ def _process_slide_from_context(
         text="\n".join(text_parts).strip(),
         tables=[Table(rows=cast(list[list[CellValue]], table)) for table in tables],
         images=images,
-        annotations=[*formulas, *comments],
+        annotations=[*formulas, *comments, *notes],
         properties={
             "pptx.content_placeholders": cast(JsonValue, content_placeholders),
             "pptx.other_textboxes": cast(JsonValue, other_textboxes),
@@ -868,6 +896,7 @@ def read_pptx(
             populates file metadata (filename, extension, folder) in the
             returned document source metadata.
         ignore_images: If True, skip image extraction.
+        extract_annotations: Include comments and speaker notes in slide text.
 
     Yields:
         ExtractedDocument: Single canonical presentation document containing:
@@ -880,7 +909,7 @@ def read_pptx(
                 - tables: List of tables as 2D lists of cell text
                 - images: Canonical image assets with binary data
                 - formulas: Canonical annotations containing LaTeX
-                - comments: Canonical comment annotations
+                - comments and notes: Canonical slide annotations
                 - text: Complete slide text with formulas and comments
                 - base_text: Text without formulas/comments/captions
 

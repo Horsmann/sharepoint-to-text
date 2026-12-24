@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Fixed
+- Read each SharePoint folder page once, follow drive pagination, retain
+  drive-relative paths and compare fractional timestamps during filtering.
+- Keep ODS comments separate from cell values and preserve word boundaries
+  across hard line breaks in HTML and EPUB tables.
 - Match MIME hints case-insensitively and ignore parameters, including for
   DOCM, PPTM, XLSM and XLSB. Macro-enabled Word documents report `docm`.
 - Keep Excel subjects separate from descriptions, retain XLS table names
@@ -26,6 +30,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pipes so repeated letters and spaces no longer split single-column values.
 
 ### Added
+- Discover built-in formats with `supported_extensions()` and
+  `supported_mime_types()`. Preserve source paths with `read_bytes(filename=...)`.
+- Read PPTX and PPTM speaker notes, nested EPUB tables and captions, and
+  spreadsheet comments with cell addresses.
+- Traverse nested mail with `iter_attachments(recursive=True)` or extract
+  supported children lazily with `iter_attachment_documents()`.
 - Expose `TableOfContents` and `TocEntry` at the package root. Read EPUB 3
   navigation and EPUB 2 NCX through `document.tables_of_contents` while
   retaining the flat `epub.toc` links.
