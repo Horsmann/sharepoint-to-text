@@ -699,7 +699,7 @@ def test_read_docx__image_flag() -> None:
     tc.assertEqual("Docx with image", docx.full_text)
 
 
-def test_read_docx__1() -> None:
+def test_read_docx_image_and_toc() -> None:
     """Verify the contents hierarchy, image caption and description."""
     # Test for caption extraction from following paragraph with caption style
     path = "sharepoint2text/tests/resources/modern_ms/vorlage-abschlussarbeit.docx"
