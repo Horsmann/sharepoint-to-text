@@ -85,6 +85,66 @@ for unit in document.units:
 Typical units are pages, slides, sheets, chapters, messages, sections, or a
 single document unit.
 
+### Extract tables from a PDF
+
+PDF table detection runs automatically on each page. Use `page.tables` to
+keep the page number, or `document.iter_tables()` to read all tables in
+document order.
+
+**The extractor does not perform OCR.** Try copying a few cell values from
+your PDF viewer. If you can select only the whole image, the extractor
+cannot read those cells. A searchable caption or page heading alone is
+insufficient. For a scan, run OCR separately and save a searchable PDF with
+the text positioned over the corresponding cells.
+
+```python
+import sharepoint2text
+
+document = next(sharepoint2text.read_file("report.pdf"))
+for page in document.units:
+    for table in page.tables:
+        label = table.caption or table.name or "Untitled"
+        print(f"Page {page.number} — {label}")
+        for row in table.rows:
+            print(row)
+```
+
+With [sample.pdf](sharepoint2text/tests/resources/pdf/sample.pdf) as the
+input, the example prints one table from the first page.
+
+```text
+Page 1 — Untitled
+['C1', 'C2']
+['R1', 'V1']
+['R2', 'V2']
+```
+
+In [multi_image.pdf](sharepoint2text/tests/resources/pdf/multi_image.pdf),
+the two tables are screenshots. Their captions appear in `page.text`, but
+`page.tables` is empty. The screenshots are available in `page.images`
+unless you skip image extraction.
+
+#### Which layouts work?
+
+The extractor uses the positions of words and lines drawn on the page to
+infer cell boundaries. Selectable text is a useful first check, but the
+layout also matters.
+
+| Page layout | What to expect |
+| --- | --- |
+| Grid with horizontal or vertical lines | Straight borders and consistent spacing help separate cells. A complete grid is optional. |
+| Borderless table | At least three rows must line up in two or more columns with clear gaps between them. An aligned header counts as one row. |
+| Sparse or irregular layout | The extractor can skip a table, split it, or put text in the wrong column. Check merged cells, wrapped labels and multi-level headers against the page. |
+| Multi-column prose | Repeated alignment can make ordinary text look like a table. |
+| Very large grid | The extractor skips candidate grids with more than 100,000 cells. |
+| Text drawn as outlines or stored with broken font mappings | Characters may be missing or garbled even when the page looks correct. |
+| Table continued on another page | Each page must qualify independently. The extractor does not join fragments or remove repeated headers across pages. |
+
+An empty `page.tables` means no table was detected. You can still inspect
+`page.text` for readable values. Table detection leaves the page text
+intact, so counting both representations can double-count values. See the
+[CLI example](doc/cli.md#pdf-tables) for structured JSON output.
+
 ### Navigate by table of contents
 
 If you're looking for a particular chapter in a long report, you can browse
@@ -201,15 +261,25 @@ are not part of the public model.
 
 ### Extracted tables
 
-HTML tables retain their own captions. Nested tables follow their parent in
-document order, with their contents excluded from the parent cells. PDF tables
-prefer captions above the grid. If none is found, the nearest line immediately
-below the grid can supply an explicitly labeled caption.
+For [PDF tables](#extract-tables-from-a-pdf), `table.rows` includes any
+header rows. Values such as `"001"` and `"1,234"` remain strings. Empty
+body cells can be `None` and blank header labels can be `""`. Some forms
+have rows of different lengths. `table.dimensions` gives the row count and
+the maximum column count.
 
-In Markdown, a table caption becomes a heading and a distinct name appears
-beneath it in italics. A name alone becomes the heading. Literal pipes are
-escaped and cell line breaks become `<br>`. The original cell values remain
-available through `table.rows`.
+The PDF extractor looks for a caption above the grid first. If it finds
+none, it checks the line immediately below for an explicit label such as
+`Table 1` or `Tabelle 2`. A title spanning the grid or a reporting period
+can appear in `table.name`. Both fields are optional.
+
+HTML tables retain their own captions. Nested tables follow their parent in
+document order, with their contents excluded from the parent cells.
+
+`sharepoint2text.render_markdown(document)` appends a `## Tables` section
+after the document text and uses the first row of each table as its header.
+A caption becomes a heading and a distinct name appears beneath it in
+italics. A name alone becomes the heading. The renderer escapes backslashes
+and pipes and converts cell line breaks to `<br>` without changing `table.rows`.
 
 ## API Reference
 
@@ -652,7 +722,8 @@ for permission setup, environment configuration, and installation options.
 
 ## Operational Constraints
 
-- OCR is not included, so image-only PDFs can return sparse or empty text.
+- Without OCR, scans can yield sparse or empty text and image-only pages
+  yield no [structured tables](#extract-tables-from-a-pdf).
 - Word-like formats generally cannot provide reliable page boundaries.
 - Output is extraction-oriented, not layout-preserving rendering.
 - Nested archives are skipped.

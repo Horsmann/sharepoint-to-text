@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- [Extract tables from PDF pages](README.md#extract-tables-from-a-pdf)
+  automatically using drawn borders or aligned text. Read rows and optional
+  captions through `page.tables`, `document.iter_tables()`, or
+  [CLI JSON](doc/cli.md#pdf-tables). Detection works one page at a time
+  and does not perform OCR on scans or screenshots.
 - List built-in extensions and registered MIME types with
   [`sharepoint2text --list-formats`](doc/cli.md#supported-formats).
 - [Navigate DOCX, ODT, and PDF documents by chapter and section](README.md#navigate-by-table-of-contents)
@@ -17,6 +22,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   A manually typed contents list alone does not create entries.
 - Version 2 JSON preserves tables of contents. Older version 2 documents
   without the field load with an empty list.
+
+### Changed
+- [HTML tables](README.md#extracted-tables) retain their own captions.
+  Nested tables follow their parent without duplicating their contents
+  in the parent cells.
+- Markdown renders table captions and names, escapes backslashes and pipes
+  in cells, and converts cell line breaks to `<br>`.
 
 ## [3.0.0] - 2026-12-13
 ### Changed
