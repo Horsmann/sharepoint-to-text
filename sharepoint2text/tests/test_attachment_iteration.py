@@ -98,3 +98,19 @@ def test_traversal_limits_and_errors() -> None:
     mail.attachments = [sp.Attachment("Broken.pdf", data=b"invalid")]
     with tc.assertRaises(sp.ExtractionFailedError):
         list(mail.iter_attachment_documents())
+
+
+def test_extensionless_attachments_do_not_stop_traversal() -> None:
+    """Skip unknown dotfiles and extensionless names, including under dotted folders."""
+    mail = sp.ExtractedDocument(
+        format="eml",
+        attachments=[
+            sp.Attachment(".DS_Store", data=b"unknown"),
+            sp.Attachment("a.b/README", data=b"unknown"),
+            sp.Attachment("README", media_type="  ", data=b"unknown"),
+            sp.Attachment("notes.txt", data=b"After"),
+        ],
+    )
+    tc.assertEqual(
+        ["After"], [doc.full_text for doc in mail.iter_attachment_documents()]
+    )

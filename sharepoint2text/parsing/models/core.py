@@ -397,14 +397,14 @@ class ExtractedDocument:
 
 def _attachment_children(attachment: Attachment) -> Iterator[ExtractedDocument]:
     """Reuse decoded content or route one attachment through normal byte extraction."""
-    from sharepoint2text._api import read_bytes
+    from sharepoint2text._api import is_supported_file, read_bytes
     from sharepoint2text.parsing.exceptions import ExtractionFileFormatNotSupportedError
 
     if attachment.extracted_document is not None:
         yield attachment.extracted_document
     elif attachment.data is not None:
         name = attachment.filename or "attachment"
-        if not attachment.media_type and "." not in name:
+        if not (attachment.media_type or "").strip() and not is_supported_file(name):
             return
         try:
             children = read_bytes(
