@@ -618,8 +618,118 @@ def _visible_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[
     return parts, horizontal, vertical
 
 
+# Forms use short vertical borders for each row and narrow gutters between panels.
+FormBand = tuple[float, float, list[float]]
+MIN_FORM_PAIRS = 3
+MIN_FIELD_HEIGHT = 1.5
+GUTTER_WIDTH = 3.2  # Maximum blank panel gap in units of the median font size.
+
+
+def _form_bands(vertical: list[Rule], size: float) -> Iterator[FormBand]:
+    """Group borders with matching endpoints, ignoring checkbox-sized marks."""
+    borders = [
+        rule for rule in vertical if rule.end - rule.start >= MIN_FIELD_HEIGHT * size
+    ]
+    for base in _clusters(borders, lambda rule: -rule.start):
+        for band in _clusters(base, lambda rule: rule.end):
+            edges = [
+                median(group)
+                for group in _clusters((rule.axis for rule in band), float, 2 * SNAP)
+            ]
+            if len(edges) >= 3:
+                yield median(rule.start for rule in band), median(
+                    rule.end for rule in band
+                ), edges
+
+
+def _field_row(
+    parts: list[Fragment], edges: list[float], size: float
+) -> list[CellValue]:
+    """Retain empty entry fields and omit narrow blank gutters between panels."""
+    row: list[CellValue] = []
+    after_gutter = False
+    for left, right in pairwise(edges):
+        label = _cell_text(
+            [part for part in parts if left <= part.x + part.width / 2 < right]
+        )
+        if not label and right - left < GUTTER_WIDTH * size:
+            after_gutter = right - left > size
+            continue
+        if not label and after_gutter and right == edges[-1]:
+            continue
+        row.append(label or None)
+        after_gutter = False
+    return row
+
+
+def _form_rows(
+    parts: list[Fragment], bands: list[FormBand], size: float
+) -> tuple[float, list[list[CellValue]]]:
+    """Read each row independently and join wrapped text in a shared final box."""
+    rows: list[list[CellValue]] = []
+    top = 0.0
+    for bottom, upper, edges in bands:
+        inside = [part for part in parts if bottom <= part.y < upper]
+        row = _field_row(inside, edges, size)
+        if len(row) < 2 or not any(row):
+            continue
+        if not rows:
+            if sum(map(bool, row)) < 2:
+                continue
+            top = upper
+        if rows and not any(row[:-1]) and row[:-1] == rows[-1][:-1] and rows[-1][-1]:
+            rows[-1][-1] = f"{rows[-1][-1]} {row[-1]}"
+        else:
+            rows.append(row)
+    return top, rows
+
+
+def _paired_fields(row: list[CellValue]) -> bool:
+    """Identify two labels each followed by a blank answer box."""
+    return (
+        len(row) == 4 and bool(row[0] and row[2]) and row[1] is None and row[3] is None
+    )
+
+
+def _form_table(parts: list[Fragment], vertical: list[Rule]) -> Table | None:
+    """Recognize repeated label and entry pairs with row-specific column spans."""
+    if not parts or not vertical:
+        return None
+    size = median(part.size for part in parts)
+    bands = list(_form_bands(vertical, size))
+    if len(bands) < MIN_FORM_PAIRS:
+        return None
+    left = min(edges[0] for _, _, edges in bands)
+    right = max(edges[-1] for _, _, edges in bands)
+    bands = [
+        band
+        for band in bands
+        if band[2][0] <= left + 2 * SNAP and band[2][-1] >= right - 2 * SNAP
+    ]
+    if sum(len(edges) == 5 for _, _, edges in bands) < MIN_FORM_PAIRS:
+        return None
+    top, rows = _form_rows(parts, bands, size)
+    if (
+        sum(map(_paired_fields, rows)) < MIN_FORM_PAIRS
+        or len({len(row) for row in rows}) < 2
+    ):
+        return None
+    # Only replace page-wide grid detection when the form occupies most of the text area.
+    bottom = min(band[0] for band in bands)
+    if (
+        sum(bottom <= part.y <= top and left <= part.x <= right for part in parts)
+        <= len(parts) / 2
+    ):
+        return None
+    name, caption = _headings(parts, (left, bottom, right, top), size)
+    return Table(rows=rows, name=name, caption=caption)
+
+
 def _detect(page: PageObject) -> list[Table]:
     parts, horizontal, vertical = _visible_layout(page)
+    form = _form_table(parts, vertical)
+    if form is not None:
+        return [form]
     found: list[tuple[float, float, Table]] = []
     for xs, ys in _rule_grids(horizontal, vertical, parts):
         table = _make_table(parts, xs, ys, horizontal)

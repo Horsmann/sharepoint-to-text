@@ -1240,6 +1240,70 @@ def test_pdf_table_extraction_1() -> None:
     tc.assertEqual(expected, table.rows)
 
 
+def test_pdf_table_extraction_2() -> None:
+    """Verify the field labels, choices and blank entries of the family arrival form."""
+    path = "sharepoint2text/tests/resources/pdf/tables/formulaire_notification_arrivee_famille.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertEqual(
+        "NOTIFICATION D’ARRIVEE EN FRANCE D’UN MEMBRE DE FAMILLE (2 ex.)", table.caption
+    )
+    tc.assertEqual((22, 7), table.dimensions)
+    expected = [
+        [
+            "Ambassade",
+            "Consulat",
+            "Organisation internationale",
+            "Délégation permanente",
+        ],
+        ["Pays/Organisme", None, "Ville", None],
+        ["Titulaire", "M. Mme Mlle", "Carte n°", None],
+        ["Nom de naissance", None, "Prénoms", None],
+        ["Nom marital", None, "Nationalité", None],
+        [
+            "Membre de famille (actes de naissance, mariage, fiche état civil 137P+ photo)",
+            "Titre",
+            "M. Mme Mlle",
+        ],
+        [
+            "Conjoint Parent Beau-parent Enfant – 21 ans",
+            "Possède-t-il la double nationalité française ?",
+            "OUI NON",
+        ],
+        ["Nom de naissance", None, "Prénoms", None],
+        ["Nom marital", None, "Né(e) le", None],
+        ["Lieu de naissance", None, "Pays", None],
+        ["Nationalité", None, "Acquise par", "Filiation Mariage Naturalisation"],
+        ["Date du mariage", None, "Lieu du mariage", None],
+        [
+            "Arrivée en France le",
+            None,
+            "Enfant + 18 ans: attestation de prise en charge signée par le titulaire",
+        ],
+        ["Passeport", "diplomatique", "de service", "officiel", "ordinaire", "Visa"],
+        [
+            "Autre",
+            "Carte Nationale Identité.",
+            "Carte de résident",
+            "Type",
+            "«D»",
+            "«C»",
+            "Autre",
+        ],
+        ["Numéro", None, "Délivré à", None],
+        ["Délivré à", None, "Le", None],
+        ["Le", None, "Valable jusqu’au", None, None],
+        [None, None, "Photographie récente Format 35x40"],
+        ["Signature du titulaire", "Signature du Chef de mission et cachet"],
+        ["Fait à", None, "Le", None],
+        ["Cadre réservé au Protocole", "Carte n°", "Enregistrée le"],
+    ]
+    tc.assertEqual(expected, table.rows)
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()
