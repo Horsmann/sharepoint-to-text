@@ -199,6 +199,18 @@ Format-specific scalar details live in namespaced `properties` dictionaries,
 such as `unit.properties["xlsx.hidden"]`. Parser trees and mutable parser state
 are not part of the public model.
 
+### Extracted tables
+
+HTML tables retain their own captions. Nested tables follow their parent in
+document order, with their contents excluded from the parent cells. PDF tables
+prefer captions above the grid. If none is found, the nearest line immediately
+below the grid can supply an explicitly labeled caption.
+
+In Markdown, a table caption becomes a heading and a distinct name appears
+beneath it in italics. A name alone becomes the heading. Literal pipes are
+escaped and cell line breaks become `<br>`. The original cell values remain
+available through `table.rows`.
+
 ## API Reference
 
 ```python

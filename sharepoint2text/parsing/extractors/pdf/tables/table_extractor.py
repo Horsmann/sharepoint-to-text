@@ -6,6 +6,7 @@ import unicodedata
 from bisect import bisect_right
 from collections import Counter, defaultdict
 from collections.abc import Callable, Iterable, Iterator
+from contextlib import contextmanager
 from itertools import groupby, pairwise
 from operator import attrgetter
 from statistics import mean, median
@@ -26,6 +27,8 @@ Row = tuple[float, float, Fields]
 Grid = tuple[list[float], list[float]]
 Levels = list[tuple[float, set[float]]]
 Cells = list[list[list[Fragment]]]
+LAYOUT_ERRORS = (PyPdfError, ValueError, TypeError, LookupError, ArithmeticError)
+CAPTION_GAP = 2  # Maximum baseline distance below a table in body ems.
 MIN_ALIGNED_ROWS = 3
 MIN_HEADER_TIERS = 3  # Two-level headings use the simpler group-label pass.
 MIN_TABLE_GAP = 60  # Points between separate ruled tables with shared margins.
@@ -619,6 +622,25 @@ CAPTION = re.compile(r"^(?:table|tabelle|tab\.?)\s*(?:[A-Z]?\d+|[IVX]+\b|[:â€“â€
 def _headings(
     parts: list[Fragment], bbox: tuple[float, float, float, float], body_size: float
 ) -> tuple[str | None, str | None]:
+    """Prefer a heading above, then an explicit label immediately below."""
+    subtitle, caption = _headings_above(parts, bbox, body_size)
+    if caption:
+        return subtitle, caption
+    left, bottom, right, _ = bbox
+    nearby = (
+        part
+        for part in parts
+        if not part.direction
+        and bottom - CAPTION_GAP * body_size <= part.y < bottom
+        and left <= part.x + part.width / 2 < right
+    )
+    text = _cell_text(next(_horizontal_lines(nearby), []))
+    return subtitle, text if CAPTION.match(text) else None
+
+
+def _headings_above(
+    parts: list[Fragment], bbox: tuple[float, float, float, float], body_size: float
+) -> tuple[str | None, str | None]:
     """Return a period subtitle and caption without skipping intervening prose."""
     left, _, right, top = bbox
     nearby = [
@@ -946,18 +968,17 @@ def _make_table(
     if (len(xs) - 1) * (len(ys) - 1) > MAX_GRID_CELLS:
         return None
     grid = _assign_cells(parts, xs, ys)
-    original_height = len(grid)
     ys = _trim_bands(grid, ys)
     if len(grid) < 2:
         return None
-    ruled = horizontal is not None
+    ruled, trimmed_height = horizontal is not None, len(grid)
     headers = _prepare_ruled_grid(grid, xs, ys, horizontal) if horizontal else []
     added_rows = len(headers) - 1 if len(headers) > 1 else len(headers)
     if (len(grid) + added_rows) * len(grid[0]) > MAX_GRID_CELLS:
         return None
     rows = [[_cell_text(cell) for cell in row] for row in grid]
     populated = sum(sum(bool(v) for v in row) >= 2 for row in rows)
-    if populated < max(2, original_height * 0.5):
+    if populated < max(2, trimmed_height * 0.5):
         return None
     if not ruled and _numbered_list(rows):
         return None
@@ -1139,27 +1160,44 @@ def _form_table(parts: list[Fragment], vertical: list[Rule]) -> Table | None:
     return Table(rows=rows, name=name, caption=caption)
 
 
+@contextmanager
+def _recover_layout_error(stage: str) -> Iterator[None]:
+    """Log a failed detection pass or grid while preserving resource limits."""
+    try:
+        yield
+    except LimitReachedError:
+        raise
+    except LAYOUT_ERRORS:
+        logger.warning("Unable to read PDF %s", stage, exc_info=True)
+
+
 def _detect(page: PageObject) -> list[Table]:
+    """Collect successful candidates in reading order across detection passes."""
     parts, horizontal, vertical = _visible_layout(page)
-    form = _form_table(parts, vertical)
-    if form is not None:
-        return [form]
+    with _recover_layout_error("form"):
+        form = _form_table(parts, vertical)
+        if form is not None:
+            return [form]
     found: list[tuple[float, float, Table]] = []
-    rules = [*horizontal, *_implicit_group_rules(horizontal, vertical)]
-    for xs, ys in _rule_grids(rules, vertical, parts):
-        table = _make_table(parts, xs, ys, rules)
-        if table is not None:
-            found.append((-ys[-1], xs[0], table))
-            # Exclude accepted cells from the borderless pass.
-            parts = [
-                p
-                for p in parts
-                if not (xs[0] <= p.x < xs[-1] and ys[0] <= p.y < ys[-1])
-            ]
-    for xs, ys in _text_grids(parts, horizontal):
-        table = _make_table(parts, xs, ys)
-        if table is not None:
-            found.append((-ys[-1], xs[0], table))
+    with _recover_layout_error("ruled layout"):
+        rules = [*horizontal, *_implicit_group_rules(horizontal, vertical)]
+        for xs, ys in _rule_grids(rules, vertical, parts):
+            with _recover_layout_error("ruled table"):
+                table = _make_table(parts, xs, ys, rules)
+                if table is not None:
+                    found.append((-ys[-1], xs[0], table))
+                    # Exclude accepted cells from the borderless pass.
+                    parts = [
+                        p
+                        for p in parts
+                        if not (xs[0] <= p.x < xs[-1] and ys[0] <= p.y < ys[-1])
+                    ]
+    with _recover_layout_error("borderless layout"):
+        for xs, ys in _text_grids(parts, horizontal):
+            with _recover_layout_error("borderless table"):
+                table = _make_table(parts, xs, ys)
+                if table is not None:
+                    found.append((-ys[-1], xs[0], table))
     return [entry[2] for entry in sorted(found, key=lambda entry: entry[:2])]
 
 
@@ -1183,6 +1221,6 @@ def extract_page_tables(page: PageObject) -> list[Table]:
         return _detect(page)
     except LimitReachedError:
         raise
-    except (PyPdfError, ValueError, TypeError, LookupError, ArithmeticError):
+    except LAYOUT_ERRORS:
         logger.warning("Unable to read PDF table layout", exc_info=True)
         return []
