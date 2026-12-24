@@ -3,7 +3,7 @@
 import re
 import unicodedata
 from bisect import bisect_left
-from collections.abc import Iterator
+from collections.abc import Iterable, Iterator
 from dataclasses import dataclass, field, replace
 from math import hypot
 from typing import Any, NamedTuple, cast
@@ -21,6 +21,12 @@ from pypdf.generic import (
 from pypdf.generic._font import Font
 
 IDENTITY = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
+# Bound retained measurements even on pages with many distinct text operands.
+_MAX_RUN_BYTES = 12
+_MAX_RUN_ENTRIES = 2048
+_RunKey = tuple[int, bytes, float, float, float, float]
+_Run = tuple[str, float]
+
 FONT_UNITS = 1000
 MIN_RULE_LENGTH = 4
 AXIS_TOLERANCE = 0.6
@@ -107,6 +113,28 @@ class _Cursor:
 
     line: list[float] = field(default_factory=IDENTITY.copy)
     offset: float = 0
+    measurements: dict[_RunKey, tuple[_Run, ...]] = field(default_factory=dict)
+
+    def _measure(self, font: Font, item: bytes, state: _State) -> Iterable[_Run]:
+        """Cache short runs before positioning them, for this page's fonts only."""
+        if len(item) > _MAX_RUN_BYTES:
+            return _runs(font, item, state)
+        key = (
+            id(font),
+            item,
+            state.size,
+            state.scale,
+            state.char_space,
+            state.word_space,
+        )
+        cached = self.measurements.get(key)
+        if cached is not None:
+            return cached
+        if len(self.measurements) >= _MAX_RUN_ENTRIES:
+            return _runs(font, item, state)
+        measured = tuple(_runs(font, item, state))
+        self.measurements[key] = measured
+        return measured
 
     def _move(self, op: bytes, args: list[Any], state: _State) -> None:
         if op in (b"BT", b"Tm"):
@@ -130,7 +158,7 @@ class _Cursor:
             if isinstance(item, (int, float)):
                 self.offset -= float(item) * state.size * state.scale / FONT_UNITS
                 continue
-            for text, advance in _runs(font, item, state):
+            for text, advance in self._measure(font, item, state):
                 if text:
                     # Tc advances the next origin but adds no ink after the last glyph.
                     width = advance - state.scale * state.char_space

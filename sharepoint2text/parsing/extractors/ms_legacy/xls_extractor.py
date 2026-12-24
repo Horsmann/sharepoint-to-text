@@ -10,7 +10,9 @@ Uses xlrd for cell/sheet parsing and olefile for OLE metadata extraction.
 import hashlib
 import io
 import logging
+import re
 import struct
+from collections.abc import Iterator
 from typing import Any, Generator, cast
 
 import olefile  # type: ignore[import-untyped]
@@ -55,7 +57,14 @@ logger = logging.getLogger(__name__)
 # =============================================================================
 
 _RECORD_HEADER = struct.Struct("<HHI")  # ver_instance, type, length
-_RECORD_HEADER_SIZE = 8
+_RECORD_HEADER_SIZE = _RECORD_HEADER.size
+_RECORD_TYPE_OFFSET = 2  # The first word contains the version and instance.
+_BLIP_SIGNATURE = re.compile(
+    b"|".join(re.escape(struct.pack("<H", record_type)) for record_type in BLIP_TYPES)
+)
+_BLIP_HEADER_SIZE = 17  # One 16-byte UID and a tag byte.
+_BLIP_DOUBLE_UID_SIZE = 33  # Two UIDs and a tag byte.
+_VERSION_BITS = 4  # Low bits of the first word, below the 12-bit instance.
 
 # =============================================================================
 # Cell value handling
@@ -414,90 +423,70 @@ def _extract_images_from_workbook(file_like: io.BytesIO) -> list[ImageAsset]:
         )
         return []
 
-    if len(data) < 25:
-        return []
+    return _workbook_images(data)
 
-    images: list[ImageAsset] = []
-    seen_hashes: set[str] = set()
-    image_index = 0
+
+def _iter_blips(data: bytes) -> Iterator[tuple[int, bytes]]:
+    """Find OfficeArt record types and validate complete headers before slicing."""
     offset = 0
-    data_len = len(data)
+    while match := _BLIP_SIGNATURE.search(data, offset + _RECORD_TYPE_OFFSET):
+        start = match.start() - _RECORD_TYPE_OFFSET
+        payload = start + _RECORD_HEADER_SIZE
+        if payload > len(data):
+            return
+        version_instance, record_type, length = _RECORD_HEADER.unpack_from(data, start)
+        if not length or length > len(data) - payload:
+            # A false match may overlap the next valid header.
+            offset = start + 1
+            continue
 
-    while offset <= data_len - _RECORD_HEADER_SIZE:
-        try:
-            ver_instance, rec_type, rec_len = _RECORD_HEADER.unpack_from(data, offset)
-        except struct.error as exc:
-            logger.warning(
-                "Skipping malformed XLS image record",
-                extra={"error_type": type(exc).__name__},
+        offset = payload + length
+        instance = version_instance >> _VERSION_BITS
+        header_size = (
+            _BLIP_DOUBLE_UID_SIZE
+            if instance in (BLIP_INSTANCE_PNG_2, BLIP_INSTANCE_JPEG_2)
+            else _BLIP_HEADER_SIZE
+        )
+        if length > header_size:
+            yield record_type, data[payload + header_size : offset]
+
+
+def _image_payload(record_type: int, data: bytes) -> tuple[str, str, bytes] | None:
+    """Identify bitmap signatures and handle metafiles or headerless DIBs."""
+    detected = detect_image_type(data)
+    if detected:
+        return detected[0], detected[1], data
+    if record_type == BLIP_TYPE_EMF:
+        return "emf", "image/x-emf", data
+    if record_type == BLIP_TYPE_WMF:
+        return "wmf", "image/x-wmf", data
+    if record_type == BLIP_TYPE_DIB and (bitmap := wrap_dib_as_bmp(data)):
+        return "bmp", "image/bmp", bitmap
+    return None
+
+
+def _workbook_images(data: bytes) -> list[ImageAsset]:
+    """Build unique image assets in workbook stream order."""
+    images: list[ImageAsset] = []
+    seen_hashes: set[bytes] = set()
+    for record_type, payload in _iter_blips(data):
+        image = _image_payload(record_type, payload)
+        if image is None:
+            continue
+        extension, media_type, image_data = image
+        digest = hashlib.sha256(image_data).digest()
+        if digest in seen_hashes:
+            continue
+        seen_hashes.add(digest)
+        width, height = get_image_dimensions(image_data, extension)
+        images.append(
+            ImageAsset(
+                number=len(images) + 1,
+                media_type=media_type,
+                data=image_data,
+                width=width,
+                height=height,
+                properties={"xls.size_bytes": len(image_data)},
             )
-            offset += 1
-            continue
-
-        # Validate record length
-        if rec_len <= 0 or rec_len > data_len - offset - _RECORD_HEADER_SIZE:
-            offset += 1
-            continue
-
-        # Check if this is a BLIP record
-        if rec_type not in BLIP_TYPES:
-            offset += 1
-            continue
-
-        record_data = data[
-            offset + _RECORD_HEADER_SIZE : offset + _RECORD_HEADER_SIZE + rec_len
-        ]
-
-        if len(record_data) <= 17:
-            offset += _RECORD_HEADER_SIZE + rec_len
-            continue
-
-        # BLIP header size: 17 bytes normally, 33 with secondary UID
-        header_size = 17
-        rec_instance = (ver_instance >> 4) & 0x0FFF
-        if rec_instance in (BLIP_INSTANCE_PNG_2, BLIP_INSTANCE_JPEG_2):
-            header_size = 33
-
-        if header_size >= len(record_data):
-            offset += _RECORD_HEADER_SIZE + rec_len
-            continue
-
-        image_data = record_data[header_size:]
-        detected = detect_image_type(image_data)
-
-        # Handle metafiles and DIB
-        if detected is None:
-            if rec_type == BLIP_TYPE_EMF:
-                detected = ("emf", "image/x-emf")
-            elif rec_type == BLIP_TYPE_WMF:
-                detected = ("wmf", "image/x-wmf")
-            elif rec_type == BLIP_TYPE_DIB:
-                image_data = wrap_dib_as_bmp(image_data)
-                if image_data:
-                    detected = ("bmp", "image/bmp")
-
-        if not detected or not image_data:
-            offset += _RECORD_HEADER_SIZE + rec_len
-            continue
-
-        # Deduplicate
-        digest = hashlib.sha256(image_data).hexdigest()
-        if digest not in seen_hashes:
-            seen_hashes.add(digest)
-            image_index += 1
-            width, height = get_image_dimensions(image_data, detected[0])
-
-            images.append(
-                ImageAsset(
-                    number=image_index,
-                    media_type=detected[1],
-                    data=image_data or None,
-                    width=width,
-                    height=height,
-                    properties={"xls.size_bytes": len(image_data)},
-                )
-            )
-
-        offset += _RECORD_HEADER_SIZE + rec_len
-
+        )
     return images

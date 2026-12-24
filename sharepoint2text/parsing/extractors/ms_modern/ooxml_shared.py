@@ -180,17 +180,22 @@ def extract_omml_formulas(
 class OOXMLZipContext(ZipContext):
     """Shared ZIP context for OOXML-based formats (DOCX, PPTX, XLSX)."""
 
-    def read_xml_root_if_exists(self, path: str) -> XmlElement | None:
+    def read_xml_root_if_exists(
+        self, path: str, *, excluded: frozenset[str] = frozenset()
+    ) -> XmlElement | None:
         """Parse an XML package member when it exists.
 
         Args:
             path: Package-relative XML member path.
+            excluded: Qualified descendant tags to omit during tree construction.
 
         Returns:
             Parsed root element, or None when absent.
         """
         if not self.exists(path):
             return None
+        if excluded:
+            return ET.fromstring_without(self.read_bytes(path), excluded)
         return self.read_xml_root(path)
 
     def read_bytes_if_exists(self, path: str) -> bytes | None:
