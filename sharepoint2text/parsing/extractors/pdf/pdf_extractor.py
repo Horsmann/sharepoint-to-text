@@ -107,11 +107,11 @@ import io
 import logging
 import re
 from copy import copy
-from typing import Any, Generator, Optional, Protocol
+from typing import Any, Generator, Optional
 
 from pypdf import PageObject, PdfReader
 from pypdf.errors import DependencyError, LimitReachedError, PyPdfError
-from pypdf.generic import ContentStream, NameObject
+from pypdf.generic import ContentStream, NameObject, create_string_object
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
@@ -120,6 +120,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileTooLargeError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.pdf.pdf_notes import _NoteIndex
 from sharepoint2text.parsing.extractors.pdf.pdf_toc import extract_tables_of_contents
 from sharepoint2text.parsing.extractors.pdf.tables.pdf_layout import FontCache
 from sharepoint2text.parsing.extractors.pdf.tables.table_extractor import (
@@ -175,43 +176,6 @@ FILTER_TO_CONTENT_TYPE: dict[str, str] = {
 }
 
 _AES_FALLBACK_IMAGE_SKIP_THRESHOLD_BYTES = 10 * 1024 * 1024
-
-
-class PageLike(Protocol):
-    """Describe the minimal PDF page behavior required by the extractor.
-
-    The protocol keeps page parsing testable without coupling helpers to a
-    specific pypdf page implementation.
-    """
-
-    def get(self, key: str, default: Any = None) -> Any:
-        """Return a page dictionary value with an optional default.
-
-        Args:
-            key: Dictionary-style key requested by the caller.
-            default: Fallback returned when the requested key is absent.
-
-        Returns:
-            Stored value or the supplied default.
-        """
-        ...
-
-    def get_contents(self) -> Any:
-        """Return the PDF content stream associated with this page.
-
-        Returns:
-            Page content stream object.
-        """
-        ...
-
-    @property
-    def pdf(self) -> Any:
-        """Return the owning PDF reader object.
-
-        Returns:
-            Owning PDF reader object.
-        """
-        ...
 
 
 def _open_pdf_reader(file_like: io.BytesIO) -> PdfReader:
@@ -374,14 +338,15 @@ def read_pdf(
                 "Skipping image extraction for large AES-encrypted PDF using fallback crypto"
             )
 
-        units = _extract_pages(reader, skip_images)
+        notes = _NoteIndex(reader)
+        units = _extract_pages(reader, skip_images, notes)
 
         yield ExtractedDocument(
             format="pdf",
             source=source_metadata(path),
             metadata=_extract_pdf_metadata(reader),
             units=units,
-            tables_of_contents=extract_tables_of_contents(reader, units),
+            tables_of_contents=extract_tables_of_contents(reader, units, notes=notes),
         )
     except ExtractionError:
         raise
@@ -403,61 +368,41 @@ def read_pdf(
         raise ExtractionFailedError("Failed to extract PDF file", cause=exc) from exc
 
 
-def _extract_image_bytes(page: PageLike, page_num: int) -> list[ImageAsset]:
-    """
-    Extract all images from a PDF page's XObject resources.
-
-    Iterates through the page's /Resources/XObject dictionary, identifies
-    image objects by their /Subtype attribute, and extracts each image's
-    binary data and properties.
-
-    Args:
-        page: A pypdf PageObject to extract images from.
-        page_num: 1-based page number for image metadata.
-
-    Returns:
-        List of PdfImage objects for successfully extracted images.
-        Failed extractions are logged and skipped.
-    """
+def _image_candidates(
+    page: PageObject, stream: ContentStream | None
+) -> list[tuple[Any, Any, str]]:
+    """Resolve images in paint order, falling back to resource order without draws."""
     resources = page.get("/Resources", {})
     if "/XObject" not in resources:
         return []
+    objects = resources["/XObject"].get_object()
+    images = {
+        name: obj
+        for name in objects
+        if (obj := objects[name]).get("/Subtype") == "/Image"
+    }
+    if stream is not None and any(
+        not _extract_image_alt_text(obj) for obj in images.values()
+    ):
+        occurrences, captions = _extract_page_mcid_data(stream)
+        if occurrences:
+            return [
+                (
+                    name,
+                    images[name],
+                    captions.get(marked_id, "") if marked_id is not None else "",
+                )
+                for name, marked_id in occurrences
+                if name in images
+            ]
+    return [(name, obj, _extract_image_alt_text(obj)) for name, obj in images.items()]
 
-    x_objects = resources["/XObject"].get_object()
-    image_objects = [
-        (obj_name, x_objects[obj_name])
-        for obj_name in x_objects
-        if x_objects[obj_name].get("/Subtype") == "/Image"
-    ]
-    if not image_objects:
-        return []
 
-    needs_mcid_lookup = any(
-        not _extract_image_alt_text(image_obj) for _, image_obj in image_objects
-    )
-    if needs_mcid_lookup:
-        image_occurrences, mcid_order, mcid_text = _extract_page_mcid_data(page)
-    else:
-        image_occurrences, mcid_order, mcid_text = [], [], {}
-
-    # Build list of (obj_name, obj, caption) tuples to extract
-    candidates: list[tuple[Any, Any, str]] = []
-
-    if image_occurrences:
-        # Use MCID data for document order and captions
-        for occurrence in image_occurrences:
-            obj_name = occurrence["name"]
-            obj = x_objects.get(obj_name)
-            if obj is None or obj.get("/Subtype") != "/Image":
-                continue
-            caption = _lookup_caption(occurrence.get("mcid"), mcid_order, mcid_text)
-            candidates.append((obj_name, obj, caption))
-    else:
-        # Fall back to XObject dictionary order
-        for obj_name, obj in image_objects:
-            candidates.append((obj_name, obj, _extract_image_alt_text(obj)))
-
-    # Extract images from candidates
+def _extract_image_bytes(
+    page: PageObject, page_num: int, stream: ContentStream | None
+) -> list[ImageAsset]:
+    """Extract image data and skip damaged images without losing the page."""
+    candidates = _image_candidates(page, stream)
     found_images: list[ImageAsset] = []
     for image_index, (obj_name, obj, caption) in enumerate(candidates, start=1):
         try:
@@ -476,15 +421,17 @@ def _extract_image_bytes(page: PageLike, page_num: int) -> list[ImageAsset]:
     return found_images
 
 
-def _extract_pages(reader: PdfReader, skip_images: bool) -> list[ContentUnit]:
+def _extract_pages(
+    reader: PdfReader, skip_images: bool, notes: _NoteIndex
+) -> list[ContentUnit]:
     """Share layout fonts until the last page, then release them before TOC extraction."""
     font_cache: FontCache = {}
     units: list[ContentUnit] = []
     total_images = 0
     for page_num, page in enumerate(reader.pages, start=1):
-        images = [] if skip_images else _extract_image_bytes(page, page_num)
-        total_images += len(images)
-        units.append(_extract_page(page, page_num, images, font_cache))
+        unit = _extract_page(page, page_num, skip_images, font_cache, notes)
+        total_images += len(unit.images)
+        units.append(unit)
 
     logger.debug(
         "Extracted PDF",
@@ -494,25 +441,26 @@ def _extract_pages(reader: PdfReader, skip_images: bool) -> list[ContentUnit]:
 
 
 def _extract_page(
-    page: PageObject, page_num: int, images: list[ImageAsset], font_cache: FontCache
+    page: PageObject,
+    page_num: int,
+    skip_images: bool,
+    font_cache: FontCache,
+    notes: _NoteIndex,
 ) -> ContentUnit:
-    """Share one lazy byte stream between text and table extraction."""
+    """Share one page-local byte stream across text, notes, tables and captions."""
+    unit = ContentUnit(number=page_num, kind="page")
     stream = page.get_contents()
-    if stream is None:
-        return ContentUnit(number=page_num, kind="page", images=images)
-
-    # Keep raw glyph codes for both decoders. Only the local copy should hold
-    # parsed operations, since the reader retains its pages for footnote lookup.
-    stream.forced_encoding = "bytes"
-    local_page = copy(page)
-    local_page[NameObject("/Contents")] = stream
-    return ContentUnit(
-        number=page_num,
-        kind="page",
-        text=local_page.extract_text() or "",
-        images=images,
-        tables=extract_page_tables(local_page, font_cache=font_cache),
-    )
+    if stream is not None:
+        # Read text first: pypdf can check the raw stream for text operators
+        # without serializing an already parsed operations list.
+        stream.forced_encoding = "bytes"
+        local_page = copy(page)
+        local_page[NameObject("/Contents")] = stream
+        unit.text = notes._read_text(local_page, stream, page_num)
+        unit.tables = extract_page_tables(local_page, font_cache=font_cache)
+    if not skip_images:
+        unit.images = _extract_image_bytes(page, page_num, stream)
+    return unit
 
 
 def _extract_image(
@@ -589,108 +537,56 @@ def _extract_image(
 
 
 def _extract_page_mcid_data(
-    page: PageLike,
-) -> tuple[list[dict[str, Any]], list[int], dict[int, str]]:
-    """
-    Extract MCID (Marked Content Identifier) data from a PDF page.
-
-    Parses the page content stream to find:
-        - Image occurrences with their associated MCIDs
-        - Text content associated with each MCID
-        - Order in which MCIDs appear (for caption association)
-
-    Args:
-        page: A pypdf PageObject to extract MCID data from.
-
-    Returns:
-        Tuple of:
-            - image_occurrences: List of dicts with 'name' and 'mcid' keys
-            - mcid_order: List of MCIDs in document order
-            - mcid_text: Dict mapping MCID to accumulated text content
-    """
-    contents = page.get_contents()
-    if contents is None:
-        return [], [], {}
-
-    try:
-        stream = ContentStream(contents, page.pdf)
-    except (TypeError, ValueError, KeyError) as e:
-        logger.warning(
-            "Failed to parse content stream", extra={"error_type": type(e).__name__}
-        )
-        return [], [], {}
-
-    # State tracking for nested marked content
-    mcid_stack: list[int | None] = []  # Current MCID context
-    actual_text_stack: list[str | None] = []  # ActualText overrides
-    mcid_order: list[int] = []  # Order of MCID occurrences
-    mcid_text: dict[int, str] = {}  # Text content per MCID
-    image_occurrences: list[dict[str, Any]] = []
-
+    stream: ContentStream,
+) -> tuple[list[tuple[Any, int | None]], dict[int, str]]:
+    """Associate image draws with the same or following marked caption in one pass."""
+    occurrences: list[tuple[Any, int | None]] = []
+    chunks: dict[int, list[str]] = {}
+    stack: list[tuple[int | None, Any]] = [(None, None)]
     for operands, operator in stream.operations:
-        op = (
-            operator.decode("utf-8", errors="ignore")
-            if isinstance(operator, bytes)
-            else operator
-        )
-
-        # BDC/BMC: Begin Marked Content (with/without properties)
-        if op in ("BDC", "BMC"):
-            current_mcid = mcid_stack[-1] if mcid_stack else None
-            actual_text = None
-            if op == "BDC" and len(operands) >= 2:
-                props = operands[1]
-                if isinstance(props, dict):
-                    if "/MCID" in props:
-                        current_mcid = props.get("/MCID")
-                    actual_text = props.get("/ActualText")
-            mcid_stack.append(current_mcid)
-            actual_text_stack.append(actual_text)
-            if current_mcid is not None and current_mcid not in mcid_order:
-                mcid_order.append(current_mcid)
-            continue
-
-        # EMC: End Marked Content
-        if op == "EMC":
-            if mcid_stack:
-                mcid_stack.pop()
-            if actual_text_stack:
-                actual_text_stack.pop()
-            continue
-
-        # Do: Invoke XObject (images)
-        if op == "Do":
-            if not operands:
-                continue
-            current_mcid = mcid_stack[-1] if mcid_stack else None
-            image_occurrences.append({"name": operands[0], "mcid": current_mcid})
-            continue
-
-        # Text operators: Tj, TJ, ', "
-        if op in ("Tj", "TJ", "'", '"'):
-            current_mcid = mcid_stack[-1] if mcid_stack else None
-            if current_mcid is None:
-                continue
-            # Use ActualText if available (accessibility text)
-            actual_text = actual_text_stack[-1] if actual_text_stack else None
-            if actual_text:
-                text = str(actual_text)
-                actual_text_stack[-1] = None  # Only use once
+        marked_id, actual = stack[-1]
+        if operator in (b"BDC", b"BMC"):
+            props = operands[1] if operator == b"BDC" and len(operands) >= 2 else None
+            props = props if isinstance(props, dict) else {}
+            marked_id = props.get("/MCID", marked_id)
+            stack.append((marked_id, props.get("/ActualText")))
+            if marked_id is not None:
+                chunks.setdefault(marked_id, [])
+        elif operator == b"EMC" and len(stack) > 1:
+            stack.pop()
+        elif operator == b"Do" and operands:
+            occurrences.append((operands[0], marked_id))
+        elif marked_id is not None and operator in (b"Tj", b"TJ", b"'", b'"'):
+            if actual:
+                chunks[marked_id].append(str(_pdf_string(actual)))
+                stack[-1] = (marked_id, None)
             else:
-                text = _extract_text_from_operands(op, operands)
-            if text:
-                mcid_text[current_mcid] = mcid_text.get(current_mcid, "") + text
-                if current_mcid not in mcid_order:
-                    mcid_order.append(current_mcid)
-
-    return image_occurrences, mcid_order, mcid_text
+                chunks[marked_id].append(
+                    _extract_text_from_operands(operator, operands)
+                )
+    return occurrences, _captions(chunks)
 
 
-def _extract_text_from_operands(operator: str, operands: list[Any]) -> str:
+def _captions(chunks: dict[int, list[str]]) -> dict[int, str]:
+    """Propagate the next nonempty caption backwards in first-seen MCID order."""
+    captions = {}
+    following = ""
+    for marked_id in reversed(chunks):
+        following = "".join(chunks[marked_id]).strip() or following
+        captions[marked_id] = following
+    return captions
+
+
+def _pdf_string(value: Any) -> Any:
+    """Restore pypdf's default PDFDocEncoding and Unicode detection for captions."""
+    return create_string_object(value) if isinstance(value, bytes) else value
+
+
+def _extract_text_from_operands(operator: bytes, operands: list[Any]) -> str:
     """Extract text string from PDF text operator operands."""
     if not operands:
         return ""
-    if operator == "TJ":
+    if operator == b"TJ":
         # TJ operator: array of strings and positioning values
         parts = []
         for item in operands[0]:
@@ -704,42 +600,10 @@ def _extract_text_from_operands(operator: str, operands: list[Any]) -> str:
 
 def _normalize_text(value: Any) -> str:
     """Convert PDF text value to Python string."""
-    if value is None:
-        return ""
+    value = _pdf_string(value)
     if isinstance(value, bytes):
         return value.decode("utf-8", errors="ignore")
     return str(value)
-
-
-def _lookup_caption(
-    mcid: int | None,
-    mcid_order: list[int],
-    mcid_text: dict[int, str],
-) -> str:
-    """
-    Find caption text for an image based on its MCID.
-
-    Looks for text in the same MCID or the next MCID in document order.
-    This captures captions that immediately follow images.
-    """
-    if mcid is None:
-        return ""
-    # Check for text in the same MCID
-    text = mcid_text.get(mcid, "").strip()
-    if text:
-        return text
-    if not mcid_order:
-        return ""
-    # Look for text in subsequent MCIDs (caption after image)
-    try:
-        start_index = mcid_order.index(mcid)
-    except ValueError:
-        return ""
-    for next_mcid in mcid_order[start_index + 1 :]:
-        next_text = mcid_text.get(next_mcid, "").strip()
-        if next_text:
-            return next_text
-    return ""
 
 
 def _extract_image_alt_text(image_obj: Any) -> str:

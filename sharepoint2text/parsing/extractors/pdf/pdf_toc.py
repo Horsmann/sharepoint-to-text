@@ -9,7 +9,7 @@ from pypdf import PdfReader
 from pypdf.errors import LimitReachedError, PyPdfError
 from pypdf.generic import Destination
 
-from sharepoint2text.parsing.extractors.pdf.pdf_notes import split_notes
+from sharepoint2text.parsing.extractors.pdf.pdf_notes import _NoteIndex, split_notes
 from sharepoint2text.parsing.models import ContentUnit, TableOfContents, TocEntry
 
 logger = logging.getLogger(__name__)
@@ -126,7 +126,10 @@ def _populate_entry(
 
 
 def _section_text(
-    reader: PdfReader, bookmarks: list[_Bookmark], units: list[ContentUnit]
+    reader: PdfReader,
+    bookmarks: list[_Bookmark],
+    units: list[ContentUnit],
+    index: _NoteIndex | None,
 ) -> None:
     """End each section at the next bookmark of equal or higher rank."""
     offsets: list[int] = []
@@ -135,7 +138,11 @@ def _section_text(
         offsets.append(position)
         position += len(unit.text) + 1
     text = "\n".join(unit.text for unit in units)
-    notes = split_notes(reader, units, offsets)
+    notes = (
+        index._joined(offsets)
+        if index is not None
+        else split_notes(reader, units, offsets)
+    )
     boundaries: list[tuple[int, int]] = []
     for bookmark in reversed(bookmarks):
         page = bookmark.page
@@ -151,13 +158,14 @@ def _section_text(
 
 
 def extract_tables_of_contents(
-    reader: PdfReader, units: list[ContentUnit]
+    reader: PdfReader, units: list[ContentUnit], *, notes: _NoteIndex | None = None
 ) -> list[TableOfContents]:
     """Extract the PDF outline, preferring entries listed in a printed table.
 
     Args:
         reader: Open PDF reader with accessible bookmarks.
         units: Extracted page units in physical page order.
+        notes: Optional note index collected during page extraction.
 
     Returns:
         A single hierarchical table or an empty list for an unavailable outline.
@@ -188,5 +196,5 @@ def extract_tables_of_contents(
         return []
     roots = [bookmark for bookmark in bookmarks if bookmark.depth == 0]
     table = _printed_table(roots, units)
-    _section_text(reader, bookmarks, units)
+    _section_text(reader, bookmarks, units, notes)
     return [table]

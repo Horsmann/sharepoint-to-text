@@ -4,6 +4,7 @@ import logging
 from collections import defaultdict
 from collections.abc import Iterator
 from copy import copy
+from dataclasses import dataclass, field
 from typing import Any
 
 from pypdf import PageObject, PdfReader
@@ -89,32 +90,140 @@ def _prefix(page: PageObject, stream: ContentStream, stop: int) -> str:
     return text
 
 
-def _note_spans(
-    reader: PdfReader, units: list[ContentUnit], offsets: list[int]
-) -> Iterator[tuple[int, int, str]]:
-    """Map each tagged note to its original span without changing page units."""
-    if "/StructTreeRoot" not in reader.root_object:
-        return
-    root = reader.root_object["/StructTreeRoot"]
-    if not isinstance(root, DictionaryObject):
-        return
-    groups: dict[int, dict[int, int]] = defaultdict(dict)
-    for page_id, note, marked_id in _marked_notes(root):
-        groups[page_id][marked_id] = note
-    for index, page in enumerate(reader.pages):
-        reference = page.indirect_reference
-        if reference is None or reference.idnum not in groups:
-            continue
-        stream = ContentStream(page.get_contents(), reader, "bytes")
-        text = units[index].text
-        for start, end in _note_ranges(stream, groups[reference.idnum]):
+_Span = tuple[int, int, str]
+_NOTE_ERRORS = (PyPdfError, ValueError, TypeError, KeyError, IndexError)
+
+
+@dataclass
+class _TextBoundaries:
+    """Track only confirmed text boundaries on pages with tagged notes."""
+
+    parts: list[str] = field(default_factory=list)
+    positions: dict[int, int] = field(default_factory=dict)
+    length: int = 0
+    flushed_length: int = 0
+    index: int = 0
+    pending: int | None = None
+    nested: bool = False
+
+    def _text(self, text: str, *args: Any) -> None:
+        """Count characters exactly as pypdf emits them."""
+        self.parts.append(text)
+        self.length += len(text)
+
+    def _after(self, operator: bytes, *args: Any) -> None:
+        """Record offsets only when no text remains buffered between operators."""
+        if operator == b"Do":
+            # Visitors can descend into forms with their own operator numbering.
+            self.nested = True
+        elif operator in _TEXT_OPERATORS:
+            if self.pending is None:
+                self.positions[self.index] = self.flushed_length
+            self.pending = self.index + 1
+        elif operator in (b"BT", b"ET", b"Tf", b"cm"):
+            if self.pending is not None:
+                self.positions[self.pending] = self.length
+                self.pending = None
+            self.flushed_length = self.length
+        self.index += 1
+
+    def _verified(self, text: str, stream: ContentStream) -> dict[int, int]:
+        """Discard uncertain offsets, including nested or incomplete visitor output."""
+        if (
+            self.nested
+            or self.index != len(stream.operations)
+            or "".join(self.parts) != text
+        ):
+            return {}
+        return self.positions
+
+
+def _page_spans(
+    page: PageObject,
+    stream: ContentStream,
+    owners: dict[int, int],
+    text: str,
+    positions: dict[int, int],
+) -> Iterator[_Span]:
+    """Decode prefixes only at boundaries inside an unflushed text run."""
+    for start, end in _note_ranges(stream, owners):
+        left = positions.get(start)
+        right = positions.get(end)
+        if left is None or right is None:
             before = _prefix(page, stream, start)
             through = _prefix(page, stream, end)
             if not through.startswith(before) or not text.startswith(through):
                 continue
-            value = through[len(before) :].strip()
-            if value:
-                yield offsets[index] + len(before), offsets[index] + len(through), value
+            left, right = len(before), len(through)
+        value = text[left:right].strip()
+        if value:
+            yield left, right, value
+
+
+class _NoteIndex:
+    """Keep note owners and page-relative spans without retaining parsed streams."""
+
+    def __init__(self, reader: PdfReader, *, require_outline: bool = True) -> None:
+        """Skip the structure tree when no outline needs section text."""
+        self.owners: dict[int, dict[int, int]] = defaultdict(dict)
+        self.pages: dict[int, list[_Span]] = {}
+        try:
+            if (
+                require_outline and "/Outlines" not in reader.root_object
+            ) or "/StructTreeRoot" not in reader.root_object:
+                return
+            root = reader.root_object["/StructTreeRoot"]
+            if isinstance(root, DictionaryObject):
+                for page_id, note, marked_id in _marked_notes(root):
+                    self.owners[page_id][marked_id] = note
+        except LimitReachedError:
+            raise
+        except _NOTE_ERRORS as exc:
+            self._discard(exc)
+
+    def _discard(self, exc: Exception) -> None:
+        """Drop partial results if the PDF note structure is unreadable."""
+        self.owners.clear()
+        self.pages.clear()
+        logger.warning(
+            "Cannot read PDF notes", extra={"error_type": type(exc).__name__}
+        )
+
+    def _read_text(self, page: PageObject, stream: ContentStream, page_num: int) -> str:
+        """Collect note offsets during normal text extraction on tagged pages."""
+        reference = page.indirect_reference
+        if reference is None or reference.idnum not in self.owners:
+            return page.extract_text() or ""
+        boundaries = _TextBoundaries()
+        text = (
+            page.extract_text(
+                visitor_text=boundaries._text, visitor_operand_after=boundaries._after
+            )
+            or ""
+        )
+        try:
+            self.pages[page_num - 1] = list(
+                _page_spans(
+                    page,
+                    stream,
+                    self.owners[reference.idnum],
+                    text,
+                    boundaries._verified(text, stream),
+                )
+            )
+        except LimitReachedError:
+            raise
+        except _NOTE_ERRORS as exc:
+            self._discard(exc)
+        return text
+
+    def _joined(self, offsets: list[int]) -> list[_Span]:
+        """Translate page-relative positions to offsets in joined page text."""
+        return sorted(
+            (offsets[index] + start, offsets[index] + end, value)
+            for index, spans in self.pages.items()
+            for start, end, value in spans
+        )
 
 
 def split_notes(
@@ -137,10 +246,25 @@ def split_notes(
         >>> split_notes(reader, units, offsets)  # doctest: +SKIP
     """
     try:
-        return sorted(_note_spans(reader, units, offsets))
+        notes = _NoteIndex(reader, require_outline=False)
+        for index, page in enumerate(reader.pages):
+            reference = page.indirect_reference
+            if reference is None or reference.idnum not in notes.owners:
+                continue
+            stream = ContentStream(page.get_contents(), reader, "bytes")
+            notes.pages[index] = list(
+                _page_spans(
+                    page,
+                    stream,
+                    notes.owners[reference.idnum],
+                    units[index].text,
+                    {},
+                )
+            )
+        return notes._joined(offsets)
     except LimitReachedError:
         raise
-    except (PyPdfError, ValueError, TypeError, KeyError, IndexError) as exc:
+    except _NOTE_ERRORS as exc:
         logger.warning(
             "Cannot read PDF notes", extra={"error_type": type(exc).__name__}
         )

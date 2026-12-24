@@ -1,9 +1,11 @@
 import logging
 from io import BytesIO
 from unittest import TestCase
+from unittest.mock import patch
 
-from pypdf import PdfReader, PdfWriter
+from pypdf import PageObject, PdfReader, PdfWriter
 from pypdf.generic import (
+    ContentStream,
     DecodedStreamObject,
     DictionaryObject,
     NameObject,
@@ -1025,6 +1027,58 @@ def _tagged_pdf() -> BytesIO:
     stream = BytesIO()
     writer.write(stream)
     return stream
+
+
+def test_tagged_note_reuses_page_text_and_operations() -> None:
+    """Resolve a separate note without reparsing the page or decoding prefixes."""
+    stream = _tagged_pdf()
+    with (
+        patch.object(
+            ContentStream,
+            "_parse_content_stream",
+            autospec=True,
+            side_effect=ContentStream._parse_content_stream,
+        ) as parse,
+        patch.object(
+            PageObject,
+            "extract_text",
+            autospec=True,
+            side_effect=PageObject.extract_text,
+        ) as extract,
+    ):
+        (document,) = read_pdf(stream)
+
+    entry = document.tables_of_contents[0][0]
+    tc.assertEqual("Start\n1 Main paragraph\nAside", entry.text)
+    tc.assertEqual(["Aside"], entry.footnote)
+    parse.assert_called_once()
+    extract.assert_called_once()
+
+
+def test_tagged_note_inside_text_object_preserves_adjacent_text() -> None:
+    """Resolve inline boundaries when the font does not flush between strings."""
+    writer = PdfWriter(clone_from=_tagged_pdf())
+    contents = DecodedStreamObject()
+    contents.set_data(
+        b"BT /F 10 Tf 10 150 Td (Start) Tj "
+        b"/P <</MCID 0>> BDC (Aside) Tj EMC (End) Tj ET"
+    )
+    writer.pages[0][NameObject("/Contents")] = writer._add_object(contents)
+    stream = BytesIO()
+    writer.write(stream)
+    with patch.object(
+        ContentStream,
+        "_parse_content_stream",
+        autospec=True,
+        side_effect=ContentStream._parse_content_stream,
+    ) as parse:
+        (document,) = read_pdf(stream)
+
+    entry = document.tables_of_contents[0][0]
+    tc.assertEqual("StartAsideEnd", document.units[0].text)
+    tc.assertEqual("StartEnd", entry.text)
+    tc.assertEqual(["Aside"], entry.footnote)
+    parse.assert_called_once()
 
 
 def test_pdf_tagged_note() -> None:

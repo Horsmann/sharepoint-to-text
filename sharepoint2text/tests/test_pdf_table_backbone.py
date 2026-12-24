@@ -198,6 +198,58 @@ def test_null_contents_keep_an_empty_page() -> None:
     tc.assertEqual([ContentUnit(number=1, kind="page")], document.units)
 
 
+def test_image_captions_share_the_table_stream() -> None:
+    """Parse once and decode PDFDocEncoding and UTF-16 captions in paint order."""
+    page = _cropped_page(
+        _GRID + _TEXT + b"/Figure <</MCID 0>> BDC /Photo Do EMC "
+        b"/P <</MCID 1>> BDC BT /F1 10 Tf [(Caf) 10 <E9>] TJ ET EMC "
+        b"/Figure <</MCID 2 /ActualText <FEFF03A9>>> BDC /Photo Do "
+        b"BT /F1 10 Tf (placeholder) Tj ET EMC"
+    )
+    image = DecodedStreamObject()
+    image[NameObject("/Subtype")] = NameObject("/Image")
+    image.set_data(b"image")
+    page["/Resources"][NameObject("/XObject")] = DictionaryObject(
+        {NameObject("/Photo"): image}
+    )
+    writer = PdfWriter()
+    writer.add_page(page)
+    stream = BytesIO()
+    writer.write(stream)
+    with patch.object(
+        ContentStream,
+        "_parse_content_stream",
+        autospec=True,
+        side_effect=ContentStream._parse_content_stream,
+    ) as parse:
+        (document,) = read_pdf(stream)
+
+    first, second = document.units[0].images
+    tc.assertEqual(
+        [Table(rows=[["Item", "Code"], ["Hat", "001"]])], document.units[0].tables
+    )
+    tc.assertEqual("Café", first.caption)
+    tc.assertEqual("Ω", second.caption)
+    tc.assertEqual(b"image", first.data)
+    tc.assertEqual(b"image", second.data)
+    parse.assert_called_once()
+
+
+def test_short_glyph_measurements_are_local_to_page_and_spacing() -> None:
+    """Reuse identical glyphs while measuring different spacing and pages separately."""
+    page = _cropped_page(b"BT /F1 10 Tf 20 100 Td (A) Tj (A) Tj 2 Tc (A) Tj (A) Tj ET")
+    font = pdf_layout.Font
+    with patch.object(font, "decode", autospec=True, side_effect=font.decode) as decode:
+        parts, _, _ = read_layout(page)
+        again, _, _ = read_layout(page)
+
+    tc.assertEqual(["A", "A", "A", "A"], [part.text for part in parts])
+    tc.assertEqual(parts, again)
+    tc.assertAlmostEqual(parts[0].width, parts[1].x - parts[0].x)
+    tc.assertAlmostEqual(parts[2].width + 2, parts[3].x - parts[2].x)
+    tc.assertEqual(4, decode.call_count)
+
+
 def test_page_text_uses_no_spatial_visitor() -> None:
     """Extract raw page text once without collecting unused visitor positions."""
     writer = PdfWriter()
