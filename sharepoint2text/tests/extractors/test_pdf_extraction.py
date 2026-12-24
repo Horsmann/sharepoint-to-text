@@ -1531,7 +1531,7 @@ def test_pdf_table_extraction_3() -> None:
 
 
 def test_pdf_table_extraction_4() -> None:
-    """Verify every cell of the first-page TrickCatcher comparison table."""
+    """Verify every cell of the TrickCatcher comparison and ablation tables."""
     path = "sharepoint2text/tests/resources/pdf/tables/2025.acl-long.20.pdf"
     pdf: ExtractedDocument = next(
         read_pdf(file_like=read_file_to_file_like(path=path), path=path)
@@ -1570,6 +1570,31 @@ def test_pdf_table_extraction_4() -> None:
     ]
     # fmt: on
     tc.assertEqual(expected, table.rows)
+
+    tc.assertEqual(1, len(pdf.units[1].tables))
+    ablation = pdf.units[1].tables[0]
+    tc.assertIsNone(ablation.name)
+    tc.assertEqual(
+        "Table 2: (RQ3) Results of ablation study. “PG”, “IG”, and “DT” represent different ways "
+        "to perform program variant generation, input generation, and differential testing, "
+        "respectively. “R”, “P”, and “F” represent recall, precision, and F1 score, respectively.",
+        ablation.caption,
+    )
+    tc.assertEqual((8, 19), ablation.dimensions)
+    # fmt: off
+    expected_ablation = [
+        ["Pattern", "PG", "IG", "DT", "k=2", "", "", "k=4", "", "", "k=6", "", "", "k=8", "", "", "k=10", "", ""],
+        ["", "", "", "", "R", "P", "F", "R", "P", "F", "R", "P", "F", "R", "P", "F", "R", "P", "F"],
+        ["1", "Basic", "Basic", "Basic", ".21", ".26", ".23", ".19", ".32", ".24", ".18", ".42", ".25", ".16", ".53", ".25", ".16", ".61", ".25"],
+        ["2", "Filtered", "Basic", "Basic", ".20", ".27", ".23", ".19", ".34", ".24", ".17", ".45", ".25", ".16", ".50", ".25", ".16", ".48", ".24"],
+        ["3", "Filtered", "Basic", "Ours", ".23", ".60", ".33", ".22", ".59", ".32", ".22", ".59", ".32", ".22", ".59", ".32", ".22", ".59", ".32"],
+        ["4", "Ours", "Basic", "Ours", ".22", ".48", ".30", ".24", ".47", ".32", ".24", ".47", ".32", ".25", ".47", ".32", ".25", ".47", ".32"],
+        ["5", "Filtered", "Ours", "Ours", ".26", ".76", ".38", ".26", ".76", ".38", ".26", ".76", ".38", ".26", ".76", ".38", ".26", ".76", ".38"],
+        ["6", "Ours", "Ours", "Ours", ".25", ".70", ".37", ".28", ".70", ".40", ".29", ".69", ".41", ".29", ".69", ".41", ".29", ".70", ".41"],
+    ]
+    # fmt: on
+    tc.assertEqual(expected_ablation, ablation.rows)
+    tc.assertEqual([table, ablation], list(pdf.iter_tables()))
 
 
 def test_pdf_borderless_table_after_blank_page() -> None:

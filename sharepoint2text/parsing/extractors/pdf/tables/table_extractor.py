@@ -30,6 +30,7 @@ ALIGNMENT_TOLERANCE = 3
 BASELINE_TOLERANCE = 2
 WORD_GAP = 0.13  # Fraction of the local font size.
 FIELD_GAP = 0.85
+COMPACT_FIELD_GAP = 0.6  # Minimum gutter in ems for tightly grouped columns.
 PROSE_COLUMN_WIDTH = 15  # Minimum justified line width in ems.
 PROSE_GUTTER = 2  # Maximum gap in ems between justified columns.
 HEADER_SCALE = 1.12
@@ -101,12 +102,12 @@ def _cell_text(parts: list[Fragment]) -> str:
     return unicodedata.normalize("NFC", result.replace("\xad", "")).strip()
 
 
-def _spaced_rows(parts: list[Fragment]) -> Iterator[Row]:
+def _spaced_rows(parts: list[Fragment], gap: float = FIELD_GAP) -> Iterator[Row]:
     for line in _lines([p for p in parts if not p.direction]):
         end = line[0].x
         fields: Fields = []
         for p in line:
-            if not fields or p.x - end > FIELD_GAP * p.size:
+            if not fields or p.x - end > gap * p.size:
                 fields.append([p.x, p.x + p.width])
             end = p.x + p.width
             fields[-1][1] = end
@@ -361,6 +362,24 @@ def _matrix_grid(
     ]
 
 
+def _unruled_column_cuts(
+    parts: list[Fragment],
+    header: list[Fragment],
+    horizontal: list[Rule],
+    left: float,
+    right: float,
+    edges: list[float],
+) -> list[float]:
+    """Infer columns between horizontal rules when no vertical borders exist."""
+    inside = [p for p in parts if edges[0] < p.y < edges[-1] and left <= p.x < right]
+    cuts = _header_cuts(header, inside) or _body_cuts(list(_spaced_rows(inside)))
+    if cuts or not any(_group_rules(horizontal, left, right, edges[-2], edges[-1])):
+        return cuts
+    # Grouped headers can obscure narrow but consistent gaps between scores.
+    body = [part for part in inside if part.y < edges[-2]]
+    return _infer_cuts(list(_spaced_rows(body, COMPACT_FIELD_GAP)))
+
+
 def _rule_grids(
     horizontal: list[Rule], vertical: list[Rule], parts: list[Fragment]
 ) -> Iterator[Grid]:
@@ -379,9 +398,8 @@ def _rule_grids(
             header = _external_header(parts, left, right, high)
             cuts = _column_cuts(section, vertical, left, right)
             if not cuts:
-                inside = [p for p in parts if low < p.y < high and left <= p.x < right]
-                cuts = _header_cuts(header, inside) or _body_cuts(
-                    list(_spaced_rows(inside))
+                cuts = _unruled_column_cuts(
+                    parts, header, horizontal, left, right, edges
                 )
             else:
                 cuts = sorted(
@@ -465,7 +483,7 @@ def _decoration(
             and fields[1][0] - fields[0][1] < PROSE_GUTTER * size
             for _, _, fields in block
         )
-        > len(block) / 2
+        >= len(block) / 2
     ):
         return True
     # A rule on the baseline connecting fields is often a TOC leader.
