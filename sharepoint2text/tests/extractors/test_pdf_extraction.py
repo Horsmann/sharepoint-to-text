@@ -1769,6 +1769,35 @@ def test_pdf_table_extraction_7() -> None:
     tc.assertEqual([table], list(pdf.iter_tables()))
 
 
+def test_pdf_table_extraction_8() -> None:
+    """Verify the GRC table with wrapped cells and a two-line caption below it."""
+    path = "sharepoint2text/tests/resources/pdf/tables/GRC-Leitlinien-2015-Kompakt.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertEqual(
+        "Tabelle 1.2.: Empfehlungen für die Größenwahl von Endotrachealtuben mit und ohne Cuff "
+        "bei Kindern (innerer Durchmesser in Millimetern)",
+        table.caption,
+    )
+    tc.assertEqual((6, 3), table.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Ohne Cuff", "Mit Cuff"],
+        ["Frühgeborene", "Gestationsalter in Wochen/10", "nicht verwendet"],
+        ["Reife Neugeborene", "3,5", "in der Regel nicht verwendet"],
+        ["Säuglinge", "3,5–4,0", "3,0–3,5"],
+        ["Kinder 1–2 Jahre", "4,0–4,5", "3,5–4,0"],
+        ["Kinder > 2 Jahre", "Alter/4+4", "Alter/4+3,5"],
+    ], table.rows)
+    # fmt: on
+    tc.assertEqual([table], list(pdf.iter_tables()))
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()

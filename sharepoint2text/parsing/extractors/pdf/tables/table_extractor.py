@@ -29,6 +29,9 @@ Levels = list[tuple[float, set[float]]]
 Cells = list[list[list[Fragment]]]
 LAYOUT_ERRORS = (PyPdfError, ValueError, TypeError, LookupError, ArithmeticError)
 CAPTION_GAP = 2  # Maximum baseline distance below a table in body ems.
+CAPTION_FILL = 0.85  # Minimum share of available width before a line wraps.
+FRAME_INSET = 6  # Maximum gap in points at rounded frame corners.
+ROW_GAP = 1.6  # Baseline distance in ems separating rows from wrapped lines.
 MIN_ALIGNED_ROWS = 3
 MIN_HEADER_TIERS = 3  # Two-level headings use the simpler group-label pass.
 MIN_TABLE_GAP = 60  # Points between separate ruled tables with shared margins.
@@ -463,12 +466,59 @@ def _unruled_column_cuts(
     return _infer_cuts(list(_spaced_rows(body, COMPACT_FIELD_GAP)))
 
 
+def _framed_grid(
+    left: float,
+    right: float,
+    levels: Levels,
+    vertical: list[Rule],
+    parts: list[Fragment],
+) -> Iterator[Grid]:
+    """Infer rows from whitespace when only the columns have internal rules."""
+    bottom, top = levels[0][0], levels[-1][0]
+    borders = [
+        rule.axis
+        for rule in vertical
+        if left - FRAME_INSET <= rule.axis <= right + FRAME_INSET
+        and abs(rule.start - bottom) <= FRAME_INSET
+        and abs(rule.end - top) <= FRAME_INSET
+    ]
+    xs = [median(group) for group in _clusters(borders, float)]
+    if (
+        len(xs) < 3
+        or abs(xs[0] - left) > FRAME_INSET
+        or abs(xs[-1] - right) > FRAME_INSET
+    ):
+        return
+    cuts = _row_gaps(parts, xs, bottom, top)
+    if len(cuts) + 1 >= MIN_ALIGNED_ROWS:
+        yield xs, [bottom, *reversed(cuts), top]
+
+
+def _row_gaps(
+    parts: list[Fragment], xs: list[float], bottom: float, top: float
+) -> list[float]:
+    """Place cuts between an upper baseline and the next row's text box."""
+    lines = _horizontal_lines(
+        part
+        for part in parts
+        if not part.direction and bottom < part.y < top and xs[0] <= part.x < xs[-1]
+    )
+    cuts = []
+    for upper, lower in pairwise(lines):
+        size = median(part.size for part in lower)
+        if upper[0].y - lower[0].y > ROW_GAP * size:
+            cuts.append((upper[0].y + lower[0].y + size) / 2)
+    return cuts
+
+
 def _rule_grids(
     horizontal: list[Rule], vertical: list[Rule], parts: list[Fragment]
 ) -> Iterator[Grid]:
     spans = _spans(horizontal)
     _nested_rows(spans)
     for (left, right), levels in spans.items():
+        if len(levels) == 2:
+            yield from _framed_grid(left, right, levels, vertical, parts)
         if len(levels) < 3:
             continue
         for section in _sections(levels, vertical, horizontal, left, right):
@@ -631,11 +681,39 @@ def _headings(
         part
         for part in parts
         if not part.direction
-        and bottom - CAPTION_GAP * body_size <= part.y < bottom
+        and bottom - (CAPTION_GAP + ROW_GAP) * body_size <= part.y < bottom
         and left <= part.x + part.width / 2 < right
     )
-    text = _cell_text(next(_horizontal_lines(nearby), []))
-    return subtitle, text if CAPTION.match(text) else None
+    lines = _horizontal_lines(nearby)
+    first = next(lines, [])
+    if (
+        not first
+        or bottom - first[0].y > CAPTION_GAP * body_size
+        or not CAPTION.match(_cell_text(first))
+    ):
+        return subtitle, None
+    return subtitle, _wrapped_caption(first, lines, right)
+
+
+def _wrapped_caption(
+    first: list[Fragment], lines: Iterator[list[Fragment]], right: float
+) -> str:
+    """Continue a labeled caption only where a full line wraps at the grid edge."""
+    block = [first]
+    wrap_at = first[0].x + CAPTION_FILL * (right - first[0].x)
+    size = median(part.size for part in first)
+    for line in lines:
+        previous = block[-1]
+        if (
+            previous[-1].x + previous[-1].width < wrap_at
+            or previous[0].y - line[0].y > ROW_GAP * size
+            or abs(line[0].x - first[0].x) > ALIGNMENT_TOLERANCE
+            or abs(median(part.size for part in line) - size) > SNAP
+            or CAPTION.match(_cell_text(line))
+        ):
+            break
+        block.append(line)
+    return _cell_text([part for line in block for part in line])
 
 
 def _headings_above(
