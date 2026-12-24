@@ -879,6 +879,39 @@ def test_read_docx__unit_structure() -> None:
     tc.assertEqual("This is chapter 3", unit5.text)
 
 
+def test_docx_toc_parsing() -> None:
+    path = "sharepoint2text/tests/resources/modern_ms/3a_hygieneplan_schulen.docx"
+    result: ExtractedDocument = next(
+        read_docx(file_like=read_file_to_file_like(path=path), path=path)
+    )
+
+    tc.assertEqual(45, len(result.units))
+    # 1
+    tc.assertEqual(
+        "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", result.toc[0].text
+    )
+    tc.assertEqual("1", result.toc[0].level)
+    tc.assertEqual("5", result.toc[0].page)
+    # 1.1
+    tc.assertEqual("Lufthygiene", result.toc[0].sections[0].text)
+    tc.assertEqual("1.1", result.toc[0].sections[0].level)
+    tc.assertEqual("5", result.toc[0].sections[0].page)
+    # 1.2
+    tc.assertEqual(
+        "Reinigung der Flächen, Gegenstände und Fußböden",
+        result.toc[0].sections[1].text,
+    )
+    tc.assertEqual("1.2", result.toc[0].sections[1].level)
+    tc.assertEqual("5", result.toc[0].sections[1].page)
+    # 1.3
+    tc.assertEqual(
+        "Umgang mit Spielzeug, Lern- und Beschäftigungsmaterialien",
+        result.toc[0].sections[2].text,
+    )
+    tc.assertEqual("1.3", result.toc[0].sections[2].level)
+    tc.assertEqual("5", result.toc[0].sections[2].page)
+
+
 def test_read_macro_enabled_docm() -> None:
     """Test .docm (macro-enabled Word) extraction - same structure as .docx."""
     path = "sharepoint2text/tests/resources/modern_ms/sample.docm"
