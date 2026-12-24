@@ -57,6 +57,7 @@ The extractor retrieves:
     - annotations: Comments with creator and date
     - hyperlinks: Link text and URLs
     - bookmarks: Named locations in document
+    - tables_of_contents: Cached entries and text from bookmarked sections
     - images: Embedded images with binary data
     - styles: List of style names used
     - full_text: Complete text in reading order
@@ -131,6 +132,8 @@ from sharepoint2text.parsing.models import (
     ExtractedDocument,
     ImageAsset,
     Table,
+    TableOfContents,
+    TocEntry,
 )
 
 logger = logging.getLogger(__name__)
@@ -215,6 +218,7 @@ _OFFICE_ANNOTATION_TAG = f"{{{NS['office']}}}annotation"
 
 _TEXT_P_TAG = f"{{{NS['text']}}}p"
 _TEXT_H_TAG = f"{{{NS['text']}}}h"
+_TEXT_TOC_TAG = f"{{{NS['text']}}}table-of-content"
 _TEXT_SPAN_TAG = f"{{{NS['text']}}}span"
 _TEXT_A_TAG = f"{{{NS['text']}}}a"
 _TEXT_SEQUENCE_TAG = f"{{{NS['text']}}}sequence"
@@ -292,6 +296,93 @@ def _extract_paragraphs(
             paragraphs.append((text, outline_level, style_name))
 
     return paragraphs
+
+
+def _section_blocks(parent: ET.Element) -> Generator[ET.Element, None, None]:
+    """Yield headings and paragraphs without descending into notes or indexes."""
+    for child in parent:
+        if child.tag in (_TEXT_H_TAG, _TEXT_P_TAG):
+            yield child
+        elif child.tag != _TEXT_TOC_TAG:
+            yield from _section_blocks(child)
+
+
+def _section_footnotes(block: ET.Element) -> Generator[str, None, None]:
+    """Yield footnotes with their displayed citations in reading order."""
+    for note in block.iter(_TEXT_NOTE_TAG):
+        if note.get(_ATTR_TEXT_NOTE_CLASS, "footnote") != "footnote":
+            continue
+        citation = note.findtext("text:note-citation", "", NS)
+        paragraphs = note.findall("text:note-body//text:p", NS)
+        text = "\n".join(_get_text_recursive(para) for para in paragraphs)
+        yield f"{citation} {text}".strip()
+
+
+_Section = tuple[int, list[str], list[str]]
+
+
+def _bookmark_sections(body: ET.Element) -> dict[str, _Section]:
+    """Map heading bookmarks to outline depth, body paragraphs, and footnotes."""
+    sections: dict[str, _Section] = {}
+    paragraphs: list[str] = []
+    notes: list[str] = []
+    for block in _section_blocks(body):
+        if block.tag == _TEXT_H_TAG:
+            paragraphs = []
+            notes = []
+            try:
+                depth = int(block.get(_ATTR_TEXT_OUTLINE_LEVEL, "1"))
+            except ValueError:
+                depth = 1
+            for mark in block.iter():
+                if mark.tag in (_TEXT_BOOKMARK_TAG, _TEXT_BOOKMARK_START_TAG):
+                    if name := mark.get(_ATTR_TEXT_NAME):
+                        sections[f"#{name}"] = (depth, paragraphs, notes)
+        elif text := _get_text_recursive(block).strip():
+            paragraphs.append(text)
+        notes.extend(_section_footnotes(block))
+    return sections
+
+
+def _toc_entry(row: ET.Element, sections: dict[str, _Section]) -> tuple[int, TocEntry]:
+    """Resolve a cached index row to its heading and direct section content."""
+    name, _, page = _get_text_recursive(row).partition("\t")
+    link = row.find(".//text:a", NS)
+    target = link.get(_ATTR_XLINK_HREF, "") if link is not None else ""
+    depth, paragraphs, notes = sections.get(target, (1, [], []))
+    return depth, TocEntry(
+        name=name.strip(),
+        start_page=page.strip(),
+        text="\n".join(paragraphs),
+        footnote=notes.copy(),
+    )
+
+
+def _extract_tables_of_contents(body: ET.Element) -> list[TableOfContents]:
+    """Read cached index rows and nest linked entries by heading depth."""
+    indexes = body.findall(".//text:table-of-content/text:index-body", NS)
+    if not indexes:
+        return []
+    sections = _bookmark_sections(body)
+    tables = []
+    for index in indexes:
+        title = index.find("text:index-title/text:p", NS)
+        heading = _get_text_recursive(title).strip() if title is not None else ""
+        table = TableOfContents(name=heading)
+        tables.append(table)
+        parents: list[tuple[int, TocEntry]] = []
+        for row in index.findall(_TEXT_P_TAG):
+            depth, entry = _toc_entry(row, sections)
+            if not entry.name:
+                continue
+            while parents and parents[-1][0] >= depth:
+                parents.pop()
+            for _, parent in parents:
+                parent.footnote.extend(entry.footnote)
+            siblings = parents[-1][1].sections if parents else table.entries
+            siblings.append(entry)
+            parents.append((depth, entry))
+    return tables
 
 
 def _extract_tables(body: ET.Element) -> list[Table]:
@@ -940,6 +1031,7 @@ def read_odt(
 
         yield ExtractedDocument(
             format="odt",
+            tables_of_contents=_extract_tables_of_contents(body),
             source=source_metadata(path),
             metadata=metadata,
             units=units,
