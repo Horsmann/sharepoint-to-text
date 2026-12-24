@@ -1,4 +1,3 @@
-
 ---
 name: unit-test-discipline
 description: Enforce precise, deterministic Python unit tests using unittest.TestCase assertions, exact string comparisons, comprehensive state coverage, and explicit boundary testing.
@@ -192,14 +191,24 @@ Follow Arrange, Act, Assert.
 - Act by executing the behavior under test.
 - Assert the precise expected outcome.
 
-Keep tests small, focused, and readable.
+Write each test so a reader can follow the scenario and its expected
+results from top to bottom in one function.
+
+When checking one structured result, write direct assertions in the
+order the data appears. Give each object a descriptive local name,
+group its assertions together, and separate groups with blank lines.
+For nested data, check the collection size and then each child in order.
+
+Keep these assertions inline even when the test gets long. Do not
+move them into helper functions or compress them into a loop over
+expected values just to shorten the test.
 
 Use intention-revealing test names.
 
 Each test must verify one coherent behavior.
 Do not combine unrelated scenarios into a single test.
 
-Use subTest for multiple inputs sharing the same behavior.
+Use subTest for independent inputs sharing the same behavior.
 
 Avoid unnecessary test helpers, fixtures, and abstractions.
 
@@ -246,6 +255,8 @@ to accommodate an incorrect implementation.
 
 Before completing the task, verify:
 
+- Can a reader verify each part of a structured result from top to
+  bottom without opening a helper or tracing an assertion loop?
 - Are complete expected values asserted?
 - Are string assertions exact?
 - Are partial text assertions absent?
