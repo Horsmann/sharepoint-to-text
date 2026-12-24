@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 from pathlib import Path
 from typing import Any
+from unittest import TestCase
 
 import pytest
 
@@ -76,6 +77,8 @@ EXPECTED_CLI_OPTIONS = {
     "--zip-bomb-limit-multiplier",
     "--zblm",
 }
+
+tc = TestCase()
 
 
 def _body(envelope: dict[str, Any]) -> dict[str, Any]:
@@ -502,3 +505,114 @@ def test_cli_folder_output_preserves_every_mailbox_message(tmp_path: Path) -> No
 
     assert exit_code == 0
     assert len(payload) == 2
+
+
+EXPECTED_FORMATS = """Supported extensions and registered MIME types
+.7z
+.cfg
+.conf
+.csv
+  application/csv
+  text/csv
+.doc, .dot
+  application/msword
+.docm, .dotm
+  application/vnd.ms-word.document.macroEnabled.12
+.docx, .dotx
+  application/vnd.openxmlformats-officedocument.wordprocessingml.document
+.eml
+  message/rfc822
+.epub
+  application/epub+zip
+.htm, .html
+  application/xhtml+xml
+  text/html
+.ini
+.json
+  application/json
+  text/json
+.log
+.mbox
+  application/mbox
+.md
+  text/markdown
+.mht, .mhtml
+.msg
+  application/vnd.ms-outlook
+.odf
+  application/vnd.oasis.opendocument.formula
+.odg
+  application/vnd.oasis.opendocument.graphics
+.odp, .otp
+  application/vnd.oasis.opendocument.presentation
+.ods, .ots
+  application/vnd.oasis.opendocument.spreadsheet
+.odt, .ott
+  application/vnd.oasis.opendocument.text
+.pdf
+  application/pdf
+.pot, .pps, .ppt
+  application/vnd.ms-powerpoint
+.potm, .ppsm, .pptm
+  application/vnd.ms-powerpoint.presentation.macroEnabled.12
+.potx, .ppsx, .pptx
+  application/vnd.openxmlformats-officedocument.presentationml.presentation
+.properties
+.rtf
+  application/rtf
+  text/rtf
+.tar
+  application/x-tar
+.tar.bz2, .tbz2
+.tar.gz, .tgz
+.tar.xz, .txz
+.tsv
+  application/tab-separated-values
+  text/tab-separated-values
+.txt
+  text/plain
+.xls, .xlt
+  application/vnd.ms-excel
+.xlsb
+  application/vnd.ms-excel.sheet.binary.macroEnabled.12
+.xlsm, .xltm
+  application/vnd.ms-excel.sheet.macroEnabled.12
+.xlsx, .xltx
+  application/vnd.openxmlformats-officedocument.spreadsheetml.sheet
+.xml
+.yaml
+.yml
+.zip
+  application/x-zip-compressed
+  application/zip
+"""
+
+
+def test_list_formats_without_input(capsys: pytest.CaptureFixture[str]) -> None:
+    """Verify every built-in extension and MIME mapping in display order.
+
+    Args:
+        capsys: Pytest capture fixture for the command's output streams.
+
+    Returns:
+        None.
+    """
+    exit_code = main(["--list-formats"])
+    captured = capsys.readouterr()
+
+    tc.assertEqual(0, exit_code)
+    tc.assertEqual(EXPECTED_FORMATS, captured.out)
+    tc.assertEqual("", captured.err)
+
+
+@pytest.mark.parametrize("source", ["--file", "--folder"])
+def test_list_formats_rejects_input(source: str) -> None:
+    """Reject simultaneous extraction and format discovery.
+
+    Args:
+        source: CLI input flag to combine with the listing request.
+
+    Returns:
+        None.
+    """
+    tc.assertEqual(2, main(["--list-formats", source, "unused"]))
