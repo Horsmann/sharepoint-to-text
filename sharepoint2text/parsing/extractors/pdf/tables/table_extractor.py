@@ -238,6 +238,36 @@ def _group_rules(
             yield rule
 
 
+def _implicit_group_rules(
+    horizontal: list[Rule], vertical: list[Rule]
+) -> Iterator[Rule]:
+    """Infer group underlines where inner dividers stop below a taller separator."""
+    # Only inspect segmented boundaries immediately below a possible header.
+    bases = {
+        round(levels[-2][0])
+        for levels in _spans(horizontal).values()
+        if len(levels) >= MIN_ALIGNED_ROWS and len(levels[-2][1]) > 2
+    }
+    for base in horizontal:
+        if round(base.axis) not in bases:
+            continue
+        dividers = [
+            divider
+            for divider in vertical
+            if divider.start <= base.axis + SNAP < divider.end
+            and base.start - SNAP <= divider.axis <= base.end + SNAP
+        ]
+        inner = [
+            rule.end
+            for rule in dividers
+            if base.start + SNAP < rule.axis < base.end - SNAP
+        ]
+        if len(inner) < 2 or max(inner) - min(inner) > SNAP:
+            continue
+        if max(rule.end for rule in dividers) > max(inner) + SNAP:
+            yield Rule(median(inner), base.start, base.end)
+
+
 def _sections(
     levels: Levels,
     vertical: list[Rule],
@@ -1114,8 +1144,9 @@ def _detect(page: PageObject) -> list[Table]:
     if form is not None:
         return [form]
     found: list[tuple[float, float, Table]] = []
-    for xs, ys in _rule_grids(horizontal, vertical, parts):
-        table = _make_table(parts, xs, ys, horizontal)
+    rules = [*horizontal, *_implicit_group_rules(horizontal, vertical)]
+    for xs, ys in _rule_grids(rules, vertical, parts):
+        table = _make_table(parts, xs, ys, rules)
         if table is not None:
             found.append((-ys[-1], xs[0], table))
             # Exclude accepted cells from the borderless pass.

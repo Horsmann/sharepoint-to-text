@@ -1692,6 +1692,33 @@ def test_pdf_table_extraction_5() -> None:
     tc.assertEqual([population, sectors, gdp], list(pdf.iter_tables()))
 
 
+def test_pdf_table_extraction_6() -> None:
+    """Verify both fiscal years and every cell of Siemens' cash conversion table."""
+    path = "sharepoint2text/tests/resources/pdf/tables/Siemens-Annual-Report-2024.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(1, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertEqual("Cash conversion rate", table.caption)
+    tc.assertEqual((7, 7), table.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Fiscal year 2024", "", "", "Fiscal year 2023", "", ""],
+        ["(in millions of €)", "Continuing operations", "Discontinued operations", "Continuing and discontinued operations",
+         "Continuing operations", "Discontinued operations", "Continuing and discontinued operations"],
+        ["Cash flows from operating activities", "11,814", "(149)", "11,665", "12,293", "(54)", "12,239"],
+        ["Additions to intangible assets and property, plant and equipment", "(2,088)", "(84)", "(2,172)", "(2,146)", "(72)", "(2,218)"],
+        ["(I) Free cash flow", "9,726", "(233)", "9,494", "10,146", "(126)", "10,021"],
+        ["(II) Net income", None, None, "8,992", None, None, "8,529"],
+        ["(I) / (II) Cash conversion rate", None, None, "1.06", None, None, "1.17"],
+    ], table.rows)
+    # fmt: on
+    tc.assertEqual([table], list(pdf.iter_tables()))
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()
