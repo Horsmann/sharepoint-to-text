@@ -12,6 +12,7 @@ Every row below produces `ExtractedDocument`; differences are represented by
 | Email | `.eml`, `.msg` | 1 | One `message` unit | Attachment records use `document.attachments` |
 | Mailbox | `.mbox` | Many | One `message` unit per yielded document | Iterate the result generator |
 | HTML-like | `.html`, `.htm`, `.mhtml`, `.mht` | 1 | Usually one document unit | HTML [tables](../README.md#extracted-tables) retain captions and nested tables appear separately |
+| [SVG](../README.md#svg-drawings) | `.svg` | 1 | One `document` unit | Labels in XML order. Drawings without labels yield empty text |
 | Ebook | `.epub` | 1 | `chapter` units | Reading order follows the spine. EPUB 3 navigation and EPUB 2 NCX populate `tables_of_contents`. Nested tables retain their own captions |
 | Archives | `.zip`, `.tar`, `.7z`, `.tgz`, `.tbz2`, `.txz` | Many | Depends on member format | Nested archives are skipped |
 

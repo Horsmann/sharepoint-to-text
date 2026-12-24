@@ -1,0 +1,21 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink"
+     viewBox="0 0 360 280" xml:lang="de">
+  <defs>
+    <path id="arc" d="M 28,134 Q 180,-22 332,134"/>
+    <text id="draft">Entwurf</text>
+  </defs>
+  <rect width="360" height="280" rx="20" fill="#163d35"/>
+  <g fill="#ffefca" font-family="serif" text-anchor="middle">
+    <text font-size="32" letter-spacing="3">
+      <textPath xlink:href="#arc" startOffset="50%">Frühlingsmarkt</textPath>
+    </text>
+    <circle cx="180" cy="112" r="20" fill="#ffc15a"/>
+    <path d="M112 112h32m72 0h32" stroke="#ffc15a" stroke-width="2"/>
+    <text x="180" y="173" font-size="26">Kaffee <tspan fill="#ffc15a">&amp;</tspan> Kuchen</text>
+    <text font-family="sans-serif" font-size="16">
+      <tspan x="180" y="212">München · Isarauen</tspan>
+      <tspan x="180" dy="25">10–18 Uhr</tspan>
+    </text>
+  </g>
+</svg>

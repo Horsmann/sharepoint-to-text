@@ -113,7 +113,7 @@ NESTED_ARCHIVE_EXTENSIONS: Set[str] = {
 # Hidden file patterns
 HIDDEN_PATTERNS: Set[str] = {".", "__MACOSX/"}
 
-# Image file extensions (lowercase)
+# Raster images can be skipped entirely. SVG members still carry document text.
 IMAGE_EXTENSIONS: Set[str] = {
     ".png",
     ".jpg",
@@ -122,7 +122,6 @@ IMAGE_EXTENSIONS: Set[str] = {
     ".bmp",
     ".tiff",
     ".tif",
-    ".svg",
     ".webp",
     ".ico",
     ".heic",

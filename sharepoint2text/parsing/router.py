@@ -63,6 +63,7 @@ _EXTRACTOR_REGISTRY: dict[str, str] = {
     "properties": "plain_text",
     # Other formats
     "pdf": "pdf",
+    "svg": "svg",
     "html": "html",
     "epub": "epub",
     "mhtml": "mhtml",
@@ -233,6 +234,10 @@ def _load_registered_extractor(extractor_key: str) -> Any:
             from sharepoint2text.parsing.extractors.pdf.pdf_extractor import read_pdf
 
             return read_pdf
+        case "svg":
+            from sharepoint2text.parsing.extractors.svg_extractor import read_svg
+
+            return read_svg
         case "html":
             from sharepoint2text.parsing.extractors.html_extractor import read_html
 

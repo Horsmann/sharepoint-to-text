@@ -37,6 +37,7 @@ MIME_TYPE_MAPPING = {
     "text/html": "html",
     "application/xhtml+xml": "html",
     "application/pdf": "pdf",
+    "image/svg+xml": "svg",
     "application/epub+zip": "epub",
     # MHTML detection is extension-based (.mhtml, .mht) since MIME overlaps with EML
     # Archive formats
