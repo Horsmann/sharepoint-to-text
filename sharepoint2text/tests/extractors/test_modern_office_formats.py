@@ -905,7 +905,7 @@ def test_docx_toc_parsing() -> None:
     tc.assertEqual("5", result.toc[0].sections[1].page)
     # 1.3
     tc.assertEqual(
-        "Umgang mit Spielzeug, Lern- und Beschäftigungsmaterialien",
+        "Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien",
         result.toc[0].sections[2].text,
     )
     tc.assertEqual("1.3", result.toc[0].sections[2].level)
