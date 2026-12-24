@@ -939,7 +939,7 @@ def test_docx_toc_parsing() -> None:
         "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", main.entries[0].name
     )
     tc.assertEqual("1", main.entries[0].level)
-    tc.assertEqual("5", main.entries[0].page)
+    tc.assertEqual("5", main.entries[0].start_page)
     tc.assertEqual(
         """1. Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren
 
@@ -961,7 +961,7 @@ Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. v
     # 1.1
     tc.assertEqual("Lufthygiene", main.entries[0].sections[0].name)
     tc.assertEqual("1.1", main.entries[0].sections[0].level)
-    tc.assertEqual("5", main.entries[0].sections[0].page)
+    tc.assertEqual("5", main.entries[0].sections[0].start_page)
     tc.assertEqual(
         """1.1. Lufthygiene
 Mehrmals täglich sollte eine Stoßlüftung bzw. Querlüftung durch vollständig geöffnete Fenster über mehrere Minuten vorgenommen werden. Das Umweltbundesamt (UBA) empfiehlt ein 20-minütiges Intervall. [1]""",
@@ -973,7 +973,7 @@ Mehrmals täglich sollte eine Stoßlüftung bzw. Querlüftung durch vollständig
         main.entries[0].sections[1].name,
     )
     tc.assertEqual("1.2", main.entries[0].sections[1].level)
-    tc.assertEqual("5", main.entries[0].sections[1].page)
+    tc.assertEqual("5", main.entries[0].sections[1].start_page)
     tc.assertEqual(
         """1.2. Reinigung der Flächen, Gegenstände und Fußböden
 Eine gründliche und regelmäßige Reinigung der Fußböden sowie häufig genutzter Flächen und Gegenstände ist wesentlich für einen guten Hygienestatus in der Einrichtung. Das Auslegen von Schmutzmatten im Eingangsbereich kann den Eintrag von Schmutz in das Gebäude reduzieren.
@@ -987,7 +987,7 @@ Fußböden (glatte Oberflächen, aber auch textile Bodenbeläge) müssen feucht 
         main.entries[0].sections[2].name,
     )
     tc.assertEqual("1.3", main.entries[0].sections[2].level)
-    tc.assertEqual("5", main.entries[0].sections[2].page)
+    tc.assertEqual("5", main.entries[0].sections[2].start_page)
     tc.assertEqual(
         """1.3. Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien
 Gegenstände wie Spielzeuge bzw. Lern- und Beschäftigungsmaterialien sind regelmäßig nass zu reinigen. Im Falle einer möglichen Kontamination mit Krankheitserregern, z. B. durch Ausscheidungen, kann eine Desinfektion der Gegenstände notwendig sein. Hier sind unbedingt die Herstellervorgaben zu beachten, um Beschädigungen zu vermeiden, z. B. bei Tablets. Es sollten keine Desinfektionsmittelrückstände auf den Gegenständen verbleiben.

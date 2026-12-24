@@ -221,7 +221,7 @@ def _encode_toc_entries(entries: list[TocEntry]) -> list[JsonValue]:
             "name": entry.name,
             "text": entry.text,
             "level": entry.level,
-            "page": entry.page,
+            "start_page": entry.start_page,
             "sections": _encode_toc_entries(entry.sections),
         }
         for entry in entries
@@ -528,7 +528,9 @@ def _decode_toc_entries(value: JsonValue) -> list[TocEntry]:
                 name=_required_string(data.get("name"), "toc.name"),
                 text=_required_string(data.get("text", ""), "toc.text"),
                 level=_required_string(data.get("level", ""), "toc.level"),
-                page=_required_string(data.get("page", ""), "toc.page"),
+                start_page=_required_string(
+                    data.get("start_page", ""), "toc.start_page"
+                ),
                 sections=_decode_toc_entries(data.get("sections", [])),
             )
         )

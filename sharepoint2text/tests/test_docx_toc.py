@@ -59,9 +59,9 @@ def test_nested_toc_fields() -> None:
     """
     )
     (root,) = document.tables_of_contents[0].entries
-    assert (root.level, root.name, root.page) == ("第一章", "概要", "iv")
+    assert (root.level, root.name, root.start_page) == ("第一章", "概要", "iv")
     (child,) = root.sections
-    assert (child.level, child.name, child.page) == ("", "2026 年", "v")
+    assert (child.level, child.name, child.start_page) == ("", "2026 年", "v")
     assert (
         document_from_dict(document_to_dict(document)).tables_of_contents
         == document.tables_of_contents
@@ -93,8 +93,8 @@ def test_independent_toc_fields() -> None:
     (first_table, second_table) = document.tables_of_contents
     (first,) = first_table.entries
     (second,) = second_table.entries
-    assert (first.level, first.name, first.page) == ("١", "تمهيد", "")
-    assert (second.level, second.name, second.page) == ("", "内容", "１２")
+    assert (first.level, first.name, first.start_page) == ("١", "تمهيد", "")
+    assert (second.level, second.name, second.start_page) == ("", "内容", "１２")
 
 
 def test_toc_section_text() -> None:
@@ -167,3 +167,22 @@ def test_named_tables_of_contents() -> None:
     assert isinstance(body, dict) and "toc" not in body
     assert "tables_of_contents" in body
     assert document_from_dict(payload).tables_of_contents == tables
+
+
+def test_toc_start_page_json() -> None:
+    """Expose the cached starting page label under the same name in JSON and Python."""
+    document = _document(
+        '<w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Intro</w:t><w:tab/>'
+        "<w:t>iv</w:t></w:r></w:fldSimple></w:p>"
+    )
+    payload = document_to_dict(document)
+    body = payload["document"]
+    assert isinstance(body, dict)
+    tables = body["tables_of_contents"]
+    assert isinstance(tables, list) and isinstance(tables[0], dict)
+    entries = tables[0]["entries"]
+    assert isinstance(entries, list) and isinstance(entries[0], dict)
+    assert entries[0]["start_page"] == "iv"
+    assert "page" not in entries[0]
+    restored = document_from_dict(payload)
+    assert restored.tables_of_contents[0].entries[0].start_page == "iv"

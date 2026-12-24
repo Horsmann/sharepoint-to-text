@@ -226,14 +226,15 @@ class TocEntry:
     Attributes:
         name: Displayed title without numbering or page label.
         level: Displayed section number or an empty string when unnumbered.
-        page: Displayed page label or an empty string when omitted.
+        start_page: Starting page label cached at the last Word TOC refresh,
+            or an empty string when omitted.
         sections: Nested entries in document order.
         text: Heading and section content including subsections, if available.
     """
 
     name: str
     level: str = ""
-    page: str = ""
+    start_page: str = ""
     sections: list[TocEntry] = field(default_factory=list)
     text: str = ""
 
