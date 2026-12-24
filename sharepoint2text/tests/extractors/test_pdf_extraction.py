@@ -217,13 +217,13 @@ def test_pdf__3_table_of_contents() -> None:
         "15Einleitung",
         toc[1].text,
     )
+    tc.assertEqual([], toc[1].footnote)
     # 1
     tc.assertEqual("Einleitung", toc[2].name)
     tc.assertEqual("15", toc[2].start_page)
     tc.assertEqual(
         "1. Einleitung\n"
         "1.1 Zielsetzung und Grundlage des Berichts\n"
-        "1 Di es umfasst auch Diskriminierungserfahrungen aufgrund der Geschlechtsidentität.\n"
         "Der Schutz vor Diskriminierung, Chancengerechtigkeit und Maßnahmen der Antidiskriminierung sind \n"
         "zentrale Bausteine für den gesellschaftlichen und wirtschaftlichen Zusammenhalt in Deutschland. Sie tra-\n"
         "gen dazu bei, dass alle Menschen ihre Potenziale entfalten und gleichberechtigt teilhaben können. Mit dem \n"
@@ -297,10 +297,6 @@ def test_pdf__3_table_of_contents() -> None:
         "BvR 2019/16) und die im Anschluss Ende 2018 vollzogene Änderung des Personenstandrechts, das nun \n"
         "auch einen positiven Geschlechtseintrag „divers“ vorsieht, führten zu mehr oder neuen Beratungsan fragen \n"
         "an Antidiskriminierungsberatungsstellen.\n"
-        "2   Der sachliche Anwendungsbereich des AGG ergibt sich aus den §§ 2 Abs. 1 AGG. Der Schutzbereich betrifft arbeitsrechtliche \n"
-        "Sachverhalte im weitesten Sinne (§ 2 Abs. 1 Nr. 1 bis 4 AGG). Darüber hinaus werden öffentlich-rechtliche (§ 2 Abs. 1 Nr. 5 bis 8 AGG) \n"
-        "bzw. allgemein-zivilrechtliche Sachverhalte, insbesondere der Zugang und die Versorgung mit Gütern und Dienstleistungen, die der \n"
-        "Öffentlichkeit zur Verfügung stehen (§ 2 Abs. 1 Nr. 8 AGG), erfasst.\n"
         "17Einleitung\n"
         "Darüber hinaus hat auch die Covid-19-Pandemie seit März 2020 das Beratungsaufkommen bei der Antidis-\n"
         "kriminierungsstelle des Bundes und anderen Antidiskriminierungsberatungsstellen sehr stark beeinflusst \n"
@@ -388,11 +384,6 @@ def test_pdf__3_table_of_contents() -> None:
         "19Einleitung\n"
         "1.2  Wie wird Diskriminierung definiert und \n"
         "verstanden?\n"
-        "3  Di ese Rechtsnormen sind z. B. Art. 3 Abs. 2 und 3 GG, § 33c SGB I, § 7 Abs. 1 BGG, Menschenrechtliche Übereinkommen.\n"
-        "4   Di e Evaluation des AGG schlägt vor, dass der Begriff der Benachteiligung durch den der Diskriminierung ersetzt werden müsse, um \n"
-        "einerseits den Zielvorgaben der europäischen Antidiskriminierungsrichtlinien gerecht zu werden sowie andererseits durch präzise \n"
-        "Begriffsbestimmungen Rechtssicherheit zu stärken und eine gesellschaftliche Bewusstseinsbildung zu befördern (Antidiskriminie-\n"
-        "rungsstelle des Bundes 2016 a, S. 25). \n"
         "Der Bericht analysiert Benachteiligungen, die über Beschwerden und Beratungsanfragen, über Rechtspre-\n"
         "chung oder Studienergebnisse thematisiert werden. Deshalb soll an dieser Stelle erläutert werden, was aus \n"
         "rechtlicher und insbesondere menschenrechtlicher Sicht, aber auch aus der Sicht Betroffener und aus Sicht \n"
@@ -461,13 +452,6 @@ def test_pdf__3_table_of_contents() -> None:
         "Das Merkmal der ethnischen Herkunft oder „Rasse“6 bezieht sich auf Kategorien wie Hautfarbe, äußere Er-\n"
         "scheinung, Sprache oder Einwanderungs- und Fluchtgeschichte. Die Staatsangehörigkeit ist nicht durch \n"
         "das AGG direkt geschützt, kann aber mittelbar als rassistischer Diskriminierungsgrund gewertet werden, \n"
-        "5   Da viele Diskriminierungen sich nicht auf tatsächlich vorhandene Merkmale beziehen, sondern auf Zuschreibungen beruhen, \n"
-        "werden diese Diskriminierungsmerkmale auch oft als Dimensionen von Diskriminierung oder Diskriminierungskategorien \n"
-        "beschreiben. (Antidiskriminierungsstelle des Bundes 2014, S. 35).\n"
-        "6   § 1 AGG verbietet Benachteiligungen aus Gründen der „Rasse“ oder ethnischen Herkunft. Der hochproblematische Begriff der \n"
-        "„Rasse“, wie er auch in Artikel 3 Absatz 3 Satz 1 des Grundgesetzes steht, steht dabei in der Kritik. Der Begriff der „Rasse“ soll nach \n"
-        "einem Vorschlag vom Bundesministerium der Justiz und für Verbraucherschutz (BMJV) im Grundgesetz durch die Formulierung \n"
-        "„aus rassistischen Gründen“ ersetzt werden. (Antidiskriminierungsstelle des Bundes 2016, S. 38 ff., Cremer 2010).\n"
         "21Einleitung\n"
         "wenn beispielsweise ein Wohnungsbesitzer pauschal nicht an Syrer*innen vermieten will. Der Schutzum-\n"
         "fang gegen rassistische Diskriminierungen ist im Vergleich zu den anderen Diskriminierungsgründen aus \n"
@@ -546,9 +530,6 @@ def test_pdf__3_table_of_contents() -> None:
         "und das Ineinandergreifen verschiedener Machtverhältnisse aufgezeigt werden. Die verschiedenen For-\n"
         "men mehrdimensionaler Diskriminierung sind nicht immer trennscharf voneinander abzugrenzen, bei \n"
         "allen aber geht es um die Komplexität von Diskriminierung (vgl. Baer et al. 2010).\n"
-        "7   F ür eine Übersicht über die Schutzgründe bzw. Diskriminierungsmerkmale in den Staaten der europäischen Union vgl. European \n"
-        "Network of legal experts in gender Equality and non discrimination 2016, S. 108 ff.).\n"
-        "8  § 2 LADG\n"
         "23Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen",
         toc[2].text,
     )
@@ -557,7 +538,6 @@ def test_pdf__3_table_of_contents() -> None:
     tc.assertEqual("15", toc[2].sections[0].start_page)
     tc.assertEqual(
         "1.1 Zielsetzung und Grundlage des Berichts\n"
-        "1 Di es umfasst auch Diskriminierungserfahrungen aufgrund der Geschlechtsidentität.\n"
         "Der Schutz vor Diskriminierung, Chancengerechtigkeit und Maßnahmen der Antidiskriminierung sind \n"
         "zentrale Bausteine für den gesellschaftlichen und wirtschaftlichen Zusammenhalt in Deutschland. Sie tra-\n"
         "gen dazu bei, dass alle Menschen ihre Potenziale entfalten und gleichberechtigt teilhaben können. Mit dem \n"
@@ -631,10 +611,6 @@ def test_pdf__3_table_of_contents() -> None:
         "BvR 2019/16) und die im Anschluss Ende 2018 vollzogene Änderung des Personenstandrechts, das nun \n"
         "auch einen positiven Geschlechtseintrag „divers“ vorsieht, führten zu mehr oder neuen Beratungsan fragen \n"
         "an Antidiskriminierungsberatungsstellen.\n"
-        "2   Der sachliche Anwendungsbereich des AGG ergibt sich aus den §§ 2 Abs. 1 AGG. Der Schutzbereich betrifft arbeitsrechtliche \n"
-        "Sachverhalte im weitesten Sinne (§ 2 Abs. 1 Nr. 1 bis 4 AGG). Darüber hinaus werden öffentlich-rechtliche (§ 2 Abs. 1 Nr. 5 bis 8 AGG) \n"
-        "bzw. allgemein-zivilrechtliche Sachverhalte, insbesondere der Zugang und die Versorgung mit Gütern und Dienstleistungen, die der \n"
-        "Öffentlichkeit zur Verfügung stehen (§ 2 Abs. 1 Nr. 8 AGG), erfasst.\n"
         "17Einleitung\n"
         "Darüber hinaus hat auch die Covid-19-Pandemie seit März 2020 das Beratungsaufkommen bei der Antidis-\n"
         "kriminierungsstelle des Bundes und anderen Antidiskriminierungsberatungsstellen sehr stark beeinflusst \n"
@@ -722,6 +698,16 @@ def test_pdf__3_table_of_contents() -> None:
         "19Einleitung",
         toc[2].sections[0].text,
     )
+    tc.assertEqual(
+        [
+            "1 Di es umfasst auch Diskriminierungserfahrungen aufgrund der Geschlechtsidentität.",
+            "2   Der sachliche Anwendungsbereich des AGG ergibt sich aus den §§ 2 Abs. 1 AGG. Der Schutzbereich betrifft arbeitsrechtliche \n"
+            "Sachverhalte im weitesten Sinne (§ 2 Abs. 1 Nr. 1 bis 4 AGG). Darüber hinaus werden öffentlich-rechtliche (§ 2 Abs. 1 Nr. 5 bis 8 AGG) \n"
+            "bzw. allgemein-zivilrechtliche Sachverhalte, insbesondere der Zugang und die Versorgung mit Gütern und Dienstleistungen, die der \n"
+            "Öffentlichkeit zur Verfügung stehen (§ 2 Abs. 1 Nr. 8 AGG), erfasst.",
+        ],
+        toc[2].sections[0].footnote,
+    )
     # 1.2
     tc.assertEqual(
         "Wie wird Diskriminierung definiert und verstanden?", toc[2].sections[1].name
@@ -730,11 +716,6 @@ def test_pdf__3_table_of_contents() -> None:
     tc.assertEqual(
         "1.2  Wie wird Diskriminierung definiert und \n"
         "verstanden?\n"
-        "3  Di ese Rechtsnormen sind z. B. Art. 3 Abs. 2 und 3 GG, § 33c SGB I, § 7 Abs. 1 BGG, Menschenrechtliche Übereinkommen.\n"
-        "4   Di e Evaluation des AGG schlägt vor, dass der Begriff der Benachteiligung durch den der Diskriminierung ersetzt werden müsse, um \n"
-        "einerseits den Zielvorgaben der europäischen Antidiskriminierungsrichtlinien gerecht zu werden sowie andererseits durch präzise \n"
-        "Begriffsbestimmungen Rechtssicherheit zu stärken und eine gesellschaftliche Bewusstseinsbildung zu befördern (Antidiskriminie-\n"
-        "rungsstelle des Bundes 2016 a, S. 25). \n"
         "Der Bericht analysiert Benachteiligungen, die über Beschwerden und Beratungsanfragen, über Rechtspre-\n"
         "chung oder Studienergebnisse thematisiert werden. Deshalb soll an dieser Stelle erläutert werden, was aus \n"
         "rechtlicher und insbesondere menschenrechtlicher Sicht, aber auch aus der Sicht Betroffener und aus Sicht \n"
@@ -803,13 +784,6 @@ def test_pdf__3_table_of_contents() -> None:
         "Das Merkmal der ethnischen Herkunft oder „Rasse“6 bezieht sich auf Kategorien wie Hautfarbe, äußere Er-\n"
         "scheinung, Sprache oder Einwanderungs- und Fluchtgeschichte. Die Staatsangehörigkeit ist nicht durch \n"
         "das AGG direkt geschützt, kann aber mittelbar als rassistischer Diskriminierungsgrund gewertet werden, \n"
-        "5   Da viele Diskriminierungen sich nicht auf tatsächlich vorhandene Merkmale beziehen, sondern auf Zuschreibungen beruhen, \n"
-        "werden diese Diskriminierungsmerkmale auch oft als Dimensionen von Diskriminierung oder Diskriminierungskategorien \n"
-        "beschreiben. (Antidiskriminierungsstelle des Bundes 2014, S. 35).\n"
-        "6   § 1 AGG verbietet Benachteiligungen aus Gründen der „Rasse“ oder ethnischen Herkunft. Der hochproblematische Begriff der \n"
-        "„Rasse“, wie er auch in Artikel 3 Absatz 3 Satz 1 des Grundgesetzes steht, steht dabei in der Kritik. Der Begriff der „Rasse“ soll nach \n"
-        "einem Vorschlag vom Bundesministerium der Justiz und für Verbraucherschutz (BMJV) im Grundgesetz durch die Formulierung \n"
-        "„aus rassistischen Gründen“ ersetzt werden. (Antidiskriminierungsstelle des Bundes 2016, S. 38 ff., Cremer 2010).\n"
         "21Einleitung\n"
         "wenn beispielsweise ein Wohnungsbesitzer pauschal nicht an Syrer*innen vermieten will. Der Schutzum-\n"
         "fang gegen rassistische Diskriminierungen ist im Vergleich zu den anderen Diskriminierungsgründen aus \n"
@@ -888,11 +862,32 @@ def test_pdf__3_table_of_contents() -> None:
         "und das Ineinandergreifen verschiedener Machtverhältnisse aufgezeigt werden. Die verschiedenen For-\n"
         "men mehrdimensionaler Diskriminierung sind nicht immer trennscharf voneinander abzugrenzen, bei \n"
         "allen aber geht es um die Komplexität von Diskriminierung (vgl. Baer et al. 2010).\n"
-        "7   F ür eine Übersicht über die Schutzgründe bzw. Diskriminierungsmerkmale in den Staaten der europäischen Union vgl. European \n"
-        "Network of legal experts in gender Equality and non discrimination 2016, S. 108 ff.).\n"
-        "8  § 2 LADG\n"
         "23Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen",
         toc[2].sections[1].text,
+    )
+    tc.assertEqual(
+        [
+            "3  Di ese Rechtsnormen sind z. B. Art. 3 Abs. 2 und 3 GG, § 33c SGB I, § 7 Abs. 1 BGG, Menschenrechtliche Übereinkommen.",
+            "4   Di e Evaluation des AGG schlägt vor, dass der Begriff der Benachteiligung durch den der Diskriminierung ersetzt werden müsse, um \n"
+            "einerseits den Zielvorgaben der europäischen Antidiskriminierungsrichtlinien gerecht zu werden sowie andererseits durch präzise \n"
+            "Begriffsbestimmungen Rechtssicherheit zu stärken und eine gesellschaftliche Bewusstseinsbildung zu befördern (Antidiskriminie-\n"
+            "rungsstelle des Bundes 2016 a, S. 25).",
+            "5   Da viele Diskriminierungen sich nicht auf tatsächlich vorhandene Merkmale beziehen, sondern auf Zuschreibungen beruhen, \n"
+            "werden diese Diskriminierungsmerkmale auch oft als Dimensionen von Diskriminierung oder Diskriminierungskategorien \n"
+            "beschreiben. (Antidiskriminierungsstelle des Bundes 2014, S. 35).",
+            "6   § 1 AGG verbietet Benachteiligungen aus Gründen der „Rasse“ oder ethnischen Herkunft. Der hochproblematische Begriff der \n"
+            "„Rasse“, wie er auch in Artikel 3 Absatz 3 Satz 1 des Grundgesetzes steht, steht dabei in der Kritik. Der Begriff der „Rasse“ soll nach \n"
+            "einem Vorschlag vom Bundesministerium der Justiz und für Verbraucherschutz (BMJV) im Grundgesetz durch die Formulierung \n"
+            "„aus rassistischen Gründen“ ersetzt werden. (Antidiskriminierungsstelle des Bundes 2016, S. 38 ff., Cremer 2010).",
+            "7   F ür eine Übersicht über die Schutzgründe bzw. Diskriminierungsmerkmale in den Staaten der europäischen Union vgl. European \n"
+            "Network of legal experts in gender Equality and non discrimination 2016, S. 108 ff.).",
+            "8  § 2 LADG",
+        ],
+        toc[2].sections[1].footnote,
+    )
+    tc.assertEqual(
+        toc[2].sections[0].footnote + toc[2].sections[1].footnote,
+        toc[2].footnote,
     )
 
     #

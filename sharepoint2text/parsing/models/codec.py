@@ -220,6 +220,7 @@ def _encode_toc_entries(entries: list[TocEntry]) -> list[JsonValue]:
         {
             "name": entry.name,
             "text": entry.text,
+            "footnote": list(entry.footnote),
             "level": entry.level,
             "start_page": entry.start_page,
             "sections": _encode_toc_entries(entry.sections),
@@ -527,6 +528,7 @@ def _decode_toc_entries(value: JsonValue) -> list[TocEntry]:
             TocEntry(
                 name=_required_string(data.get("name"), "toc.name"),
                 text=_required_string(data.get("text", ""), "toc.text"),
+                footnote=_string_list(data.get("footnote", []), "toc.footnote"),
                 level=_required_string(data.get("level", ""), "toc.level"),
                 start_page=_required_string(
                     data.get("start_page", ""), "toc.start_page"

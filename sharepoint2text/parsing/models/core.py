@@ -229,7 +229,8 @@ class TocEntry:
         start_page: Starting page label, or an empty string when omitted. Word
             supplies the cached label from the last TOC refresh.
         sections: Nested entries in document order.
-        text: Heading and section content including subsections, if available.
+        text: Heading and section body, including subsections.
+        footnote: Tagged notes in reading order, including subsection notes.
     """
 
     name: str
@@ -237,6 +238,7 @@ class TocEntry:
     start_page: str = ""
     sections: list[TocEntry] = field(default_factory=list)
     text: str = ""
+    footnote: list[str] = field(default_factory=list)
 
 
 @dataclass(slots=True)
