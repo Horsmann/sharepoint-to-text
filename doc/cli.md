@@ -1,7 +1,8 @@
 # Command Line Interface
 
-The `sharepoint2text` command extracts one file or a folder. Plain text is the
-default; both JSON modes emit the stable version-2 schema.
+The `sharepoint2text` command extracts one file or a folder as plain text
+by default. It also writes Markdown, JSON arrays, and JSON Lines. All JSON
+modes use the same version-2 schema.
 
 ## Quick Start
 
@@ -52,6 +53,15 @@ sharepoint2text --folder ./docs --output combined.txt
 
 Multiple documents are separated by a blank line.
 
+### Markdown
+
+```bash
+sharepoint2text --file report.docx --markdown --output report.md
+```
+
+This uses the Python `render_markdown` renderer. Each document includes
+its unit text followed by its tables. A blank line separates documents.
+
 ### Document JSON
 
 ```bash
@@ -95,6 +105,18 @@ even for formats that normally store the whole document's text separately.
 The unit retains its images, tables and annotations. Each envelope also
 keeps the source, document metadata, tables of contents and attachments.
 
+### JSON Lines
+
+```bash
+sharepoint2text --folder ./docs --jsonl --output documents.jsonl
+sharepoint2text --file slides.pptx --jsonl-unit --output slides.jsonl
+```
+
+`--jsonl` writes one compact document envelope per line. `--jsonl-unit`
+writes one envelope per content unit with the same unit-local text as
+`--json-unit`. Each line is a complete JSON object, so a reader can decode
+it immediately with `sharepoint2text.document_from_json(line)`.
+
 ### PDF tables
 
 Use `--json` for the whole PDF or `--json-unit` for one envelope per page.
@@ -129,7 +151,7 @@ sharepoint2text --file report.pdf --json --include-binary
 sharepoint2text -f report.pdf -u -i
 ```
 
-`--include-binary` requires `--json` or `--json-unit`.
+`--include-binary` requires `--json`, `--json-unit`, `--jsonl`, or `--jsonl-unit`.
 
 ### File and folder destinations
 
@@ -160,12 +182,26 @@ For folder input:
 - a new extensionless output path is created as a directory;
 - an output path with an extension combines all results in one file.
 
-Per-file output uses `.txt` for plain text and `.json` for structured output.
+Per-file output uses `.txt` for plain text, `.md` for Markdown, `.json` for JSON
+arrays, and `.jsonl` for both JSON Lines modes.
 When several sources map to the same output in one run, the CLI numbers
 later files in traversal order. For example, `report.md` and `report.txt`
 produce `report.txt` and `report.2.txt`. Check the paths printed to stderr
 to see which source produced each file. Traversal order can vary between runs.
 All messages from an `.mbox` mailbox stay together in one file.
+
+## Batch errors
+
+```bash
+sharepoint2text --folder ./docs --strict --jsonl --output documents.jsonl
+```
+
+If a selected file fails, the CLI prints its path and the error to stderr
+and continues processing other files. By default, a batch with successful
+results exits with code 0. With `--strict`, any selected file failure makes
+the exit code 1 after the output is written. Successful results remain
+available in either mode. Files excluded by the selection criteria do
+not count as failures. A batch that produces no results exits with code 1.
 
 ## Attachments
 
@@ -220,22 +256,26 @@ a malicious archive to exhaust memory or disk resources.
 | `--file FILE` | `-f` | Extract one file |
 | `--folder FOLDER` | `-d` | Extract a folder recursively |
 | `--suffixes LIST` | `-s` | Filter folder input with comma-separated suffixes |
+| `--strict` | | Exit 1 after a batch if a selected file failed |
 | `--no-recursive` | | Inspect only the folder's top level |
 | `--output PATH` | `-o` | Write combined output or mirror into a directory |
+| `--markdown` | | Render Markdown with tables |
+| `--jsonl` | | Emit one document envelope per line |
+| `--jsonl-unit` | | Emit one content unit envelope per line |
 | `--json` | `-j` | Emit version-2 document envelopes |
 | `--json-unit` | `-u` | Emit one version-2 envelope per unit |
 | `--include-binary` | `-i` | Encode image and attachment payloads as base64 |
 | `--no-images` | | Skip image extraction entirely |
 | `--no-attachments` | `-n` | Omit email attachment records and payloads |
-| `--extract-annotations` | `-a` | Include comments in DOCX, DOCM, PPTX and PPTM text, including inside archives |
+| `--extract-annotations` | `-a` | Include supported comments, speaker notes and spreadsheet notes in text, including inside archives |
 | `--force-plain-text` | | Treat input as plain text regardless of detection |
 | `--max-file-size-mb N` | `-m` | Maximum input size; default 100, zero disables |
 | `--zip-bomb-limit-multiplier N` | `--zblm` | Multiply all ZIP-bomb limits by 2..10; `none` disables |
 | `--version` | `-v` | Print the installed version |
 | `--help` | `-h` | Show command help |
 
-`--suffixes` and `--no-recursive` require folder input. `--json` and
-`--json-unit` are mutually exclusive.
+`--suffixes`, `--strict`, and `--no-recursive` require folder input. Choose
+at most one of `--markdown`, `--json`, `--json-unit`, `--jsonl`, and `--jsonl-unit`.
 
 ## Exit Codes
 

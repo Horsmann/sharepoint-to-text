@@ -22,6 +22,7 @@ from sharepoint2text.parsing.exceptions import (
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     ZipBombLimits,
 )
+from sharepoint2text.parsing.mime_types import supported_mime_types
 from sharepoint2text.parsing.models import (
     Annotation,
     Attachment,
@@ -39,6 +40,7 @@ from sharepoint2text.parsing.models import (
     document_to_json,
     render_markdown,
 )
+from sharepoint2text.parsing.router import supported_extensions
 
 __all__ = [
     "Annotation",
@@ -72,4 +74,6 @@ __all__ = [
     "read_file",
     "read_many",
     "render_markdown",
+    "supported_extensions",
+    "supported_mime_types",
 ]

@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Iterator, Literal
 
+_DEFAULT_ATTACHMENT_DEPTH = 5  # Bound automatic extraction of nested messages.
+
 JsonScalar = str | int | float | bool | None
 JsonValue = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
 CellValue = str | int | float | bool | None
@@ -341,3 +343,103 @@ class ExtractedDocument:
         """
         for unit in self.units:
             yield from unit.annotations
+
+    def iter_attachments(
+        self, *, recursive: bool = False, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH
+    ) -> Iterator[Attachment]:
+        """Yield attachment records in source order, optionally visiting children.
+
+        Args:
+            recursive: If true, parse supported payloads lazily to find nested records.
+            max_depth: Maximum attachment levels, with direct records at level one.
+
+        Yields:
+            Original attachment records, including unsupported or missing payloads.
+
+        Raises:
+            ValueError: If max_depth is negative.
+            ExtractionError: If a supported payload cannot be extracted.
+
+        Example:
+            >>> list(ExtractedDocument(format="eml").iter_attachments(recursive=True))
+            []
+        """
+        for item in _walk_attachments(self, max_depth, recursive, False):
+            if isinstance(item, Attachment):
+                yield item
+
+    def iter_attachment_documents(
+        self, *, recursive: bool = True, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH
+    ) -> Iterator[ExtractedDocument]:
+        """Extract attached documents lazily in depth-first order without caching them.
+
+        Args:
+            recursive: If true, visit nested attachments after each parent document.
+            max_depth: Maximum attachment levels, with direct records at level one.
+
+        Yields:
+            Already extracted documents or all documents from each supported payload.
+            Missing data and unsupported types are skipped.
+
+        Raises:
+            ValueError: If max_depth is negative.
+            ExtractionError: If a supported payload cannot be extracted.
+
+        Example:
+            >>> mail = ExtractedDocument(format="eml", attachments=[Attachment("a.txt", data=b"Hello")])
+            >>> [child.full_text for child in mail.iter_attachment_documents()]
+            ['Hello']
+        """
+        for item in _walk_attachments(self, max_depth, recursive, True):
+            if isinstance(item, ExtractedDocument):
+                yield item
+
+
+def _attachment_children(attachment: Attachment) -> Iterator[ExtractedDocument]:
+    """Reuse decoded content or route one attachment through normal byte extraction."""
+    from sharepoint2text._api import is_supported_file, read_bytes
+    from sharepoint2text.parsing.exceptions import ExtractionFileFormatNotSupportedError
+
+    if attachment.extracted_document is not None:
+        yield attachment.extracted_document
+    elif attachment.data is not None:
+        name = attachment.filename or "attachment"
+        if not (attachment.media_type or "").strip() and not is_supported_file(name):
+            return
+        try:
+            children = read_bytes(
+                attachment.data, filename=name, mime_type=attachment.media_type
+            )
+        except ExtractionFileFormatNotSupportedError:
+            return
+        yield from children
+
+
+def _walk_attachments(
+    document: ExtractedDocument,
+    depth: int,
+    recursive: bool,
+    extract: bool,
+    ancestors: frozenset[int] = frozenset(),
+) -> Iterator[Attachment | ExtractedDocument]:
+    """Walk only the active ancestry, allowing a shared child in separate branches."""
+    if depth < 0:
+        raise ValueError("max_depth must be non-negative")
+    if depth == 0:
+        return
+    ancestors = ancestors | {id(document)}
+    descend = recursive and depth > 1
+    for attachment in document.attachments:
+        if not extract:
+            yield attachment
+            if not descend:
+                continue
+        for child in _attachment_children(attachment):
+            if id(child) in ancestors:
+                continue
+            if extract:
+                yield child
+            if descend:
+                yield from _walk_attachments(
+                    child, depth - 1, recursive, extract, ancestors
+                )

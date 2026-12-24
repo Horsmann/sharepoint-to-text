@@ -22,6 +22,10 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionLegacyMicrosoftParsingError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors._spreadsheet import (
+    _append_cell_comments,
+    _cell_address,
+)
 from sharepoint2text.parsing.extractors.util.encryption import is_xls_encrypted
 from sharepoint2text.parsing.extractors.util.image_utils import (
     BLIP_INSTANCE_JPEG_2,
@@ -35,6 +39,7 @@ from sharepoint2text.parsing.extractors.util.image_utils import (
     wrap_dib_as_bmp,
 )
 from sharepoint2text.parsing.models import (
+    Annotation,
     CellValue,
     ContentUnit,
     DocumentMetadata,
@@ -218,12 +223,22 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
     sheets = []
     for sheet_number, sheet in enumerate(workbook.sheets(), start=1):
 
+        comments = [
+            Annotation(
+                kind="comment",
+                text=note.text,
+                author=note.author or None,
+                target=_cell_address(row, column),
+            )
+            for (row, column), note in sorted(sheet.cell_note_map.items())
+        ]
         if sheet.nrows == 0:
             sheets.append(
                 ContentUnit(
                     number=sheet_number,
                     kind="sheet",
                     title=sheet.name,
+                    annotations=comments,
                     properties={"xls.hidden": bool(sheet.visibility)},
                 )
             )
@@ -260,6 +275,7 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
                 number=sheet_number,
                 kind="sheet",
                 title=sheet.name,
+                annotations=comments,
                 properties={"xls.hidden": bool(sheet.visibility)},
                 text=_format_sheet_as_text(headers, text_rows).strip(),
                 tables=[
@@ -281,6 +297,9 @@ def _read_content(file_like: io.BytesIO) -> list[ContentUnit]:
 
 def _read_metadata(file_like: io.BytesIO) -> DocumentMetadata:
     """Extract document metadata from OLE container."""
+    file_like.seek(0)
+    if not olefile.isOleFile(file_like):
+        return DocumentMetadata()
     file_like.seek(0)
     with olefile.OleFileIO(file_like) as ole:
         meta = ole.get_metadata()
@@ -313,7 +332,11 @@ def _read_metadata(file_like: io.BytesIO) -> DocumentMetadata:
 
 
 def read_xls(
-    file_like: io.BytesIO, path: str | None = None, *, ignore_images: bool = False
+    file_like: io.BytesIO,
+    path: str | None = None,
+    *,
+    ignore_images: bool = False,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Extract content from a legacy Excel .xls file.
@@ -322,7 +345,10 @@ def read_xls(
     canonical document containing sheets, metadata, and images.
 
     Args:
+        file_like: Binary workbook stream.
+        path: Source name for metadata.
         ignore_images: If True, skip image extraction.
+        extract_annotations: Include cell comments in sheet text.
     """
     try:
         file_like.seek(0)
@@ -331,6 +357,8 @@ def read_xls(
 
         file_like.seek(0)
         sheets = _read_content(file_like)
+        if extract_annotations:
+            _append_cell_comments(sheets)
         metadata = _read_metadata(file_like)
         images = [] if ignore_images else _extract_images_from_workbook(file_like)
         if sheets:

@@ -67,3 +67,16 @@ def is_supported_mime_type(mime_type: str | None) -> bool:
         True when the normalized media type is supported.
     """
     return _file_type_from_mime(mime_type) is not None
+
+
+def supported_mime_types() -> tuple[str, ...]:
+    """List built-in media types using their registered spelling.
+
+    Returns:
+        Sorted MIME types accepted as routing hints.
+
+    Example:
+        >>> "application/pdf" in supported_mime_types()
+        True
+    """
+    return tuple(sorted(MIME_TYPE_MAPPING))
