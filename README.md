@@ -548,6 +548,9 @@ unit behavior.
 ## CLI
 
 ```bash
+# List built-in file extensions and registered MIME types
+sharepoint2text --list-formats
+
 # Plain text
 sharepoint2text --file document.docx
 

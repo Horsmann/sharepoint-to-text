@@ -15,12 +15,18 @@ from sharepoint2text.parsing.extractors.util.zip_bomb import (
     DEFAULT_ZIP_BOMB_LIMITS,
     ZipBombLimits,
 )
+from sharepoint2text.parsing.mime_types import MIME_TYPE_MAPPING
 from sharepoint2text.parsing.models import (
     BinaryMode,
     ContentUnit,
     ExtractedDocument,
     JsonValue,
     document_to_dict,
+)
+from sharepoint2text.parsing.router import (
+    _COMPOUND_EXTENSIONS,
+    _EXTENSION_ALIASES,
+    _EXTRACTOR_REGISTRY,
 )
 
 _MIN_ZIP_BOMB_LIMIT_MULTIPLIER = 2
@@ -31,11 +37,12 @@ _DISABLED_ZIP_BOMB_LIMIT_VALUE = "none"
 _CLI_DESCRIPTION = """\
 Extract normalized text and structure from supported files.
 
-Choose exactly one input source. Plain text is written by default; use --json
-or --json-unit for the stable version-2 JSON schema."""
+Choose one input source or use --list-formats. Plain text is written by
+default. Use --json or --json-unit for the stable version-2 JSON schema."""
 
 _CLI_EPILOG = """\
 examples:
+  sharepoint2text --list-formats
   sharepoint2text --file report.pdf
   sharepoint2text --file report.pdf --json --include-binary
   sharepoint2text --folder ./documents --suffixes .docx,.pdf
@@ -157,13 +164,37 @@ def _add_input_arguments(parser: argparse.ArgumentParser) -> None:
     _add_folder_filter_arguments(group)
 
 
+def _list_formats() -> str:
+    """Group built-in extensions and MIME mappings by their routing key."""
+    extensions = {key: [f".{key}"] for key in _EXTRACTOR_REGISTRY}
+    for alias, key in _EXTENSION_ALIASES.items():
+        extensions[key].append(f".{alias}")
+    for suffix, key in _COMPOUND_EXTENSIONS.items():
+        extensions[key].append(suffix)
+
+    mime_types: dict[str, list[str]] = {key: [] for key in extensions}
+    for mime_type, key in sorted(MIME_TYPE_MAPPING.items()):
+        mime_types[key].append(mime_type)
+
+    lines = ["Supported extensions and registered MIME types"]
+    for key in sorted(extensions, key=lambda name: min(extensions[name])):
+        lines.append(", ".join(sorted(extensions[key])))
+        lines.extend(f"  {mime_type}" for mime_type in mime_types[key])
+    return "\n".join(lines)
+
+
 def _add_input_source_arguments(group: argparse._ArgumentGroup) -> None:
-    """Add the mutually exclusive file and folder arguments.
+    """Add mutually exclusive extraction and format discovery arguments.
 
     Args:
         group: Argument group that receives the input-source options.
     """
     input_group = group.add_mutually_exclusive_group(required=True)
+    input_group.add_argument(
+        "--list-formats",
+        action="store_true",
+        help="List built-in extensions and registered MIME types and exit.",
+    )
     input_group.add_argument(
         "-f",
         "--file",
@@ -813,6 +844,10 @@ def main(argv: Sequence[str] | None = None) -> int:
             file=sys.stderr,
         )
         return 1
+
+    if args.list_formats:
+        print(_list_formats())
+        return 0
 
     try:
         if args.include_binary and not (args.json or args.json_unit):

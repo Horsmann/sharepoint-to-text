@@ -12,9 +12,17 @@ sharepoint2text --file report.pdf --json-unit
 sharepoint2text --folder ./docs --suffixes .docx,.pdf
 ```
 
+## Supported formats
+
+Run `sharepoint2text --list-formats` without a file or folder to print the
+built-in extensions to stdout. Each line groups equivalent extensions, with
+registered MIME types indented below them. For example, `.doc` and `.dot`
+share the `application/msword` mapping. The list includes compound suffixes
+such as `.tar.gz` and excludes platform-specific MIME guesses.
+
 ## Input
 
-Exactly one input source is required:
+Extraction requires exactly one input source.
 
 ```bash
 # Single file
@@ -169,6 +177,7 @@ a malicious archive to exhaust memory or disk resources.
 
 | Option | Short | Description |
 |---|---|---|
+| `--list-formats` | | List built-in extensions and MIME mappings and exit |
 | `--file FILE` | `-f` | Extract one file |
 | `--folder FOLDER` | `-d` | Extract a folder recursively |
 | `--suffixes LIST` | `-s` | Filter folder input with comma-separated suffixes |
