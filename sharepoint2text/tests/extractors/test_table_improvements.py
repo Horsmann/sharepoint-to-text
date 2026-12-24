@@ -14,18 +14,9 @@ from sharepoint2text.parsing.models import (
     Table,
     render_markdown,
 )
-from sharepoint2text.tests.extractors.test_pdf_table_detection import _cropped_page
+from sharepoint2text.tests.test_pdf_table_backbone import _GRID, _TEXT, _cropped_page
 
 tc = TestCase()
-# Two 16-point rows, with room for three blank bands on either side.
-_GRID = (
-    b"10 120 m 160 120 l 10 104 m 160 104 l 10 88 m 160 88 l "
-    b"10 88 m 10 120 l 80 88 m 80 120 l 160 88 m 160 120 l S "
-)
-_TEXT = (
-    b"BT /F1 10 Tf 20 108 Td (Item) Tj 70 0 Td (Code) Tj "
-    b"-70 -16 Td (Hat) Tj 70 0 Td (001) Tj ET "
-)
 
 
 def test_pdf_empty_edge_bands() -> None:
