@@ -54,8 +54,19 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   in the parent cells.
 - Markdown renders table captions and names, escapes backslashes and pipes
   in cells, and converts cell line breaks to `<br>`.
-- PDF text and table extraction share a single parse of each page's content
-  stream and reuse layout fonts across pages in the same document.
+- PDF text, tables, image captions and tagged footnotes share a single
+  parse of each page's content stream. The extractor reuses glyph
+  measurements within a page and layout fonts across pages.
+- DOCX and PPTX extraction uses less CPU and memory by skipping unused
+  formatting and drawing geometry when building XML trees. `defusedxml`
+  still checks the entire input.
+- DOCX reuses table text when assembling sections for the table of contents.
+  PPTX releases each slide's XML after processing unless the presentation
+  references that slide more than once.
+- XLSX and XLSM extraction pads rows only after finding the last populated
+  column. Formatting far beyond the data no longer widens every row.
+- XLS image extraction searches for image signatures before reading record
+  headers, reducing CPU time on workbooks with few or no images.
 - Extraction and SharePoint logs use structured fields for counts, request
   status and error types. Routine log messages omit file paths and SharePoint
   identifiers. Recoverable parsing failures and fallbacks now emit warnings.
@@ -80,6 +91,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   DOCM, PPTM, XLSM and XLSB. Both `.docm` and `.dotm` files report `docm`.
 - Keep Excel subjects separate from descriptions, use XLS sheet names as
   table names and leave missing author and date fields empty.
+- Recover populated cells outside the declared range of XLSX and XLSM
+  worksheets when the saved dimensions are out of date.
 - Keep ODS comments separate from cell values and account for merged
   cells when determining column positions.
 - Honor `extract_annotations` for documents inside ZIP, TAR and 7z archives.
@@ -90,6 +103,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pipes so repeated letters and spaces no longer split single-column values.
 
 ### Maintenance
+- Consolidate PDF footnote and table-of-contents handling in `pdf_extractor.py`.
 - Exclude `.agents/` and `.claude/` from package builds and correct the
   project version in `uv.lock` to match 3.0.0.
 - Update GitHub Actions to `astral-sh/setup-uv` 10.4.2 and
