@@ -155,7 +155,9 @@ def _rows(
             continue
         style = _style(paragraph, styles)
         text = "".join(node.text or "" for node in paragraph.iter(W_T)).strip()
-        if re.fullmatch(r"(?:toc\s*heading|heading\s*\d+|title)", style, re.I):
+        if re.fullmatch(r"(?:toc\s*heading|heading\s*\d+|title)", style, re.I) or (
+            text and text.casefold() in style.casefold()
+        ):
             heading = text
         elif not text and re.fullmatch(r"toc\s*[1-9]", style, re.I):
             heading = previous_text

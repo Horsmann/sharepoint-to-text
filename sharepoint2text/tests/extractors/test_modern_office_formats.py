@@ -699,10 +699,36 @@ def test_read_docx__image_flag() -> None:
     tc.assertEqual("Docx with image", docx.full_text)
 
 
-def test_read_docx__image_extraction_1() -> None:
+def test_read_docx__1() -> None:
+    """Verify the contents hierarchy, image caption and description."""
     # Test for caption extraction from following paragraph with caption style
     path = "sharepoint2text/tests/resources/modern_ms/vorlage-abschlussarbeit.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
+
+    tc.assertEqual("Inhaltsverzeichnis", docx.tables_of_contents[0].name)
+    entries = docx.tables_of_contents[0].entries
+    tc.assertEqual(5, len(entries))
+    tc.assertEqual("1. Einleitung", entries[0].name)
+    tc.assertEqual("2. [Erster Abschnitt]", entries[1].name)
+    tc.assertEqual("3. [Name des zweiten Abschnitts]", entries[2].name)
+    tc.assertEqual("4. [Fazit & Ausblick]", entries[3].name)
+    tc.assertEqual("Literatur", entries[4].name)
+
+    first = entries[1].sections
+    tc.assertEqual(2, len(first))
+    tc.assertEqual("2.1. [Name des ersten Unterabschnitts]", first[0].name)
+    tc.assertEqual("2.2. [Name des zweiten Unterabschnitts]", first[1].name)
+
+    children = first[1].sections
+    tc.assertEqual(2, len(children))
+    tc.assertEqual("2.2.1. [Name des ersten Unterunterabschnitts]", children[0].name)
+    tc.assertEqual("2.2.2. [Name des zweiten Unterunterabschnitts]", children[1].name)
+
+    second = entries[2].sections
+    tc.assertEqual(3, len(second))
+    tc.assertEqual("3.1. [Name des ersten Unterabschnitts]", second[0].name)
+    tc.assertEqual("3.2. [Name des zweiten Unterabschnitts]", second[1].name)
+    tc.assertEqual("3.3. [Name des dritten Unterabschnitts]", second[2].name)
 
     images = list(docx.iter_images())
     tc.assertEqual(1, len(images))
