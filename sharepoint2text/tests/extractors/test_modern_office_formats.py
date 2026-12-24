@@ -885,7 +885,47 @@ def test_docx_toc_parsing() -> None:
         read_docx(file_like=read_file_to_file_like(path=path), path=path)
     )
 
+    # general
     tc.assertEqual(45, len(result.units))
+
+    # toc
+    tc.assertEqual(
+        "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", result.toc[0].name
+    )
+    tc.assertEqual("Hygiene im Sanitärbereich", result.toc[1].name)
+    tc.assertEqual(
+        "Persönliche Hygiene der Kinder und Jugendlichen", result.toc[2].name
+    )
+    tc.assertEqual("Küchenhygiene", result.toc[3].name)
+    tc.assertEqual("Trinkwasserhygiene", result.toc[4].name)
+    tc.assertEqual("Hygiene in Sporthallen", result.toc[5].name)
+    tc.assertEqual("Außenbereich", result.toc[6].name)
+    tc.assertEqual("Hygiene bei Tierhaltung", result.toc[7].name)
+    tc.assertEqual("Erste Hilfe", result.toc[8].name)
+    tc.assertEqual(
+        "Belehrungen, Melde- und Benachrichtigungspflichten, Tätigkeits- und Aufenthaltsverbote",
+        result.toc[9].name,
+    )
+    tc.assertEqual(
+        "Spezielle Hygienemaßnahmen beim Auftreten übertragbarer Erkrankungen",
+        result.toc[10].name,
+    )
+    tc.assertEqual("Abkürzungen und Bezugsadressen", result.toc[11].name)
+    tc.assertEqual("Rechtsquellen", result.toc[12].name)
+    tc.assertEqual("Literatur", result.toc[13].name)
+    tc.assertEqual("Linkhinweise für weitere Informationen", result.toc[14].name)
+    tc.assertEqual("Anlagenverzeichnis", result.toc[15].name)
+    tc.assertEqual("Haftungsausschluss", result.toc[16].name)
+    tc.assertEqual("Ansprechperson im LfGA NRW", result.toc[17].name)
+    tc.assertEqual(
+        "Anlage 1: Auszug aus § 6 Abs. 1 Satz 1 Nummer 1, 2 und 5 IfSG",
+        result.toc[18].name,
+    )
+    tc.assertEqual("Anlage 2: Auszug aus § 8 IfSG", result.toc[19].name)
+    tc.assertEqual("Anlage 3: Auszug aus § 34 IfSG", result.toc[20].name)
+    tc.assertEqual("Anlage 4: Auszug aus § 9 Abs. 1, 3 und 4", result.toc[21].name)
+    tc.assertEqual("Anlage 5: Auszug aus § 20 Abs. 8 ff. IfSG:", result.toc[22].name)
+
     # 1
     tc.assertEqual(
         "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", result.toc[0].name
