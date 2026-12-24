@@ -22,6 +22,7 @@ from sharepoint2text.parsing.models.core import (
     JsonValue,
     SourceMetadata,
     Table,
+    TableOfContents,
     TocEntry,
     UnitKind,
 )
@@ -43,6 +44,7 @@ __all__ = [
     "SCHEMA_VERSION",
     "SourceMetadata",
     "Table",
+    "TableOfContents",
     "TocEntry",
     "UnitKind",
     "document_from_dict",

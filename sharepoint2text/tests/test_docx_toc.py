@@ -7,6 +7,7 @@ from sharepoint2text.parsing.extractors.ms_modern.docx_extractor import read_doc
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import W_NS
 from sharepoint2text.parsing.models import (
     ExtractedDocument,
+    TableOfContents,
     TocEntry,
     document_from_dict,
     document_to_dict,
@@ -33,9 +34,11 @@ def _document(body: str) -> ExtractedDocument:
 def test_toc_entry_name_round_trip() -> None:
     """Preserve a named entry through document serialization."""
     document = _document("")
-    document.toc.append(TocEntry(name="Overview"))
+    document.tables_of_contents.append(
+        TableOfContents(entries=[TocEntry(name="Overview")])
+    )
     restored = document_from_dict(document_to_dict(document))
-    assert restored.toc[0].name == "Overview"
+    assert restored.tables_of_contents[0].entries[0].name == "Overview"
 
 
 def test_nested_toc_fields() -> None:
@@ -55,11 +58,14 @@ def test_nested_toc_fields() -> None:
         <w:p><w:r><w:t>正文</w:t></w:r></w:p>
     """
     )
-    (root,) = document.toc
+    (root,) = document.tables_of_contents[0].entries
     assert (root.level, root.name, root.page) == ("第一章", "概要", "iv")
     (child,) = root.sections
     assert (child.level, child.name, child.page) == ("", "2026 年", "v")
-    assert document_from_dict(document_to_dict(document)).toc == document.toc
+    assert (
+        document_from_dict(document_to_dict(document)).tables_of_contents
+        == document.tables_of_contents
+    )
 
 
 def test_toc_requires_word_field() -> None:
@@ -70,7 +76,7 @@ def test_toc_requires_word_field() -> None:
         <w:r><w:t>1.2</w:t><w:tab/><w:t>本文</w:t><w:tab/><w:t>3</w:t></w:r></w:p>
     """
     )
-    assert document.toc == []
+    assert document.tables_of_contents == []
 
 
 def test_independent_toc_fields() -> None:
@@ -84,7 +90,9 @@ def test_independent_toc_fields() -> None:
         <w:t>内容 — １２</w:t></w:r></w:fldSimple></w:p>
     """
     )
-    first, second = document.toc
+    (first_table, second_table) = document.tables_of_contents
+    (first,) = first_table.entries
+    (second,) = second_table.entries
     assert (first.level, first.name, first.page) == ("١", "تمهيد", "")
     assert (second.level, second.name, second.page) == ("", "内容", "１２")
 
@@ -109,11 +117,14 @@ def test_toc_section_text() -> None:
         <w:p><w:r><w:t>Last</w:t></w:r></w:p>
         """
     )
-    first, last = document.toc
+    first, last = document.tables_of_contents[0].entries
     assert first.text == "1. Start\n\n1.1. Detail\nSome\u00a0text\nCell"
     assert first.sections[0].text == "1.1. Detail\nSome\u00a0text\nCell"
     assert last.text == "2. End\nLast"
-    assert document_from_dict(document_to_dict(document)).toc == document.toc
+    assert (
+        document_from_dict(document_to_dict(document)).tables_of_contents
+        == document.tables_of_contents
+    )
 
 
 def test_toc_bookmarked_custom_heading() -> None:
@@ -129,4 +140,30 @@ def test_toc_bookmarked_custom_heading() -> None:
         <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Other</w:t></w:r></w:p>
         """
     )
-    assert document.toc[0].text == "Appendix\nNotes"
+    assert document.tables_of_contents[0].entries[0].text == "Appendix\nNotes"
+
+
+def test_named_tables_of_contents() -> None:
+    """Keep inline and preceding titles separate from entries and ordinary prose."""
+    document = _document(
+        """
+        <w:p><w:r><w:t>目次</w:t></w:r>
+        <w:fldSimple w:instr="TOC"><w:r><w:t>One</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:pPr><w:pStyle w:val="TOCHeading"/></w:pPr><w:r><w:t>Index</w:t></w:r></w:p>
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Two</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:t>Ordinary prose</w:t></w:r></w:p>
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Three</w:t></w:r></w:fldSimple></w:p>
+        """
+    )
+    tables = document.tables_of_contents
+    assert [table.name for table in tables] == ["目次", "Index", ""]
+    assert [[entry.name for entry in table.entries] for table in tables] == [
+        ["One"],
+        ["Two"],
+        ["Three"],
+    ]
+    payload = document_to_dict(document)
+    body = payload["document"]
+    assert isinstance(body, dict) and "toc" not in body
+    assert "tables_of_contents" in body
+    assert document_from_dict(payload).tables_of_contents == tables

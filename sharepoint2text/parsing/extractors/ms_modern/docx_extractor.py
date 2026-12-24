@@ -22,7 +22,9 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
-from sharepoint2text.parsing.extractors.ms_modern.docx_toc import extract_toc
+from sharepoint2text.parsing.extractors.ms_modern.docx_toc import (
+    extract_tables_of_contents,
+)
 from sharepoint2text.parsing.extractors.ms_modern.omml_to_latex import omml_to_latex
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     _CP_CATEGORY,
@@ -114,6 +116,7 @@ from sharepoint2text.parsing.models import (
     ImageAsset,
     JsonValue,
     Table,
+    TableOfContents,
     TocEntry,
 )
 
@@ -897,14 +900,15 @@ def _section_lines(
             yield depth, None, line
 
 
-def _toc_with_text(
+def _tables_of_contents_with_text(
     ctx: _DocxContext, paragraphs: list[_ParagraphData]
-) -> list[TocEntry]:
+) -> list[TableOfContents]:
     """Close each matched section at the next heading of equal or higher rank."""
     body = ctx.document_body
-    roots = extract_toc(body, ctx.styles)
-    if body is None or not roots:
-        return roots
+    tables = extract_tables_of_contents(body, ctx.styles)
+    if body is None or not tables:
+        return tables
+    roots = [entry for table in tables for entry in table.entries]
     active: list[tuple[int, TocEntry, int]] = []
     lines: list[str] = []
     for depth, entry, line in _section_lines(body, paragraphs, roots):
@@ -917,7 +921,7 @@ def _toc_with_text(
         lines.append(line)
     for _, section, start in active:
         section.text = "\n".join(lines[start:]).rstrip()
-    return roots
+    return tables
 
 
 def _build_content_units(
@@ -1184,7 +1188,7 @@ def read_docx(
 
             yield ExtractedDocument(
                 format="docx",
-                toc=_toc_with_text(ctx, paragraphs),
+                tables_of_contents=_tables_of_contents_with_text(ctx, paragraphs),
                 source=source_metadata(path),
                 metadata=metadata,
                 units=units,
