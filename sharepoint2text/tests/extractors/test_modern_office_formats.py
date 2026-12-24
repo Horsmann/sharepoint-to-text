@@ -730,6 +730,12 @@ def test_read_docx__1() -> None:
     tc.assertEqual("3.2. [Name des zweiten Unterabschnitts]", second[1].name)
     tc.assertEqual("3.3. [Name des dritten Unterabschnitts]", second[2].name)
 
+    third = entries[3].sections
+    tc.assertEqual(0, len(third))
+
+    fourth = entries[4].sections
+    tc.assertEqual(0, len(fourth))
+
     images = list(docx.iter_images())
     tc.assertEqual(1, len(images))
     tc.assertEqual(1, len(list(docx.iter_images())))
