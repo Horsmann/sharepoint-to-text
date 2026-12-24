@@ -19,6 +19,7 @@ from sharepoint2text.parsing.models.core import (
     JsonValue,
     SourceMetadata,
     Table,
+    TocEntry,
     UnitKind,
 )
 
@@ -212,12 +213,26 @@ def _attachment_to_dict(
     return values
 
 
+def _encode_toc(entries: list[TocEntry]) -> list[JsonValue]:
+    """Encode the displayed labels and hierarchy of a table of contents."""
+    return [
+        {
+            "text": entry.text,
+            "level": entry.level,
+            "page": entry.page,
+            "sections": _encode_toc(entry.sections),
+        }
+        for entry in entries
+    ]
+
+
 def _document_body_to_dict(
     document: ExtractedDocument, binary: BinaryMode
 ) -> dict[str, JsonValue]:
     """Encode the document body shared by envelopes and attachments."""
     return {
         "format": document.format,
+        **({"toc": _encode_toc(document.toc)} if document.toc else {}),
         "source": _source_to_dict(document.source),
         "metadata": _metadata_to_dict(document.metadata),
         "units": [_unit_to_dict(unit, binary) for unit in document.units],
@@ -498,6 +513,22 @@ def _decode_attachments(
     return [_attachment_from_dict(item, path, state) for item, path in values]
 
 
+def _decode_toc(value: JsonValue) -> list[TocEntry]:
+    """Validate and restore nested table of contents entries."""
+    entries = []
+    for item in _as_list(value, "document.toc"):
+        data = _as_mapping(item, "toc entry")
+        entries.append(
+            TocEntry(
+                text=_required_string(data.get("text"), "toc.text"),
+                level=_required_string(data.get("level", ""), "toc.level"),
+                page=_required_string(data.get("page", ""), "toc.page"),
+                sections=_decode_toc(data.get("sections", [])),
+            )
+        )
+    return entries
+
+
 def _document_body_from_dict(
     data: dict[str, JsonValue], state: _DecodeState
 ) -> ExtractedDocument:
@@ -509,6 +540,7 @@ def _document_body_from_dict(
         source=_source_from_dict(source),
         metadata=_metadata_from_dict(metadata),
         units=_decode_units(data, state),
+        toc=_decode_toc(data.get("toc", [])),
         attachments=_decode_attachments(data, state),
         properties=_properties(data, "document"),
     )

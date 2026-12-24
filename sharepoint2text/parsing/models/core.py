@@ -220,6 +220,23 @@ class Attachment:
 
 
 @dataclass(slots=True)
+class TocEntry:
+    """Represent one entry in a document's table of contents.
+
+    Attributes:
+        text: Displayed title without numbering or page label.
+        level: Displayed section number or an empty string when unnumbered.
+        page: Displayed page label or an empty string when omitted.
+        sections: Nested entries in document order.
+    """
+
+    text: str
+    level: str = ""
+    page: str = ""
+    sections: list[TocEntry] = field(default_factory=list)
+
+
+@dataclass(slots=True)
 class ExtractedDocument:
     """Provide the normalized extraction result returned to consumers.
 
@@ -229,6 +246,7 @@ class ExtractedDocument:
         metadata: Common descriptive metadata.
         units: Structural content units in source order.
         attachments: Attached files in source order.
+        toc: Top-level table of contents entries in document order.
         properties: Small format-specific JSON values under namespaced keys.
     """
 
@@ -238,6 +256,7 @@ class ExtractedDocument:
     units: list[ContentUnit] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
     properties: dict[str, JsonValue] = field(default_factory=dict)
+    toc: list[TocEntry] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Create a fallback unit for documents without structural units."""

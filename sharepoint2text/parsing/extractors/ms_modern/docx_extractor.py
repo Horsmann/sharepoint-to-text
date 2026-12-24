@@ -21,6 +21,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.ms_modern.docx_toc import extract_toc
 from sharepoint2text.parsing.extractors.ms_modern.omml_to_latex import omml_to_latex
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     _CP_CATEGORY,
@@ -1112,6 +1113,7 @@ def read_docx(
 
             yield ExtractedDocument(
                 format="docx",
+                toc=extract_toc(ctx.document_body, ctx.styles),
                 source=source_metadata(path),
                 metadata=metadata,
                 units=units,
