@@ -142,6 +142,16 @@ sharepoint2text --folder ./docs --json --output results.json
 sharepoint2text --folder /input/docs --output /output/extracted/
 ```
 
+With `--file`, choose an output file distinct from the input. With `--folder`,
+put both combined files and mirrored directories outside the input folder,
+even with `--no-recursive` or `--suffixes`. For example, use
+`--folder ./docs --output ./extracted`.
+
+The CLI checks symbolic links and hard links to input files. A conflict
+prints an error to stderr and exits with code 1. Mirrored files are checked
+individually, so earlier exports can remain if a later path conflicts.
+Existing output files unrelated to the inputs can still be replaced.
+
 For folder input:
 
 - an existing output directory produces one file per input;

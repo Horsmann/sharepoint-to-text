@@ -7,6 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Fixed
+- Protect input files from accidental overwrites through CLI `--output`,
+  including symbolic links and hard links. Folder exports now require a
+  destination outside the input folder and preserve subdirectories when
+  the input path is relative.
+
 ### Added
 - [Extract tables from PDF pages](README.md#extract-tables-from-a-pdf)
   automatically using drawn borders or aligned text. Read rows and optional
