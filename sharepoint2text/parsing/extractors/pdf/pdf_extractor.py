@@ -121,6 +121,7 @@ from sharepoint2text.parsing.exceptions import (
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
 from sharepoint2text.parsing.extractors.pdf.pdf_toc import extract_tables_of_contents
+from sharepoint2text.parsing.extractors.pdf.tables.pdf_layout import FontCache
 from sharepoint2text.parsing.extractors.pdf.tables.table_extractor import (
     extract_page_tables,
 )
@@ -373,17 +374,7 @@ def read_pdf(
                 "Skipping image extraction for large AES-encrypted PDF using fallback crypto"
             )
 
-        units: list[ContentUnit] = []
-        total_images = 0
-        for page_num, page in enumerate(reader.pages, start=1):
-            images = [] if skip_images else _extract_image_bytes(page, page_num)
-            total_images += len(images)
-            units.append(_extract_page(page, page_num, images))
-
-        logger.debug(
-            "Extracted PDF",
-            extra={"page_count": len(reader.pages), "image_count": total_images},
-        )
+        units = _extract_pages(reader, skip_images)
 
         yield ExtractedDocument(
             format="pdf",
@@ -485,8 +476,25 @@ def _extract_image_bytes(page: PageLike, page_num: int) -> list[ImageAsset]:
     return found_images
 
 
+def _extract_pages(reader: PdfReader, skip_images: bool) -> list[ContentUnit]:
+    """Share layout fonts until the last page, then release them before TOC extraction."""
+    font_cache: FontCache = {}
+    units: list[ContentUnit] = []
+    total_images = 0
+    for page_num, page in enumerate(reader.pages, start=1):
+        images = [] if skip_images else _extract_image_bytes(page, page_num)
+        total_images += len(images)
+        units.append(_extract_page(page, page_num, images, font_cache))
+
+    logger.debug(
+        "Extracted PDF",
+        extra={"page_count": len(units), "image_count": total_images},
+    )
+    return units
+
+
 def _extract_page(
-    page: PageObject, page_num: int, images: list[ImageAsset]
+    page: PageObject, page_num: int, images: list[ImageAsset], font_cache: FontCache
 ) -> ContentUnit:
     """Share one lazy byte stream between text and table extraction."""
     stream = page.get_contents()
@@ -503,7 +511,7 @@ def _extract_page(
         kind="page",
         text=local_page.extract_text() or "",
         images=images,
-        tables=extract_page_tables(local_page),
+        tables=extract_page_tables(local_page, font_cache=font_cache),
     )
 
 

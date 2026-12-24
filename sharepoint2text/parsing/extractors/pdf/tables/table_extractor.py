@@ -18,7 +18,7 @@ from pypdf.generic import RectangleObject
 
 from sharepoint2text.parsing.models import CellValue, Table
 
-from .pdf_layout import Fragment, Rule, _is_symbol, read_layout
+from .pdf_layout import FontCache, Fragment, Rule, _is_symbol, read_layout
 
 logger = logging.getLogger(__name__)
 Item = TypeVar("Item")
@@ -1114,9 +1114,11 @@ def _clip_fragment(part: Fragment, box: RectangleObject) -> Fragment | None:
     return part._replace(x=x, y=y, width=end - start, size=height - base)
 
 
-def _visible_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
+def _visible_layout(
+    page: PageObject, font_cache: FontCache | None = None
+) -> tuple[list[Fragment], list[Rule], list[Rule]]:
     """Clip fragments and rules to the page crop bounds."""
-    parts, horizontal, vertical = read_layout(page)
+    parts, horizontal, vertical = read_layout(page, font_cache=font_cache)
     if not parts:
         return [], [], []
     box = page.cropbox
@@ -1249,9 +1251,9 @@ def _recover_layout_error(stage: str) -> Iterator[None]:
         logger.warning("Unable to read PDF %s", stage, exc_info=True)
 
 
-def _detect(page: PageObject) -> list[Table]:
+def _detect(page: PageObject, font_cache: FontCache | None) -> list[Table]:
     """Collect successful candidates in reading order across detection passes."""
-    parts, horizontal, vertical = _visible_layout(page)
+    parts, horizontal, vertical = _visible_layout(page, font_cache)
     with _recover_layout_error("form"):
         form = _form_table(parts, vertical)
         if form is not None:
@@ -1279,11 +1281,14 @@ def _detect(page: PageObject) -> list[Table]:
     return [entry[2] for entry in sorted(found, key=lambda entry: entry[:2])]
 
 
-def extract_page_tables(page: PageObject) -> list[Table]:
+def extract_page_tables(
+    page: PageObject, *, font_cache: FontCache | None = None
+) -> list[Table]:
     """Detect ruled and whitespace-aligned tables on one PDF page.
 
     Args:
         page: Source page from the open PDF reader.
+        font_cache: Layout fonts shared by pages of the same document, if supplied.
 
     Returns:
         Tables in reading order, or an empty list for unreadable layouts.
@@ -1296,7 +1301,7 @@ def extract_page_tables(page: PageObject) -> list[Table]:
         []
     """
     try:
-        return _detect(page)
+        return _detect(page, font_cache)
     except LimitReachedError:
         raise
     except LAYOUT_ERRORS:

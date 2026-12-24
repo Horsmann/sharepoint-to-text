@@ -12,7 +12,12 @@ from pypdf import PageObject
 from pypdf._codecs import adobe_glyphs
 from pypdf._page import _get_font_resources
 from pypdf._text_extraction import mult
-from pypdf.generic import ContentStream, DictionaryObject, create_string_object
+from pypdf.generic import (
+    ContentStream,
+    DictionaryObject,
+    IndirectObject,
+    create_string_object,
+)
 from pypdf.generic._font import Font
 
 IDENTITY = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
@@ -22,6 +27,7 @@ AXIS_TOLERANCE = 0.6
 BOLD_WEIGHT = 600
 ITALIC_OR_FORCE_BOLD = 64 | 262144
 Point = tuple[float, float]
+FontCache = dict[IndirectObject, Font]
 
 
 class Fragment(NamedTuple):
@@ -368,11 +374,32 @@ def _layout_font(resource: DictionaryObject) -> Font:
     return font
 
 
-def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
+def _page_fonts(resources: DictionaryObject, cache: FontCache) -> dict[str, Font]:
+    """Bind page-local names to layout fonts shared by indirect reference."""
+    fonts: dict[str, Font] = {}
+    for key in resources:
+        reference = resources.raw_get(key)
+        if isinstance(reference, IndirectObject) and reference in cache:
+            fonts[str(key)] = cache[reference]
+            continue
+        resource = resources[key]
+        if not isinstance(resource, DictionaryObject):
+            continue
+        font = _layout_font(resource)
+        if isinstance(reference, IndirectObject):
+            cache[reference] = font
+        fonts[str(key)] = font
+    return fonts
+
+
+def read_layout(
+    page: PageObject, *, font_cache: FontCache | None = None
+) -> tuple[list[Fragment], list[Rule], list[Rule]]:
     """Read positioned text and painted lines without coalescing adjacent cells.
 
     Args:
         page: Source PDF page.
+        font_cache: Layout fonts shared by pages of the same document, if supplied.
 
     Returns:
         Text fragments, horizontal rules and vertical rules in points.
@@ -384,11 +411,7 @@ def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule
     if "/Contents" not in page or "/Resources" not in page:
         return [], [], []
     resources = _get_font_resources(page["/Resources"])
-    fonts = {
-        str(key): _layout_font(cast(DictionaryObject, resources[key]))
-        for key in resources
-        if isinstance(resources[key], DictionaryObject)
-    }
+    fonts = _page_fonts(resources, font_cache if font_cache is not None else {})
     if not fonts:
         return [], [], []
     stream = page["/Contents"]
