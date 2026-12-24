@@ -1059,6 +1059,10 @@ class _DocReader:
                 return offset, False
 
         # Fallback: assume text starts at 0x800, CP1252 encoding
+        logger.debug(
+            "Using default DOC text location",
+            extra={"fallback_strategy": "default_offset", "encoding": "cp1252"},
+        )
         return 0x800, False
 
     @staticmethod

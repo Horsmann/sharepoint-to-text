@@ -414,6 +414,10 @@ def _parse_ppt_document(data: bytes) -> list[ContentUnit]:
 
     # Fallback: raw extraction if no text found
     if not slides:
+        logger.debug(
+            "Scanning PPT without slide structure",
+            extra={"fallback_strategy": "raw_text"},
+        )
         raw_texts = _extract_all_text_raw(data)
         if raw_texts:
             slides = [ContentUnit(number=1, kind="slide", text="\n".join(raw_texts))]

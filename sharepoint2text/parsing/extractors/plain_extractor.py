@@ -186,6 +186,7 @@ def read_plain_text(
             text = content
             detected_encoding = "utf-8"  # Already a string, assume UTF-8
 
+        logger.debug("Decoded plain text", extra={"character_count": len(text)})
         source_format = Path(path).suffix.lower().lstrip(".") if path else "txt"
         yield ExtractedDocument(
             format=source_format or "txt",

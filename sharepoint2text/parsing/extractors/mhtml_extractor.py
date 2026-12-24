@@ -186,6 +186,9 @@ def _extract_from_mhtml(content: bytes) -> Optional[bytes]:
             "Standard MIME parsing failed", extra={"error_type": type(e).__name__}
         )
 
+    logger.debug(
+        "Searching MHTML outside MIME parts", extra={"fallback_strategy": "html_scan"}
+    )
     # Fallback: Try to find HTML content directly in the file
     # Some MHTML files have non-standard structure
     try:

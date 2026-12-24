@@ -454,6 +454,7 @@ def _iter_batch_file(
     zip_bomb_limits: ZipBombLimits | None,
 ) -> Iterator[ExtractedDocument]:
     """Yield one selected file's documents while recording recoverable failures."""
+    logger.debug("Selected batch file", extra={"file_index": statistics.files_found})
     documents_extracted = 0
     try:
         for result in read_file(
@@ -632,6 +633,13 @@ def _iter_file(
     zip_bomb_limits: ZipBombLimits | None,
 ) -> Iterator[ExtractedDocument]:
     """Open and lazily extract a validated filesystem source."""
+    logger.debug(
+        "Starting file extraction",
+        extra={
+            "file_type": resolved_file_type,
+            "custom_zip_limits": zip_bomb_limits is not None,
+        },
+    )
     with open(path, "rb") as file_like:
         try:
             records = extractor(file_like, str(path))
@@ -827,6 +835,13 @@ def _plan_for_mime_type(
         raise ExtractionFileFormatNotSupportedError(
             f"File type not supported for MIME type '{mime_type}'"
         )
+    logger.debug(
+        "Resolved in-memory format from MIME type",
+        extra={
+            "file_type": resolved_file_type,
+            "extension_rejected": extension_error is not None,
+        },
+    )
     return _plan_for_file_type(
         resolved_file_type,
         f"in_memory.{resolved_file_type}",

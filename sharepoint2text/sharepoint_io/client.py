@@ -387,6 +387,10 @@ class SharePointRestClient:
             A list of file metadata objects. Each item contains the file name,
             id, URLs, timestamps, and any detected custom fields.
         """
+        logger.debug(
+            "Starting SharePoint listing",
+            extra={"include_root_files": include_root_files},
+        )
         site_id = self.get_site_id()
         files: list[SharePointFileMetadata] = []
 
@@ -449,6 +453,10 @@ class SharePointRestClient:
         site_id = self.get_site_id()
         target_folders = file_filter.get_target_folders()
 
+        logger.debug(
+            "Starting SharePoint filter",
+            extra={"target_folder_count": len(target_folders)},
+        )
         matches: list[SharePointFileMetadata] = []
 
         if target_folders:
@@ -907,8 +915,14 @@ class SharePointRestClient:
             if response is not None:
                 try:
                     response.close()  # type: ignore[union-attr]
-                except (OSError, ValueError):
-                    pass
+                except (OSError, ValueError) as exc:
+                    logger.warning(
+                        "Could not close SharePoint response",
+                        extra={
+                            "request_kind": request_kind,
+                            "error_type": type(exc).__name__,
+                        },
+                    )
 
         if status is None or not (200 <= status < 300):
             raise SharePointRequestError(
@@ -917,4 +931,8 @@ class SharePointRestClient:
                 body=body.decode("utf-8", errors="replace") if body else None,
                 url=request.full_url,
             )
+        logger.debug(
+            "SharePoint request succeeded",
+            extra={"request_kind": request_kind, "status_code": status},
+        )
         return status, body
