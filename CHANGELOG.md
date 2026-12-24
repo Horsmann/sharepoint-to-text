@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- List built-in extensions and registered MIME types with
+  [`sharepoint2text --list-formats`](doc/cli.md#supported-formats).
 - [Navigate DOCX, ODT, and PDF documents by chapter and section](README.md#navigate-by-table-of-contents)
   with `ExtractedDocument.tables_of_contents`. Entries expose nested sections,
   page labels, section text, and footnotes where available. Extraction requires

@@ -49,6 +49,7 @@ EXPECTED_CLI_OPTIONS = {
     "--help",
     "-v",
     "--version",
+    "--list-formats",
     "-f",
     "--file",
     "-d",
