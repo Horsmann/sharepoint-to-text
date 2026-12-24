@@ -15,11 +15,11 @@ import shutil
 import struct
 import tempfile
 import zipfile
+from collections.abc import Iterable, Sequence
 from pathlib import Path
 from typing import Any, Generator, cast
 
 from openpyxl import load_workbook  # type: ignore[import-untyped]
-from openpyxl.worksheet.worksheet import Worksheet  # type: ignore[import-untyped]
 from pyxlsb import BIFF12Reader, biff12, open_workbook  # type: ignore[import-untyped]
 
 from sharepoint2text.parsing import _defused_xml as ET
@@ -135,44 +135,46 @@ def _is_table_name_row(row: list[Any]) -> bool:
 # =============================================================================
 
 
-def _read_sheet_data(ws: Worksheet) -> list[list[Any]]:
-    """Read and trim sheet data in one pass over worksheet rows."""
+def _pad_rows(rows: list[list[Any]], width: int) -> None:
+    """Normalize typed values and pad only the final data rectangle."""
+    for index, values in enumerate(rows):
+        del values[width:]
+        if index:
+            values = [_get_cell_value(value) for value in values]
+        if len(values) < width:
+            values.extend([None] * (width - len(values)))
+        rows[index] = values
+    if rows:
+        rows[0] = [
+            str(value) if _is_cell_non_empty(value) else f"Unnamed: {index}"
+            for index, value in enumerate(rows[0])
+        ]
+
+
+def _read_sheet_data(source: Iterable[Sequence[Any]]) -> list[list[Any]]:
+    """Retain variable-width rows until the last populated column is known."""
     rows: list[list[Any]] = []
-    last_data_row = 0
-    last_data_col = 0
+    height = width = 0
+    for index, row in enumerate(source):
+        end = len(row)
+        while end and row[end - 1] is None:
+            end -= 1
+        if not end:
+            continue
+        # A distant formatted cell can leave a long tail of empty rows.
+        if index > len(rows):
+            rows.extend([] for _ in range(index - len(rows)))
+        rows.append(list(row[:end]))
+        # Preserve internal whitespace without counting it towards the extent.
+        while end and not _is_cell_non_empty(row[end - 1]):
+            end -= 1
+        if end:
+            height = len(rows)
+            width = max(width, end)
 
-    for row in ws.iter_rows(values_only=True):
-        normalized_row = list(row)
-        row_last_data_col = 0
-        for idx in range(len(normalized_row) - 1, -1, -1):
-            if _is_cell_non_empty(normalized_row[idx]):
-                row_last_data_col = idx + 1
-                break
-
-        rows.append(normalized_row)
-        if row_last_data_col > 0:
-            last_data_row = len(rows)
-            if row_last_data_col > last_data_col:
-                last_data_col = row_last_data_col
-
-    if last_data_row == 0 or last_data_col == 0:
-        return []
-
-    trimmed_rows = [row[:last_data_col] for row in rows[:last_data_row]]
-    headers = [
-        (
-            f"Unnamed: {i}"
-            if val is None or (isinstance(val, str) and not val.strip())
-            else str(val)
-        )
-        for i, val in enumerate(trimmed_rows[0])
-    ]
-
-    all_rows: list[list[Any]] = [headers]
-    for row in trimmed_rows[1:]:
-        all_rows.append([_get_cell_value(val) for val in row])
-
-    return all_rows
+    del rows[height:]
+    _pad_rows(rows, width)
+    return rows
 
 
 def _format_sheet_as_text(all_rows: list[list[Any]]) -> str:
@@ -502,7 +504,9 @@ def _read_content_from_workbook(wb: Any, sheet_names: list[str]) -> list[Content
 
     for sheet_number, sheet_name in enumerate(sheet_names, start=1):
         ws = wb[sheet_name]
-        all_rows = _read_sheet_data(ws)
+        # A single formatted cell can otherwise pad every row to column XFD.
+        ws.reset_dimensions()
+        all_rows = _read_sheet_data(ws.iter_rows(values_only=True))
         text = _format_sheet_as_text(all_rows)
 
         # Skip first row if it's just a table name
