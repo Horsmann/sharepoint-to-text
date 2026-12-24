@@ -36,6 +36,13 @@ All images, tables, and annotations belong to units. Use the iterator methods
 `document.iter_images()`, `document.iter_tables()`, and `document.iter_annotations()`
 to traverse all records across all units in document order.
 
+## Tables of Contents
+
+DOCX and ODT expose generated tables of contents and PDF exposes its bookmark
+outline through [`document.tables_of_contents`](../README.md#navigate-by-table-of-contents).
+Manually typed contents lists alone produce no entries. Use `document.iter_tables()`
+for tables of rows and cells.
+
 ## Attachments and Archives
 
 - Email attachment records are in `document.attachments`.

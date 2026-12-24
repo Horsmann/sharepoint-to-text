@@ -749,3 +749,63 @@ def test_read_odt_units() -> None:
     tc.assertEqual("Another Slide", units[1].title)
     tc.assertEqual("Good day!", units[1].text)
     tc.assertEqual(2, units[1].number)
+
+
+def test_odt_toc_content() -> None:
+    """Verify every entry, nested section, and footnote in the LibreOffice TOC."""
+    path = "sharepoint2text/tests/resources/open_office/odt-libre-toc.odt"
+    odt: ExtractedDocument = next(read_odt(read_file_to_file_like(path=path)))
+
+    tc.assertEqual(1, len(odt.tables_of_contents))
+
+    toc = odt.tables_of_contents[0]
+    tc.assertEqual("Table of Contents", toc.name)
+    tc.assertEqual(2, len(toc.entries))
+
+    chapter = toc.entries[0]
+    tc.assertEqual("Chapter", chapter.name)
+    tc.assertEqual("", chapter.level)
+    tc.assertEqual("1", chapter.start_page)
+    tc.assertEqual("This is a sentence", chapter.text)
+    tc.assertEqual(["1 Hey :-)"], chapter.footnote)
+    tc.assertEqual(1, len(chapter.sections))
+
+    section = chapter.sections[0]
+    tc.assertEqual("Section", section.name)
+    tc.assertEqual("", section.level)
+    tc.assertEqual("1", section.start_page)
+    tc.assertEqual("This is a section", section.text)
+    tc.assertEqual(["1 Hey :-)"], section.footnote)
+    tc.assertEqual(1, len(section.sections))
+
+    subsection = section.sections[0]
+    tc.assertEqual("Sub section", subsection.name)
+    tc.assertEqual("", subsection.level)
+    tc.assertEqual("1", subsection.start_page)
+    tc.assertEqual("This is a sub section", subsection.text)
+    tc.assertEqual([], subsection.footnote)
+    tc.assertEqual([], subsection.sections)
+
+    another_chapter = toc.entries[1]
+    tc.assertEqual("Another Chapter", another_chapter.name)
+    tc.assertEqual("", another_chapter.level)
+    tc.assertEqual("1", another_chapter.start_page)
+    tc.assertEqual("This is another chapter", another_chapter.text)
+    tc.assertEqual([], another_chapter.footnote)
+    tc.assertEqual(1, len(another_chapter.sections))
+
+    another_section = another_chapter.sections[0]
+    tc.assertEqual("Another Section", another_section.name)
+    tc.assertEqual("", another_section.level)
+    tc.assertEqual("1", another_section.start_page)
+    tc.assertEqual("This is another section", another_section.text)
+    tc.assertEqual([], another_section.footnote)
+    tc.assertEqual(1, len(another_section.sections))
+
+    another_subsection = another_section.sections[0]
+    tc.assertEqual("Another Sub-section", another_subsection.name)
+    tc.assertEqual("", another_subsection.level)
+    tc.assertEqual("1", another_subsection.start_page)
+    tc.assertEqual("This is another sub section", another_subsection.text)
+    tc.assertEqual([], another_subsection.footnote)
+    tc.assertEqual([], another_subsection.sections)

@@ -119,6 +119,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileTooLargeError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.pdf.pdf_toc import extract_tables_of_contents
 from sharepoint2text.parsing.models import (
     ContentUnit,
     DocumentMetadata,
@@ -402,6 +403,7 @@ def read_pdf(
             source=source_metadata(path),
             metadata=_extract_pdf_metadata(reader),
             units=units,
+            tables_of_contents=extract_tables_of_contents(reader, units),
         )
     except ExtractionError:
         raise

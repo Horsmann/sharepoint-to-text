@@ -699,10 +699,42 @@ def test_read_docx__image_flag() -> None:
     tc.assertEqual("Docx with image", docx.full_text)
 
 
-def test_read_docx__image_extraction_1() -> None:
+def test_read_docx_image_and_toc() -> None:
+    """Verify the contents hierarchy, image caption and description."""
     # Test for caption extraction from following paragraph with caption style
     path = "sharepoint2text/tests/resources/modern_ms/vorlage-abschlussarbeit.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
+
+    tc.assertEqual("Inhaltsverzeichnis", docx.tables_of_contents[0].name)
+    entries = docx.tables_of_contents[0].entries
+    tc.assertEqual(5, len(entries))
+    tc.assertEqual("1. Einleitung", entries[0].name)
+    tc.assertEqual("2. [Erster Abschnitt]", entries[1].name)
+    tc.assertEqual("3. [Name des zweiten Abschnitts]", entries[2].name)
+    tc.assertEqual("4. [Fazit & Ausblick]", entries[3].name)
+    tc.assertEqual("Literatur", entries[4].name)
+
+    first = entries[1].sections
+    tc.assertEqual(2, len(first))
+    tc.assertEqual("2.1. [Name des ersten Unterabschnitts]", first[0].name)
+    tc.assertEqual("2.2. [Name des zweiten Unterabschnitts]", first[1].name)
+
+    children = first[1].sections
+    tc.assertEqual(2, len(children))
+    tc.assertEqual("2.2.1. [Name des ersten Unterunterabschnitts]", children[0].name)
+    tc.assertEqual("2.2.2. [Name des zweiten Unterunterabschnitts]", children[1].name)
+
+    second = entries[2].sections
+    tc.assertEqual(3, len(second))
+    tc.assertEqual("3.1. [Name des ersten Unterabschnitts]", second[0].name)
+    tc.assertEqual("3.2. [Name des zweiten Unterabschnitts]", second[1].name)
+    tc.assertEqual("3.3. [Name des dritten Unterabschnitts]", second[2].name)
+
+    third = entries[3].sections
+    tc.assertEqual(0, len(third))
+
+    fourth = entries[4].sections
+    tc.assertEqual(0, len(fourth))
 
     images = list(docx.iter_images())
     tc.assertEqual(1, len(images))
@@ -877,6 +909,125 @@ def test_read_docx__unit_structure() -> None:
     unit5 = units[4]
     tc.assertEqual(["The document title", "Chapter 3"], unit5.heading_path)
     tc.assertEqual("This is chapter 3", unit5.text)
+
+
+def test_docx_toc_parsing() -> None:
+    """Verify the main and appendix tables and the text of nested sections."""
+    path = "sharepoint2text/tests/resources/modern_ms/3a_hygieneplan_schulen.docx"
+    result: ExtractedDocument = next(
+        read_docx(file_like=read_file_to_file_like(path=path), path=path)
+    )
+
+    # general
+    tc.assertEqual(45, len(result.units))
+
+    main, appendix = result.tables_of_contents
+    tc.assertEqual("Inhaltsverzeichnis", main.name)
+    tc.assertEqual("Anlagenverzeichnis", appendix.name)
+    tc.assertEqual(18, len(main.entries))
+    tc.assertEqual(5, len(appendix.entries))
+    tc.assertTrue(all(entry.text for entry in appendix.entries))
+    tc.assertEqual(
+        "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", main.entries[0].name
+    )
+    tc.assertEqual("Hygiene im Sanitärbereich", main.entries[1].name)
+    tc.assertEqual(
+        "Persönliche Hygiene der Kinder und Jugendlichen", main.entries[2].name
+    )
+    tc.assertEqual("Küchenhygiene", main.entries[3].name)
+    tc.assertEqual("Trinkwasserhygiene", main.entries[4].name)
+    tc.assertEqual("Hygiene in Sporthallen", main.entries[5].name)
+    tc.assertEqual("Außenbereich", main.entries[6].name)
+    tc.assertEqual("Hygiene bei Tierhaltung", main.entries[7].name)
+    tc.assertEqual("Erste Hilfe", main.entries[8].name)
+    tc.assertEqual(
+        "Belehrungen, Melde- und Benachrichtigungspflichten, Tätigkeits- und Aufenthaltsverbote",
+        main.entries[9].name,
+    )
+    tc.assertEqual(
+        "Spezielle Hygienemaßnahmen beim Auftreten übertragbarer Erkrankungen",
+        main.entries[10].name,
+    )
+    tc.assertEqual("Abkürzungen und Bezugsadressen", main.entries[11].name)
+    tc.assertEqual("Rechtsquellen", main.entries[12].name)
+    tc.assertEqual("Literatur", main.entries[13].name)
+    tc.assertEqual("Linkhinweise für weitere Informationen", main.entries[14].name)
+    tc.assertEqual("Anlagenverzeichnis", main.entries[15].name)
+    tc.assertEqual("Haftungsausschluss", main.entries[16].name)
+    tc.assertEqual("Ansprechperson im LfGA NRW", main.entries[17].name)
+    tc.assertEqual(
+        "Anlage 1: Auszug aus § 6 Abs. 1 Satz 1 Nummer 1, 2 und 5 IfSG",
+        appendix.entries[0].name,
+    )
+    tc.assertEqual("Anlage 2: Auszug aus § 8 IfSG", appendix.entries[1].name)
+    tc.assertEqual("Anlage 3: Auszug aus § 34 IfSG", appendix.entries[2].name)
+    tc.assertEqual("Anlage 4: Auszug aus § 9 Abs. 1, 3 und 4", appendix.entries[3].name)
+    tc.assertEqual(
+        "Anlage 5: Auszug aus § 20 Abs. 8 ff. IfSG:", appendix.entries[4].name
+    )
+
+    # 1
+    tc.assertEqual(
+        "Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren", main.entries[0].name
+    )
+    tc.assertEqual("1", main.entries[0].level)
+    tc.assertEqual("5", main.entries[0].start_page)
+    tc.assertEqual(
+        """1. Hygiene in Klassenräumen, Aufenthaltsräumen und Fluren
+
+1.1. Lufthygiene
+Mehrmals täglich sollte eine Stoßlüftung bzw. Querlüftung durch vollständig geöffnete Fenster über mehrere Minuten vorgenommen werden. Das Umweltbundesamt (UBA) empfiehlt ein 20-minütiges Intervall. [1]
+
+1.2. Reinigung der Flächen, Gegenstände und Fußböden
+Eine gründliche und regelmäßige Reinigung der Fußböden sowie häufig genutzter Flächen und Gegenstände ist wesentlich für einen guten Hygienestatus in der Einrichtung. Das Auslegen von Schmutzmatten im Eingangsbereich kann den Eintrag von Schmutz in das Gebäude reduzieren.
+Fußböden (glatte Oberflächen, aber auch textile Bodenbeläge) müssen feucht zu reinigen und zu desinfizieren sein. Grundsätzlich ist in Schulen und sonstigen Ausbildungseinrichtungen für Kinder und Jugendliche eine Desinfektion nur dann erforderlich, wenn Verunreinigungen durch Ausscheidungen, Erbrochenes, Blut etc. auftreten oder Infektionserreger in der Einrichtung bekannt werden und die Gefahr einer Weiterverbreitung besteht. Zusätzlich zum Hygieneplan ist ein Reinigungs- und Desinfektionsplan erforderlich, der die Reinigung bzw. falls nötig Desinfektion der einzelnen Bereiche der Schule auflistet und zeitliche (Reinigungs-)Intervalle festlegt.
+☞Landeszentrum Gesundheit Nordrhein-Westfalen (LZG.NRW): Muster-Reinigungs- und Desinfektionsplan
+
+1.3. Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien
+Gegenstände wie Spielzeuge bzw. Lern- und Beschäftigungsmaterialien sind regelmäßig nass zu reinigen. Im Falle einer möglichen Kontamination mit Krankheitserregern, z. B. durch Ausscheidungen, kann eine Desinfektion der Gegenstände notwendig sein. Hier sind unbedingt die Herstellervorgaben zu beachten, um Beschädigungen zu vermeiden, z. B. bei Tablets. Es sollten keine Desinfektionsmittelrückstände auf den Gegenständen verbleiben.
+Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. vorhanden, z. B. in Entspannungsbereichen oder Sofaecken, sind diese in regelmäßigen Abständen (z. B. wöchentlich) abzusaugen bzw. abnehmbare Bezüge zu waschen. Das Intervall ist hier abhängig von Häufigkeit und Intensität der Nutzung und entsprechend anzupassen. Insbesondere bei Verunreinigungen durch potentiell infektiöse Ausscheidungen wie Erbrochenes, Blut etc. ist sicherzustellen, dass die Wäsche so gewaschen wird, dass mögliche Krankheitserreger abgetötet werden (desinfizierende Wäsche). Es empfiehlt sich hierfür die Kochwäsche oder Temperaturen von mindestens 60 °C mit Nutzung desinfizierender, pulverförmiger Vollwaschmittel, z. B. mit Bleiche. [2] [3]
+☞Bundesinstitut für Öffentliche Gesundheit (BIÖG): Haushaltshygiene
+☞Kommission für Krankenhaushygiene und Infektionsprävention (KRINKO): Infektionsprävention in Heimen""",
+        main.entries[0].text,
+    )
+    # 1.1
+    tc.assertEqual("Lufthygiene", main.entries[0].sections[0].name)
+    tc.assertEqual("1.1", main.entries[0].sections[0].level)
+    tc.assertEqual("5", main.entries[0].sections[0].start_page)
+    tc.assertEqual(
+        """1.1. Lufthygiene
+Mehrmals täglich sollte eine Stoßlüftung bzw. Querlüftung durch vollständig geöffnete Fenster über mehrere Minuten vorgenommen werden. Das Umweltbundesamt (UBA) empfiehlt ein 20-minütiges Intervall. [1]""",
+        main.entries[0].sections[0].text,
+    )
+    # 1.2
+    tc.assertEqual(
+        "Reinigung der Flächen, Gegenstände und Fußböden",
+        main.entries[0].sections[1].name,
+    )
+    tc.assertEqual("1.2", main.entries[0].sections[1].level)
+    tc.assertEqual("5", main.entries[0].sections[1].start_page)
+    tc.assertEqual(
+        """1.2. Reinigung der Flächen, Gegenstände und Fußböden
+Eine gründliche und regelmäßige Reinigung der Fußböden sowie häufig genutzter Flächen und Gegenstände ist wesentlich für einen guten Hygienestatus in der Einrichtung. Das Auslegen von Schmutzmatten im Eingangsbereich kann den Eintrag von Schmutz in das Gebäude reduzieren.
+Fußböden (glatte Oberflächen, aber auch textile Bodenbeläge) müssen feucht zu reinigen und zu desinfizieren sein. Grundsätzlich ist in Schulen und sonstigen Ausbildungseinrichtungen für Kinder und Jugendliche eine Desinfektion nur dann erforderlich, wenn Verunreinigungen durch Ausscheidungen, Erbrochenes, Blut etc. auftreten oder Infektionserreger in der Einrichtung bekannt werden und die Gefahr einer Weiterverbreitung besteht. Zusätzlich zum Hygieneplan ist ein Reinigungs- und Desinfektionsplan erforderlich, der die Reinigung bzw. falls nötig Desinfektion der einzelnen Bereiche der Schule auflistet und zeitliche (Reinigungs-)Intervalle festlegt.
+☞Landeszentrum Gesundheit Nordrhein-Westfalen (LZG.NRW): Muster-Reinigungs- und Desinfektionsplan""",
+        main.entries[0].sections[1].text,
+    )
+    # 1.3
+    tc.assertEqual(
+        "Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien",
+        main.entries[0].sections[2].name,
+    )
+    tc.assertEqual("1.3", main.entries[0].sections[2].level)
+    tc.assertEqual("5", main.entries[0].sections[2].start_page)
+    tc.assertEqual(
+        """1.3. Umgang mit Spielzeugen, Lern- und Beschäftigungsmaterialien
+Gegenstände wie Spielzeuge bzw. Lern- und Beschäftigungsmaterialien sind regelmäßig nass zu reinigen. Im Falle einer möglichen Kontamination mit Krankheitserregern, z. B. durch Ausscheidungen, kann eine Desinfektion der Gegenstände notwendig sein. Hier sind unbedingt die Herstellervorgaben zu beachten, um Beschädigungen zu vermeiden, z. B. bei Tablets. Es sollten keine Desinfektionsmittelrückstände auf den Gegenständen verbleiben.
+Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. vorhanden, z. B. in Entspannungsbereichen oder Sofaecken, sind diese in regelmäßigen Abständen (z. B. wöchentlich) abzusaugen bzw. abnehmbare Bezüge zu waschen. Das Intervall ist hier abhängig von Häufigkeit und Intensität der Nutzung und entsprechend anzupassen. Insbesondere bei Verunreinigungen durch potentiell infektiöse Ausscheidungen wie Erbrochenes, Blut etc. ist sicherzustellen, dass die Wäsche so gewaschen wird, dass mögliche Krankheitserreger abgetötet werden (desinfizierende Wäsche). Es empfiehlt sich hierfür die Kochwäsche oder Temperaturen von mindestens 60 °C mit Nutzung desinfizierender, pulverförmiger Vollwaschmittel, z. B. mit Bleiche. [2] [3]
+☞Bundesinstitut für Öffentliche Gesundheit (BIÖG): Haushaltshygiene
+☞Kommission für Krankenhaushygiene und Infektionsprävention (KRINKO): Infektionsprävention in Heimen""",
+        main.entries[0].sections[2].text,
+    )
 
 
 def test_read_macro_enabled_docm() -> None:

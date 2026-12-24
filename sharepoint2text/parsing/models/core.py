@@ -220,6 +220,55 @@ class Attachment:
 
 
 @dataclass(slots=True)
+class TocEntry:
+    """Represent one entry in a document's table of contents.
+
+    Attributes:
+        name: Displayed title without numbering or page label.
+        level: Displayed section number or an empty string when unnumbered.
+        start_page: Starting page label, or an empty string when omitted. Word
+            supplies the cached label from the last TOC refresh.
+        sections: Nested entries in document order.
+        text: Heading and section body, including subsections.
+        footnote: Tagged notes in reading order, including subsection notes.
+    """
+
+    name: str
+    level: str = ""
+    start_page: str = ""
+    sections: list[TocEntry] = field(default_factory=list)
+    text: str = ""
+    footnote: list[str] = field(default_factory=list)
+
+
+@dataclass(slots=True)
+class TableOfContents:
+    """Group the entries of one table of contents.
+
+    Attributes:
+        name: Displayed title, or an empty string when unavailable.
+        entries: Top-level entries in reading order.
+    """
+
+    name: str = ""
+    entries: list[TocEntry] = field(default_factory=list)
+
+    def __getitem__(self, index: int) -> TocEntry:
+        """Return a top-level entry by position.
+
+        Args:
+            index: Zero-based position in the table.
+
+        Returns:
+            The selected entry.
+
+        Raises:
+            IndexError: If the position is outside the table.
+        """
+        return self.entries[index]
+
+
+@dataclass(slots=True)
 class ExtractedDocument:
     """Provide the normalized extraction result returned to consumers.
 
@@ -229,6 +278,7 @@ class ExtractedDocument:
         metadata: Common descriptive metadata.
         units: Structural content units in source order.
         attachments: Attached files in source order.
+        tables_of_contents: Independent tables of contents in document order.
         properties: Small format-specific JSON values under namespaced keys.
     """
 
@@ -238,6 +288,7 @@ class ExtractedDocument:
     units: list[ContentUnit] = field(default_factory=list)
     attachments: list[Attachment] = field(default_factory=list)
     properties: dict[str, JsonValue] = field(default_factory=dict)
+    tables_of_contents: list[TableOfContents] = field(default_factory=list)
 
     def __post_init__(self) -> None:
         """Create a fallback unit for documents without structural units."""

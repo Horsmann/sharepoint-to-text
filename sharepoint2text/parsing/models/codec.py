@@ -19,6 +19,8 @@ from sharepoint2text.parsing.models.core import (
     JsonValue,
     SourceMetadata,
     Table,
+    TableOfContents,
+    TocEntry,
     UnitKind,
 )
 
@@ -212,12 +214,31 @@ def _attachment_to_dict(
     return values
 
 
+def _encode_toc_entries(entries: list[TocEntry]) -> list[JsonValue]:
+    """Encode the displayed labels and hierarchy of a table of contents."""
+    return [
+        {
+            "name": entry.name,
+            "text": entry.text,
+            "footnote": list(entry.footnote),
+            "level": entry.level,
+            "start_page": entry.start_page,
+            "sections": _encode_toc_entries(entry.sections),
+        }
+        for entry in entries
+    ]
+
+
 def _document_body_to_dict(
     document: ExtractedDocument, binary: BinaryMode
 ) -> dict[str, JsonValue]:
     """Encode the document body shared by envelopes and attachments."""
     return {
         "format": document.format,
+        "tables_of_contents": [
+            {"name": table.name, "entries": _encode_toc_entries(table.entries)}
+            for table in document.tables_of_contents
+        ],
         "source": _source_to_dict(document.source),
         "metadata": _metadata_to_dict(document.metadata),
         "units": [_unit_to_dict(unit, binary) for unit in document.units],
@@ -498,6 +519,40 @@ def _decode_attachments(
     return [_attachment_from_dict(item, path, state) for item, path in values]
 
 
+def _decode_toc_entries(value: JsonValue) -> list[TocEntry]:
+    """Validate and restore nested table of contents entries."""
+    entries = []
+    for item in _as_list(value, "table.entries"):
+        data = _as_mapping(item, "toc entry")
+        entries.append(
+            TocEntry(
+                name=_required_string(data.get("name"), "toc.name"),
+                text=_required_string(data.get("text", ""), "toc.text"),
+                footnote=_string_list(data.get("footnote", []), "toc.footnote"),
+                level=_required_string(data.get("level", ""), "toc.level"),
+                start_page=_required_string(
+                    data.get("start_page", ""), "toc.start_page"
+                ),
+                sections=_decode_toc_entries(data.get("sections", [])),
+            )
+        )
+    return entries
+
+
+def _decode_tables_of_contents(value: JsonValue) -> list[TableOfContents]:
+    """Restore each table with its own hierarchy of entries."""
+    tables = []
+    for item in _as_list(value, "document.tables_of_contents"):
+        data = _as_mapping(item, "table of contents")
+        tables.append(
+            TableOfContents(
+                name=_required_string(data.get("name", ""), "table.name"),
+                entries=_decode_toc_entries(data.get("entries", [])),
+            )
+        )
+    return tables
+
+
 def _document_body_from_dict(
     data: dict[str, JsonValue], state: _DecodeState
 ) -> ExtractedDocument:
@@ -509,6 +564,9 @@ def _document_body_from_dict(
         source=_source_from_dict(source),
         metadata=_metadata_from_dict(metadata),
         units=_decode_units(data, state),
+        tables_of_contents=_decode_tables_of_contents(
+            data.get("tables_of_contents", [])
+        ),
         attachments=_decode_attachments(data, state),
         properties=_properties(data, "document"),
     )

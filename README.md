@@ -85,6 +85,52 @@ for unit in document.units:
 Typical units are pages, slides, sheets, chapters, messages, sections, or a
 single document unit.
 
+### Navigate by table of contents
+
+If you're looking for a particular chapter in a long report, you can browse
+`document.tables_of_contents` and read the section you need without working
+out which pages it spans.
+
+**A manually typed contents list does not create a navigable table of contents.**
+Even if the titles, dotted leaders, and page numbers look identical to an
+automatic table, the extractor needs the structure saved by the authoring tool.
+It won't build a table from headings alone.
+
+| Format | How to prepare the document |
+| --- | --- |
+| DOCX (Word) | Apply heading styles, insert an automatic table of contents, then update the entire table and save. The extractor reads the saved Word `TOC` field, including its last saved page labels. |
+| ODT (LibreOffice Writer) | Apply heading styles and insert a table of contents using Writer's index tools. Keep the links to bookmarked headings so the extractor can determine nesting and find section text. Update the index and save. |
+| PDF | Export headings as PDF bookmarks (the document outline). Check that chapters appear in the PDF viewer's bookmarks pane. A visible contents page alone is insufficient. |
+
+For example, list the chapters and their immediate subsections, then read
+the first subsection of a chapter called “Methods” if it has one:
+
+```python
+import sharepoint2text
+
+document = next(sharepoint2text.read_file("report.pdf"))
+for toc in document.tables_of_contents:
+    for chapter in toc.entries:
+        print(chapter.name, chapter.start_page)
+        for section in chapter.sections:
+            print("  ", section.name, section.start_page)
+        if chapter.name == "Methods" and chapter.sections:
+            print(chapter.sections[0].text)
+```
+
+Each `TableOfContents` has a `name` and top-level `entries`. Follow each
+`TocEntry.sections` list to go deeper. Use `level` for the displayed section
+number (such as `"2.1"`) and `start_page` for the page label (such as `"iv"`).
+Both are strings and can be empty. If there is no supported structure,
+`document.tables_of_contents` is empty and you can still use `document.units`
+or `document.full_text`.
+
+In DOCX and PDF, a chapter's `text` can include its subsections, so joining
+parent and child text can duplicate passages. In ODT, each entry contains
+only its own body text. An entry can have empty `text` if its heading or
+destination cannot be matched. The `footnote` list can include notes from
+subsections in ODT and tagged notes in PDF.
+
 ### Read images or skip their extraction
 
 Image extraction is enabled by default. `iter_images()` yields all images owned by
@@ -119,6 +165,9 @@ ExtractedDocument
 │   ├── images: list[ImageAsset]
 │   ├── tables: list[Table]
 │   └── annotations: list[Annotation]
+├── tables_of_contents: list[TableOfContents]
+│   └── entries: list[TocEntry]
+│       └── sections: list[TocEntry]
 └── attachments: list[Attachment]
 ```
 
@@ -130,6 +179,8 @@ The normalized document records are:
 - `DocumentMetadata`
 - `ImageAsset`
 - `Table`
+- `TableOfContents`
+- `TocEntry`
 - `Annotation`
 - `Attachment`
 
@@ -367,6 +418,7 @@ Every JSON envelope contains:
   "version": 2,
   "document": {
     "format": "pdf",
+    "tables_of_contents": [],
     "source": {},
     "metadata": {"keywords": [], "properties": {}},
     "units": [{
@@ -390,7 +442,9 @@ Every JSON envelope contains:
 
 The outer `schema` and `version` fields identify the wire format. `document`
 contains source and descriptive metadata, ordered content units, images,
-tables, annotations, attachments, and namespaced format-specific properties.
+tables, annotations, tables of contents, attachments, and namespaced
+format-specific properties. Older version 2 documents without
+`tables_of_contents` load with an empty list.
 An attachment's `extracted_document`, when present, is serialized recursively
 using the same document shape.
 

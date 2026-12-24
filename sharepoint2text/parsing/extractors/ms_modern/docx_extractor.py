@@ -11,8 +11,9 @@ extraction, without requiring the python-docx library.
 import io
 import logging
 import re
+from collections import defaultdict, deque
 from dataclasses import dataclass
-from typing import Any, Generator, cast
+from typing import Any, Generator, Iterator, cast
 
 from sharepoint2text.parsing import _defused_xml as ET
 from sharepoint2text.parsing.exceptions import (
@@ -21,6 +22,9 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
+from sharepoint2text.parsing.extractors.ms_modern.docx_toc import (
+    extract_tables_of_contents,
+)
 from sharepoint2text.parsing.extractors.ms_modern.omml_to_latex import omml_to_latex
 from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     _CP_CATEGORY,
@@ -64,6 +68,7 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     W_LAST_RENDERED_PAGE_BREAK,
     W_LEFT,
     W_NAME,
+    W_NS_B,
     W_ORIENT,
     W_P,
     W_PGMAR,
@@ -111,6 +116,8 @@ from sharepoint2text.parsing.models import (
     ImageAsset,
     JsonValue,
     Table,
+    TableOfContents,
+    TocEntry,
 )
 
 logger = logging.getLogger(__name__)
@@ -848,6 +855,75 @@ def _heading_level(style: str | None) -> int | None:
     return int(match.group(2) or "1")
 
 
+def _toc_entries(
+    entries: list[TocEntry], depth: int = 1
+) -> Iterator[tuple[int, TocEntry]]:
+    """Visit entries in reading order so repeated titles match successive headings."""
+    for entry in entries:
+        yield depth, entry
+        yield from _toc_entries(entry.sections, depth + 1)
+
+
+def _has_toc_bookmark(paragraph: ET.Element) -> bool:
+    """Recognize Word's generated table-of-contents anchors on custom headings."""
+    return any(
+        mark.get(W_NAME, "").startswith("_Toc")
+        for mark in paragraph.iter(W_NS_B + "bookmarkStart")
+    )
+
+
+def _section_lines(
+    body: ET.Element, paragraphs: list[_ParagraphData], roots: list[TocEntry]
+) -> Iterator[tuple[int | None, TocEntry | None, str]]:
+    """Match styled or bookmarked headings and retain intervening paragraphs and cells."""
+    titles: dict[str, deque[tuple[int, TocEntry]]] = defaultdict(deque)
+    for rank, entry in _toc_entries(roots):
+        titles[" ".join(entry.name.split())].append((rank, entry))
+
+    ordered = iter(paragraphs)
+    for child in body:
+        if child.tag == W_TBL:
+            for cell in _extract_table_text(child, include_formulas=True):
+                yield None, None, cell.strip()
+        if child.tag != W_P:
+            continue
+        paragraph = next(ordered)
+        depth = _heading_level(paragraph.style)
+        line = paragraph.text.strip()
+        matches = titles.get(" ".join(line.split()))
+        if matches and (depth is not None or _has_toc_bookmark(child)):
+            rank, entry = matches.popleft()
+            if entry.level:
+                line = f"{entry.level.rstrip('.')}. {line}"
+            yield depth if depth is not None else rank, entry, line
+        else:
+            yield depth, None, line
+
+
+def _tables_of_contents_with_text(
+    ctx: _DocxContext, paragraphs: list[_ParagraphData]
+) -> list[TableOfContents]:
+    """Close each matched section at the next heading of equal or higher rank."""
+    body = ctx.document_body
+    tables = extract_tables_of_contents(body, ctx.styles)
+    if body is None or not tables:
+        return tables
+    roots = [entry for table in tables for entry in table.entries]
+    active: list[tuple[int, TocEntry, int]] = []
+    lines: list[str] = []
+    for depth, entry, line in _section_lines(body, paragraphs, roots):
+        if depth is not None:
+            while active and active[-1][0] >= depth:
+                _, section, start = active.pop()
+                section.text = "\n".join(lines[start:]).rstrip()
+            if entry is not None:
+                active.append((depth, entry, len(lines)))
+        lines.append(line)
+    for _, section, start in active:
+        section.text = "\n".join(lines[start:]).rstrip()
+    return tables
+
+
 def _build_content_units(
     analysis: _DocxBodyAnalysis,
     images_with_anchors: list[tuple[ImageAsset, list[int]]],
@@ -1112,6 +1188,7 @@ def read_docx(
 
             yield ExtractedDocument(
                 format="docx",
+                tables_of_contents=_tables_of_contents_with_text(ctx, paragraphs),
                 source=source_metadata(path),
                 metadata=metadata,
                 units=units,

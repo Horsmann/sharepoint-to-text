@@ -7,6 +7,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+- [Navigate DOCX, ODT, and PDF documents by chapter and section](README.md#navigate-by-table-of-contents)
+  with `ExtractedDocument.tables_of_contents`. Entries expose nested sections,
+  page labels, section text, and footnotes where available. Extraction requires
+  a generated table of contents in DOCX or ODT, or bookmarks in PDF.
+  A manually typed contents list alone does not create entries.
+- Version 2 JSON preserves tables of contents. Older version 2 documents
+  without the field load with an empty list.
+
 ## [3.0.0] - 2026-12-13
 ### Changed
 - Major release - requiring now at least Python 3.11 or newer.
