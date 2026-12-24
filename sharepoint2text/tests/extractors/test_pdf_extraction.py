@@ -146,6 +146,7 @@ def test_password_protected__pdf() -> None:
 
 
 def test_pdf__3_table_of_contents() -> None:
+    """Verify the report's contents, nested headings and section text."""
     path = "sharepoint2text/tests/resources/pdf/Gemeinsamer_Bericht_ADS_4.pdf"
     pdf: ExtractedDocument = next(
         read_pdf(file_like=read_file_to_file_like(path=path), path=path)
@@ -154,6 +155,21 @@ def test_pdf__3_table_of_contents() -> None:
     tc.assertEqual(1, len(pdf.tables_of_contents))
     toc = pdf.tables_of_contents[0]
 
+    #
     tc.assertEqual("Abkürzungsverzeichnis", toc[0].name)
+    tc.assertEqual("9", toc[0].start_page)
+    #
     tc.assertEqual("Vorbemerkung", toc[1].name)
+    tc.assertEqual("13", toc[1].start_page)
+    #
     tc.assertEqual("Einleitung", toc[2].name)
+    tc.assertEqual("15", toc[2].start_page)
+    #
+    tc.assertEqual(
+        "Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen",
+        toc[3].name,
+    )
+    tc.assertEqual("23", toc[3].start_page)
+
+    tc.assertEqual("Inhalt", toc.name)
+    tc.assertEqual(10, len(toc.entries))

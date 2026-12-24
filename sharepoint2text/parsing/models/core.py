@@ -226,8 +226,8 @@ class TocEntry:
     Attributes:
         name: Displayed title without numbering or page label.
         level: Displayed section number or an empty string when unnumbered.
-        start_page: Starting page label cached at the last Word TOC refresh,
-            or an empty string when omitted.
+        start_page: Starting page label, or an empty string when omitted. Word
+            supplies the cached label from the last TOC refresh.
         sections: Nested entries in document order.
         text: Heading and section content including subsections, if available.
     """
@@ -250,6 +250,20 @@ class TableOfContents:
 
     name: str = ""
     entries: list[TocEntry] = field(default_factory=list)
+
+    def __getitem__(self, index: int) -> TocEntry:
+        """Return a top-level entry by position.
+
+        Args:
+            index: Zero-based position in the table.
+
+        Returns:
+            The selected entry.
+
+        Raises:
+            IndexError: If the position is outside the table.
+        """
+        return self.entries[index]
 
 
 @dataclass(slots=True)
