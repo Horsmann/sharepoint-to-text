@@ -13,6 +13,7 @@ from typing import TypeVar
 
 from pypdf import PageObject
 from pypdf.errors import LimitReachedError, PyPdfError
+from pypdf.generic import RectangleObject
 
 from sharepoint2text.parsing.models import CellValue, Table
 
@@ -944,21 +945,60 @@ def _make_table(
     return Table(rows=values, name=title or subtitle, caption=caption)
 
 
+def _clip_rules(
+    rules: list[Rule], low: float, high: float, start: float, end: float
+) -> list[Rule]:
+    """Intersect each rule with the crop along its fixed and varying axes."""
+    visible = []
+    for rule in rules:
+        if low <= rule.axis <= high:
+            clipped_start = max(start, rule.start)
+            clipped_end = min(end, rule.end)
+            if clipped_start < clipped_end:
+                visible.append(Rule(rule.axis, clipped_start, clipped_end))
+    return visible
+
+
+def _clip_fragment(part: Fragment, box: RectangleObject) -> Fragment | None:
+    """Clip the estimated word box in reading coordinates, keeping its text intact."""
+    x, y = part.x, part.y
+    left, right = box.left - x, box.right - x
+    bottom, top = box.bottom - y, box.top - y
+    if part.direction == 1:
+        left, right, bottom, top = bottom, top, -right, -left
+    elif part.direction == -1:
+        left, right, bottom, top = -top, -bottom, left, right
+
+    start, end = max(0.0, left), min(part.width, right)
+    base, height = max(0.0, bottom), min(part.size, top)
+    if start >= end or base >= height:
+        return None
+    if start == base == 0 and end == part.width and height == part.size:
+        return part
+    if part.direction:
+        x -= part.direction * base
+        y += part.direction * start
+    else:
+        x += start
+        y += base
+    return part._replace(x=x, y=y, width=end - start, size=height - base)
+
+
 def _visible_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
     """Clip fragments and rules to the page crop bounds."""
     parts, horizontal, vertical = read_layout(page)
     if not parts:
         return [], [], []
     box = page.cropbox
+    visible = [clipped for part in parts if (clipped := _clip_fragment(part, box))]
+    if not visible:
+        return [], [], []
     left, bottom, right, top = box.left, box.bottom, box.right, box.top
-    parts = [p for p in parts if left <= p.x < right and bottom <= p.y < top]
-    horizontal = [
-        r for r in horizontal if left <= r.start < right and bottom <= r.axis <= top
-    ]
-    vertical = [
-        r for r in vertical if left <= r.axis <= right and bottom <= r.start < top
-    ]
-    return parts, horizontal, vertical
+    return (
+        visible,
+        _clip_rules(horizontal, bottom, top, left, right),
+        _clip_rules(vertical, left, right, bottom, top),
+    )
 
 
 # Forms use short vertical borders for each row and narrow gutters between panels.
