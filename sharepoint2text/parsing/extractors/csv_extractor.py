@@ -67,8 +67,11 @@ def _detect_and_decode(content: bytes) -> tuple[str, str]:
         encoding = best_match.encoding
         try:
             return str(best_match), encoding
-        except (UnicodeDecodeError, LookupError, ValueError):
-            pass
+        except (UnicodeDecodeError, LookupError, ValueError) as exc:
+            logger.warning(
+                "Using UTF-8 for delimited text",
+                extra={"error_type": type(exc).__name__, "fallback_encoding": "utf-8"},
+            )
 
     return content.decode("utf-8", errors="replace"), "utf-8"
 
@@ -113,8 +116,14 @@ def read_csv(
             try:
                 sample = text[:_SNIFF_SAMPLE_SIZE]
                 dialect = csv.Sniffer().sniff(sample)
-            except csv.Error:
-                pass
+            except csv.Error as exc:
+                logger.warning(
+                    "Using the default delimiter",
+                    extra={
+                        "error_type": type(exc).__name__,
+                        "fallback_strategy": "default_delimiter",
+                    },
+                )
 
             if dialect is None:
                 delimiter = "\t" if _is_tsv(path) else ","

@@ -733,3 +733,36 @@ def test_listing_flow_logging(
     tc.assertEqual(0, filtering.target_folder_count)
     tc.assertEqual(logging.INFO, filtered.levelno)
     tc.assertEqual(0, filtered.match_count)
+
+
+def test_each_invalid_listing_date_warns(
+    credentials: EntraIDAppCredentials, site_url: str
+) -> None:
+    """Report each malformed date encountered while filtering a library.
+
+    Args:
+        credentials (EntraIDAppCredentials): Test credentials.
+        site_url (str): Test site address.
+    """
+    from datetime import datetime, timezone
+
+    items = [{"file": {}, "createdDateTime": "private"} for _ in range(3)]
+    responses = [
+        _make_mock_response({"access_token": "private"}),
+        _make_mock_response({"id": "private"}),
+        _make_mock_response({"value": items}),
+        _make_mock_response({"value": []}),
+    ]
+    client = SharePointRestClient(
+        site_url, credentials, request_func=MagicMock(side_effect=responses)
+    )
+    tc = TestCase()
+    cutoff = datetime(2020, 1, 1, tzinfo=timezone.utc)
+    with tc.assertLogs("sharepoint2text", level="WARNING") as captured:
+        tc.assertEqual([], client.list_files_created_since(cutoff))
+    tc.assertEqual(3, len(captured.records))
+    for warning in captured.records:
+        tc.assertEqual(logging.WARNING, warning.levelno)
+        tc.assertEqual("ValueError", warning.error_type)
+        tc.assertIsNone(warning.exc_info)
+        tc.assertEqual((), warning.args)

@@ -597,7 +597,7 @@ def _extract_chapter(
     try:
         content = ctx.read_text(href)
     except (KeyError, UnicodeDecodeError, OSError, ValueError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to read content document", extra={"error_type": type(e).__name__}
         )
         return None, image_counter, []
@@ -607,7 +607,7 @@ def _extract_chapter(
     try:
         parser.feed(content)
     except (ValueError, UnicodeError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to parse content document", extra={"error_type": type(e).__name__}
         )
         return None, image_counter, []
@@ -671,7 +671,7 @@ def _extract_images(ctx: _EpubContext) -> List[ImageAsset]:
                 )
             )
         except (KeyError, OSError, ValueError) as e:
-            logger.debug(
+            logger.warning(
                 "Failed to extract EPUB image", extra={"error_type": type(e).__name__}
             )
 
@@ -726,7 +726,7 @@ def _parse_nav_document(ctx: _EpubContext, href: str) -> List[Dict[str, str]]:
                 toc.append({"title": title, "href": link_href})
         return toc
     except (KeyError, UnicodeDecodeError, OSError, ValueError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to parse nav document", extra={"error_type": type(e).__name__}
         )
         return []
@@ -766,7 +766,7 @@ def _parse_ncx(ctx: _EpubContext, href: str) -> List[Dict[str, str]]:
         extract_nav_points(nav_map)
         return toc
     except (KeyError, ET.ParseError, AttributeError, ValueError) as e:
-        logger.debug("Failed to parse NCX", extra={"error_type": type(e).__name__})
+        logger.warning("Failed to parse NCX", extra={"error_type": type(e).__name__})
         return []
 
 
@@ -782,8 +782,11 @@ def _is_epub_encrypted(ctx: _EpubContext) -> bool:
             )
             if encrypted:
                 return True
-        except (KeyError, ET.ParseError, OSError):
-            pass
+        except (KeyError, ET.ParseError, OSError) as exc:
+            logger.warning(
+                "Could not read EPUB encryption metadata",
+                extra={"error_type": type(exc).__name__},
+            )
 
     # Check for rights.xml (Adobe DRM)
     if ctx.exists("META-INF/rights.xml"):

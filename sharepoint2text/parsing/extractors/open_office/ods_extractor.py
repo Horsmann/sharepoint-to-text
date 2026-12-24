@@ -251,7 +251,11 @@ def _extract_cell_value(cell: ET.Element) -> tuple[Any, str]:
                 if float_val == int(float_val):
                     return int(float_val), value
                 return float_val, value
-            except ValueError:
+            except ValueError as exc:
+                logger.warning(
+                    "Keeping unconverted ODS cell value",
+                    extra={"error_type": type(exc).__name__},
+                )
                 return value, value
 
     # For date/time values
@@ -398,7 +402,7 @@ def _extract_images(
                         )
                     )
             except (KeyError, OSError, ValueError) as e:
-                logger.debug(
+                logger.warning(
                     "Failed to extract ODS image",
                     extra={"error_type": type(e).__name__},
                 )

@@ -1,11 +1,14 @@
 from __future__ import annotations
 
+import logging
 import mimetypes
 import re
 from functools import lru_cache
 
 from sharepoint2text.parsing import _defused_xml as ET
 from sharepoint2text.parsing.models import DocumentMetadata
+
+logger = logging.getLogger(__name__)
 
 _ODF_LENGTH_RE = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*([a-zA-Z]+)?\s*$")
 
@@ -112,8 +115,11 @@ def extract_odf_metadata(
     if editing_cycles is not None and editing_cycles.text:
         try:
             metadata.properties["odf.editing_cycles"] = int(editing_cycles.text)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.warning(
+                "Ignoring invalid ODF editing cycle count",
+                extra={"error_type": type(exc).__name__},
+            )
 
     editing_duration = meta_elem.find("meta:editing-duration", ns)
     if editing_duration is not None and editing_duration.text:
@@ -183,7 +189,11 @@ def _append_element_text(
             raw_count = child.get(attr_text_c, "1")
             try:
                 count = int(raw_count)
-            except ValueError:
+            except ValueError as exc:
+                logger.warning(
+                    "Using one space for invalid ODF repetition count",
+                    extra={"error_type": type(exc).__name__},
+                )
                 count = 1
             if count > 0:
                 parts.append(" " * count)

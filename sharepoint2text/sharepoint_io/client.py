@@ -265,7 +265,11 @@ def _parse_iso_datetime(dt_string: str) -> datetime | None:
             else:
                 dt_string = base
         return datetime.fromisoformat(dt_string)
-    except (ValueError, AttributeError):
+    except (ValueError, AttributeError) as exc:
+        logger.warning(
+            "Excluding SharePoint file with invalid timestamp",
+            extra={"error_type": type(exc).__name__},
+        )
         return None
 
 

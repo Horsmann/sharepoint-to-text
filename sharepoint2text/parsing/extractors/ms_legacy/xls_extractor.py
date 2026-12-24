@@ -106,7 +106,10 @@ def _get_cell_value(
         try:
             dt = xlrd.xldate_as_tuple(value, workbook.datemode)
             return _format_date_tuple(dt)
-        except (xlrd.XLDateError, ValueError, OverflowError):
+        except (xlrd.XLDateError, ValueError, OverflowError) as exc:
+            logger.warning(
+                "Keeping unconverted XLS date", extra={"error_type": type(exc).__name__}
+            )
             return str(value) if as_string else value
 
     if ctype == _CELL_BOOLEAN:
@@ -143,7 +146,10 @@ def _get_cell_values(cell: xlrd.sheet.Cell, workbook: xlrd.Book) -> tuple[Any, s
             dt = xlrd.xldate_as_tuple(value, workbook.datemode)
             text = _format_date_tuple(dt)
             return text, text
-        except (xlrd.XLDateError, ValueError, OverflowError):
+        except (xlrd.XLDateError, ValueError, OverflowError) as exc:
+            logger.warning(
+                "Keeping unconverted XLS date", extra={"error_type": type(exc).__name__}
+            )
             text = str(value)
             return value, text
 
@@ -368,7 +374,7 @@ def _extract_images_from_workbook(file_like: io.BytesIO) -> list[ImageAsset]:
                 return []
             data = ole.openstream("Workbook").read()
     except (OSError, IOError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to read XLS Workbook stream", extra={"error_type": type(e).__name__}
         )
         return []
@@ -385,7 +391,11 @@ def _extract_images_from_workbook(file_like: io.BytesIO) -> list[ImageAsset]:
     while offset <= data_len - _RECORD_HEADER_SIZE:
         try:
             ver_instance, rec_type, rec_len = _RECORD_HEADER.unpack_from(data, offset)
-        except struct.error:
+        except struct.error as exc:
+            logger.warning(
+                "Skipping malformed XLS image record",
+                extra={"error_type": type(exc).__name__},
+            )
             offset += 1
             continue
 

@@ -787,6 +787,10 @@ def _build_in_memory_plan(
             extension_error = error
             if not mime_type:
                 raise
+            logger.warning(
+                "Unsupported extension, trying MIME type",
+                extra={"error_type": type(error).__name__, "fallback_strategy": "mime"},
+            )
     return _plan_for_mime_type(
         mime_type,
         extension_error=extension_error,

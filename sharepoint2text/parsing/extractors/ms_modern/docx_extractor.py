@@ -569,8 +569,11 @@ def _extract_metadata_from_context(ctx: _DocxContext) -> DocumentMetadata:
     if revision_elem is not None and revision_elem.text:
         try:
             metadata.properties["docx.revision"] = int(revision_elem.text)
-        except ValueError:
-            pass
+        except ValueError as exc:
+            logger.warning(
+                "Ignoring invalid DOCX revision",
+                extra={"error_type": type(exc).__name__},
+            )
 
     return metadata
 
@@ -823,7 +826,7 @@ def _extract_images_from_context(
                 )
             )
         except (KeyError, ValueError, OSError, UnicodeDecodeError) as e:
-            logger.debug(
+            logger.warning(
                 "Failed to extract DOCX image", extra={"error_type": type(e).__name__}
             )
             image_counter += 1

@@ -202,8 +202,15 @@ def decode_header_value(value: str | None) -> str:
             charset = charset or "utf-8"
             try:
                 decoded_parts.append(part.decode(charset, errors="replace"))
-            except (LookupError, UnicodeDecodeError):
+            except (LookupError, UnicodeDecodeError) as exc:
                 # Unknown charset or decode error - force UTF-8
+                logger.warning(
+                    "Using UTF-8 for mail header",
+                    extra={
+                        "error_type": type(exc).__name__,
+                        "fallback_encoding": "utf-8",
+                    },
+                )
                 decoded_parts.append(part.decode("utf-8", errors="replace"))
         else:
             # Already a string (unencoded ASCII)
@@ -296,8 +303,10 @@ def _parse_message_date(value: str | None) -> str:
         return ""
     try:
         return parsedate_to_datetime(decoded).isoformat()
-    except (TypeError, ValueError):
-        logger.debug("Unable to parse message date header")
+    except (TypeError, ValueError) as exc:
+        logger.warning(
+            "Ignoring invalid mail date", extra={"error_type": type(exc).__name__}
+        )
         return ""
 
 
@@ -352,7 +361,14 @@ def get_body_content(message: email.message.Message) -> tuple[str, str]:
                     charset = part.get_content_charset() or "utf-8"
                     try:
                         body_plain = payload.decode(charset, errors="replace")
-                    except (LookupError, UnicodeDecodeError):
+                    except (LookupError, UnicodeDecodeError) as exc:
+                        logger.warning(
+                            "Using UTF-8 for plain mail part",
+                            extra={
+                                "error_type": type(exc).__name__,
+                                "fallback_encoding": "utf-8",
+                            },
+                        )
                         body_plain = payload.decode("utf-8", errors="replace")
 
             elif content_type == "text/html" and not body_html:
@@ -361,7 +377,14 @@ def get_body_content(message: email.message.Message) -> tuple[str, str]:
                     charset = part.get_content_charset() or "utf-8"
                     try:
                         body_html = payload.decode(charset, errors="replace")
-                    except (LookupError, UnicodeDecodeError):
+                    except (LookupError, UnicodeDecodeError) as exc:
+                        logger.warning(
+                            "Using UTF-8 for HTML mail part",
+                            extra={
+                                "error_type": type(exc).__name__,
+                                "fallback_encoding": "utf-8",
+                            },
+                        )
                         body_html = payload.decode("utf-8", errors="replace")
     else:
         # Single-part message
@@ -372,7 +395,14 @@ def get_body_content(message: email.message.Message) -> tuple[str, str]:
             charset = message.get_content_charset() or "utf-8"
             try:
                 decoded_payload = payload.decode(charset, errors="replace")
-            except (LookupError, UnicodeDecodeError):
+            except (LookupError, UnicodeDecodeError) as exc:
+                logger.warning(
+                    "Using UTF-8 for mail body",
+                    extra={
+                        "error_type": type(exc).__name__,
+                        "fallback_encoding": "utf-8",
+                    },
+                )
                 decoded_payload = payload.decode("utf-8", errors="replace")
 
             if content_type == "text/html":
@@ -420,7 +450,11 @@ def _get_attachment_payload(part: email.message.Message) -> bytes:
         charset = part.get_content_charset() or "utf-8"
         try:
             return raw_payload.encode(charset, errors="replace")
-        except LookupError:
+        except LookupError as exc:
+            logger.warning(
+                "Using UTF-8 for mail attachment",
+                extra={"error_type": type(exc).__name__, "fallback_encoding": "utf-8"},
+            )
             return raw_payload.encode("utf-8", errors="replace")
     return b""
 

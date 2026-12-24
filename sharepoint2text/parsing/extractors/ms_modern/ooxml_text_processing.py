@@ -5,6 +5,7 @@ Consolidates common text extraction and XML element processing logic used
 across DOCX, PPTX, and other OOXML extractors, reducing code duplication.
 """
 
+import logging
 from typing import Callable
 
 from sharepoint2text.parsing import _defused_xml as ET
@@ -15,6 +16,8 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import (
     W_NS,
     W_T,
 )
+
+logger = logging.getLogger(__name__)
 
 # =============================================================================
 # Text extraction from elements
@@ -347,7 +350,11 @@ def parse_int_attribute(element: ET.Element | None, attr: str) -> int | None:
         return None
     try:
         return int(val)
-    except ValueError:
+    except ValueError as exc:
+        logger.warning(
+            "Ignoring invalid OOXML integer attribute",
+            extra={"error_type": type(exc).__name__},
+        )
         return None
 
 
@@ -369,7 +376,11 @@ def parse_float_attribute(element: ET.Element | None, attr: str) -> float | None
         return None
     try:
         return float(val)
-    except ValueError:
+    except ValueError as exc:
+        logger.warning(
+            "Ignoring invalid OOXML decimal attribute",
+            extra={"error_type": type(exc).__name__},
+        )
         return None
 
 
@@ -393,7 +404,11 @@ def twips_to_inches(twips_value: str | int | None) -> float | None:
     try:
         twips_int = int(twips_value) if isinstance(twips_value, str) else twips_value
         return twips_int / 1440  # 1440 twips per inch
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
+        logger.warning(
+            "Ignoring invalid OOXML twip measurement",
+            extra={"error_type": type(exc).__name__},
+        )
         return None
 
 
@@ -414,7 +429,10 @@ def half_points_to_points(half_points: str | int | None) -> float | None:
     try:
         hp = int(half_points) if isinstance(half_points, str) else half_points
         return hp / 2
-    except (ValueError, TypeError):
+    except (ValueError, TypeError) as exc:
+        logger.warning(
+            "Ignoring invalid OOXML font size", extra={"error_type": type(exc).__name__}
+        )
         return None
 
 
@@ -435,5 +453,9 @@ def emu_to_pixels(emu_value: int, emu_per_pixel: int = 9525) -> int | None:
         return None
     try:
         return int(emu_value / emu_per_pixel)
-    except (ValueError, ZeroDivisionError, TypeError):
+    except (ValueError, ZeroDivisionError, TypeError) as exc:
+        logger.warning(
+            "Ignoring invalid OOXML image measurement",
+            extra={"error_type": type(exc).__name__},
+        )
         return None

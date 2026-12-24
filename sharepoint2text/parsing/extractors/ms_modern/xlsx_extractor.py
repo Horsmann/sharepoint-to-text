@@ -298,8 +298,11 @@ def _extract_images_from_zip(
                             try:
                                 width = int(ext.get("cx", "0")) // EMU_PER_PIXEL
                                 height = int(ext.get("cy", "0")) // EMU_PER_PIXEL
-                            except ValueError:
-                                pass
+                            except ValueError as exc:
+                                logger.warning(
+                                    "Ignoring invalid XLSX image dimensions",
+                                    extra={"error_type": type(exc).__name__},
+                                )
 
                         # Get caption and description
                         caption, description = "", ""
@@ -353,7 +356,7 @@ def _extract_images_from_zip(
                         )
 
                     except (KeyError, ValueError, OSError) as e:
-                        logger.debug(
+                        logger.warning(
                             "Failed to extract image from drawing",
                             extra={"error_type": type(e).__name__},
                         )
@@ -362,7 +365,7 @@ def _extract_images_from_zip(
                 images_by_sheet[sheet_idx] = sheet_images
 
     except (zipfile.BadZipFile, KeyError, ValueError, OSError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to extract images from XLSX", extra={"error_type": type(e).__name__}
         )
     finally:

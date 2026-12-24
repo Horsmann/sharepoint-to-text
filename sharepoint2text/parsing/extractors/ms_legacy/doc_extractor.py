@@ -578,7 +578,11 @@ class _DocReader:
                     compression,
                     size_image,
                 ) = _DIB24.unpack_from(word_doc, i)
-            except struct.error:
+            except struct.error as exc:
+                logger.warning(
+                    "Skipping malformed DOC bitmap header",
+                    extra={"error_type": type(exc).__name__},
+                )
                 i += 1
                 continue
 
@@ -699,8 +703,11 @@ class _DocReader:
                                 )
                             )
                         break
-            except (struct.error, IndexError, ValueError):
-                pass
+            except (struct.error, IndexError, ValueError) as exc:
+                logger.warning(
+                    "Skipping malformed DOC image",
+                    extra={"error_type": type(exc).__name__},
+                )
 
             offset = start + 1
 
@@ -1167,7 +1174,7 @@ class _DocReader:
             UnicodeDecodeError,
             ValueError,
         ) as e:
-            logger.debug(
+            logger.warning(
                 "Failed to extract DOC metadata", extra={"error_type": type(e).__name__}
             )
             return DocumentMetadata()

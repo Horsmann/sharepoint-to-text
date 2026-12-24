@@ -374,7 +374,7 @@ def _extract_image(
                 },
             )
     except (KeyError, OSError, ValueError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to extract ODP image", extra={"error_type": type(e).__name__}
         )
         return ImageAsset(

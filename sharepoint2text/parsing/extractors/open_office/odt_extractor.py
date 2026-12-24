@@ -290,8 +290,11 @@ def _extract_paragraphs(
                 if level:
                     try:
                         outline_level = int(level)
-                    except ValueError:
-                        pass
+                    except ValueError as exc:
+                        logger.warning(
+                            "Ignoring invalid ODT heading level",
+                            extra={"error_type": type(exc).__name__},
+                        )
 
             paragraphs.append((text, outline_level, style_name))
 
@@ -332,7 +335,11 @@ def _bookmark_sections(body: ET.Element) -> dict[str, _Section]:
             notes = []
             try:
                 depth = int(block.get(_ATTR_TEXT_OUTLINE_LEVEL, "1"))
-            except ValueError:
+            except ValueError as exc:
+                logger.warning(
+                    "Using default ODT section depth",
+                    extra={"error_type": type(exc).__name__},
+                )
                 depth = 1
             for mark in block.iter():
                 if mark.tag in (_TEXT_BOOKMARK_TAG, _TEXT_BOOKMARK_START_TAG):
@@ -621,7 +628,7 @@ def _extract_images_from_context(
                         )
                     )
             except (KeyError, OSError, ValueError) as e:
-                logger.debug(
+                logger.warning(
                     "Failed to extract ODT image",
                     extra={"error_type": type(e).__name__},
                 )
@@ -683,7 +690,7 @@ def _extract_images_from_context(
                         )
                         processed_hrefs.add(href)
                 except (KeyError, OSError, ValueError) as e:
-                    logger.debug(
+                    logger.warning(
                         "Failed to extract ODT image",
                         extra={"error_type": type(e).__name__},
                     )

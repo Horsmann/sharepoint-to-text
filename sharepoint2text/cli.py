@@ -31,6 +31,8 @@ from sharepoint2text.parsing.router import (
 )
 
 logger = logging.getLogger(__name__)
+# Keep the default CLI diagnostic on stderr when no application handler exists.
+logger.addHandler(logging.NullHandler())
 
 _MIN_ZIP_BOMB_LIMIT_MULTIPLIER = 2
 _MAX_ZIP_BOMB_LIMIT_MULTIPLIER = 10
@@ -624,7 +626,11 @@ def _compute_output_path(
     # Get the relative path from the input folder
     try:
         relative_path = source_path.relative_to(input_folder)
-    except ValueError:
+    except ValueError as exc:
+        logger.warning(
+            "Using filename outside input directory",
+            extra={"error_type": type(exc).__name__},
+        )
         # If source_path is not relative to input_folder, use just the filename
         relative_path = Path(source_path.name)
 
@@ -978,6 +984,7 @@ def main(argv: Sequence[str] | None = None) -> int:
         TypeError,
         sharepoint2text.ExtractionError,
     ) as exc:
+        logger.error("CLI extraction failed", extra={"error_type": type(exc).__name__})
         print(f"sharepoint2text: {exc}", file=sys.stderr)
         return 1
 

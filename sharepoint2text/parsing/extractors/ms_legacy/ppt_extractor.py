@@ -151,7 +151,11 @@ def _iter_records(data: bytes, start: int = 0) -> Iterator[_PptBinaryRecord]:
     while offset <= data_len - min_size:
         try:
             ver_instance, rec_type, rec_len = _RECORD_HEADER.unpack_from(data, offset)
-        except struct.error:
+        except struct.error as exc:
+            logger.warning(
+                "Stopping at an invalid PPT record",
+                extra={"error_type": type(exc).__name__},
+            )
             break
 
         # Validate record length
@@ -185,7 +189,10 @@ def _decode_text(rec_type: int, data: bytes) -> str | None:
         if rec_type == RT_TEXT_BYTES_ATOM:
             return data.decode("latin-1")
         return data.decode("utf-16-le")  # TextCharsAtom and CString
-    except (UnicodeDecodeError, ValueError):
+    except (UnicodeDecodeError, ValueError) as exc:
+        logger.warning(
+            "Skipping undecodable PPT text", extra={"error_type": type(exc).__name__}
+        )
         return None
 
 
@@ -365,7 +372,7 @@ def _extract_metadata(ole: olefile.OleFileIO) -> DocumentMetadata:
                 result.properties[f"ppt.{dst}"] = int(val)
 
     except (OSError, AttributeError, TypeError, UnicodeDecodeError, ValueError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to extract PPT metadata", extra={"error_type": type(e).__name__}
         )
 
@@ -652,7 +659,7 @@ def _extract_images_from_pictures_stream(ole: olefile.OleFileIO) -> list[ImageAs
     try:
         data = ole.openstream("Pictures").read()
     except (OSError, IOError) as e:
-        logger.debug(
+        logger.warning(
             "Failed to read PPT Pictures stream", extra={"error_type": type(e).__name__}
         )
         return []

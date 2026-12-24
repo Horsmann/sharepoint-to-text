@@ -124,14 +124,25 @@ def _decode_content(part: Message) -> bytes:
     if encoding == "quoted-printable":
         try:
             return quopri.decodestring(payload_bytes)
-        except (TypeError, ValueError):
+        except (TypeError, ValueError) as exc:
+            logger.warning(
+                "Keeping encoded MHTML part",
+                extra={
+                    "error_type": type(exc).__name__,
+                    "transfer_encoding": "quoted-printable",
+                },
+            )
             return payload_bytes
     elif encoding == "base64":
         try:
             # Remove whitespace that may be present in base64 content
             clean = _RE_BASE64_WS.sub(b"", payload_bytes)
             return base64.b64decode(clean)
-        except (ValueError, TypeError):
+        except (ValueError, TypeError) as exc:
+            logger.warning(
+                "Keeping encoded MHTML part",
+                extra={"error_type": type(exc).__name__, "transfer_encoding": "base64"},
+            )
             return payload_bytes
     else:
         # 7bit, 8bit, binary, or unspecified
@@ -182,7 +193,7 @@ def _extract_from_mhtml(content: bytes) -> Optional[bytes]:
         if html_content:
             return html_content
     except (TypeError, ValueError) as e:
-        logger.debug(
+        logger.warning(
             "Standard MIME parsing failed", extra={"error_type": type(e).__name__}
         )
 
@@ -219,8 +230,14 @@ def _extract_from_mhtml(content: bytes) -> Optional[bytes]:
                             html_bytes = base64.b64decode(
                                 _RE_BASE64_WS.sub(b"", html_bytes)
                             )
-                        except (ValueError, TypeError):
-                            pass
+                        except (ValueError, TypeError) as exc:
+                            logger.warning(
+                                "Keeping encoded MHTML content",
+                                extra={
+                                    "error_type": type(exc).__name__,
+                                    "transfer_encoding": "base64",
+                                },
+                            )
 
                 return html_bytes
 
@@ -230,7 +247,7 @@ def _extract_from_mhtml(content: bytes) -> Optional[bytes]:
             return html_match.group(1)
 
     except (AttributeError, ValueError, TypeError) as e:
-        logger.debug(
+        logger.warning(
             "Fallback HTML extraction failed", extra={"error_type": type(e).__name__}
         )
 

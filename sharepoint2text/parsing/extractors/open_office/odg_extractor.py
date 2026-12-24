@@ -177,6 +177,10 @@ def _extract_images(ctx: ZipContext, drawing_root: ET.Element) -> list[ImageAsse
                     )
                 )
         except (KeyError, OSError, ValueError) as exc:
+            logger.warning(
+                "Keeping ODG image metadata without content",
+                extra={"error_type": type(exc).__name__},
+            )
             images.append(
                 ImageAsset(
                     number=image_counter,
