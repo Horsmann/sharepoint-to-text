@@ -649,9 +649,9 @@ sharepoint2text --file report.pdf --json --include-binary
 sharepoint2text --folder ./docs --suffixes .docx,.pdf --output ./extracted/
 ```
 
-Mirrored folder output writes one output file per input source. When an input
-such as `.mbox` yields multiple documents, they are kept together in that
-file.
+Choose an output directory outside the input folder. Mirrored output keeps
+messages from one mailbox together and numbers colliding filenames such as
+`report.txt` and `report.2.txt` in traversal order.
 
 See [doc/cli.md](doc/cli.md) for the complete option reference.
 

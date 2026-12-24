@@ -89,11 +89,11 @@ sharepoint2text --file presentation.pptx --json-unit
 sharepoint2text -f spreadsheet.xlsx -u
 ```
 
-This is also an array of complete version-2 envelopes, but each envelope
-contains exactly one item in `document.units`. Source and document metadata stay
-available in every item, making the output self-contained for streaming and
-indexing. Document-level images, tables, annotations, and attachments are
-retained in every envelope.
+Each version-2 envelope contains exactly one item in `document.units`.
+After decoding an envelope, `document.full_text` comes from that unit alone,
+even for formats that normally store the whole document's text separately.
+The unit retains its images, tables and annotations. Each envelope also
+keeps the source, document metadata, tables of contents and attachments.
 
 ### PDF tables
 
@@ -142,6 +142,18 @@ sharepoint2text --folder ./docs --json --output results.json
 sharepoint2text --folder /input/docs --output /output/extracted/
 ```
 
+With `--file`, choose an output file distinct from the input. With `--folder`,
+put both combined files and mirrored directories outside the input folder,
+even with `--no-recursive` or `--suffixes`. For example, use
+`--folder ./docs --output ./extracted`.
+
+The CLI checks symbolic links and hard links to input files. Recursive
+exports also reject destinations reachable through directory links in the
+input tree so that traversal cannot pick up the generated files. A conflict
+prints an error to stderr and exits with code 1. Mirrored files are checked
+individually, so earlier exports can remain if a later path conflicts.
+Existing output files unrelated to the inputs can still be replaced.
+
 For folder input:
 
 - an existing output directory produces one file per input;
@@ -149,8 +161,11 @@ For folder input:
 - an output path with an extension combines all results in one file.
 
 Per-file output uses `.txt` for plain text and `.json` for structured output.
-If one input yields multiple documents, such as an `.mbox` mailbox, all of its
-documents are written together rather than overwriting one another.
+When several sources map to the same output in one run, the CLI numbers
+later files in traversal order. For example, `report.md` and `report.txt`
+produce `report.txt` and `report.2.txt`. Check the paths printed to stderr
+to see which source produced each file. Traversal order can vary between runs.
+All messages from an `.mbox` mailbox stay together in one file.
 
 ## Attachments
 

@@ -6,11 +6,14 @@ import json
 import logging
 import os
 import sys
-from dataclasses import replace
+from contextlib import nullcontext
+from dataclasses import dataclass, replace
+from functools import cached_property
 from pathlib import Path
 from typing import Iterator, Sequence, TextIO
 
 import sharepoint2text
+from sharepoint2text._api import _iter_folder_files
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     _ZIP_BOMB_CHECKS_DISABLED,
     DEFAULT_ZIP_BOMB_LIMITS,
@@ -300,7 +303,9 @@ def _add_output_destination_argument(group: argparse._ArgumentGroup) -> None:
         help=(
             "Write to PATH instead of stdout. For folder input, a file path "
             "combines results; an existing directory or new extensionless path "
-            "receives one .txt or .json file per input and preserves subdirectories."
+            "receives one .txt or .json file per input and preserves subdirectories. "
+            "Choose a different file for --file and a destination outside the "
+            "input folder for --folder."
         ),
     )
 
@@ -508,7 +513,9 @@ def _document_for_unit(
     Returns:
         A shallow copy containing only ``unit`` in its unit collection.
     """
-    return replace(document, units=[unit])
+    properties = document.properties.copy()
+    properties.pop("document.full_text", None)
+    return replace(document, units=[unit], properties=properties)
 
 
 def _serialize_full_text(results: list[ExtractedDocument]) -> str:
@@ -623,7 +630,9 @@ def _compute_output_path(
     Returns:
         The computed output path within the output folder.
     """
-    # Get the relative path from the input folder
+    # Archive members may retain a relative path while disk files are absolute.
+    if not source_path.is_absolute():
+        source_path = source_path.resolve()
     try:
         relative_path = source_path.relative_to(input_folder)
     except ValueError as exc:
@@ -697,63 +706,123 @@ def _group_results_by_source(
         yield path, list(grouped_results)
 
 
+def _file_id(path: Path) -> tuple[int, int]:
+    """Identify a file across symbolic links, hard links and case aliases."""
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def _unused_output_path(output: Path, written: set[tuple[int, int]]) -> Path:
+    """Number later exports when an earlier write already occupies this file."""
+    candidate = output
+    number = 1
+    while candidate.is_file() and _file_id(candidate) in written:
+        number += 1
+        candidate = output.with_name(f"{output.stem}.{number}{output.suffix}")
+    return candidate
+
+
+@dataclass
+class _FolderOutputGuard:
+    """Protect the input folder and its files throughout one CLI run."""
+
+    folder: Path
+    recursive: bool
+
+    @cached_property
+    def resolved_folder(self) -> Path:
+        """Return the input root with symbolic links resolved."""
+        return self.folder.resolve()
+
+    @cached_property
+    def _linked_targets(self) -> set[Path]:
+        """Find reachable link targets, including paths created by this export."""
+        targets: set[Path] = set()
+        pending = [self.resolved_folder]
+        while pending:
+            try:
+                entries = os.scandir(pending.pop())
+            except (FileNotFoundError, PermissionError):
+                # Glob skips directories it cannot enumerate.
+                continue
+            with entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_symlink():
+                        target = Path(entry.path).resolve()
+                        if target in targets or target == self.resolved_folder:
+                            continue
+                        if self.recursive or not entry.is_dir():
+                            targets.add(target)
+                    if self.recursive and entry.is_dir():
+                        pending.append(Path(entry.path))
+        return targets
+
+    @cached_property
+    def _input_file_ids(self) -> set[tuple[int, int]]:
+        """Index file identities once, only when replacing an existing output."""
+        identities = set()
+        for path in _iter_folder_files(self.folder, recursive=self.recursive):
+            try:
+                identities.add(_file_id(path))
+            except FileNotFoundError:
+                # A dangling link or a vanished input has no file identity.
+                continue
+        return identities
+
+    def check(self, output: Path) -> None:
+        """Reject destinations inside the input tree or linked to an input file.
+
+        Args:
+            output: Requested destination or a computed mirrored path.
+
+        Raises:
+            ValueError: If writing here could replace an input.
+        """
+        # Check both the requested path and the target of any symbolic links.
+        target = output.resolve()
+        requested = Path(os.path.abspath(output))
+        if (
+            requested.is_relative_to(os.path.abspath(self.folder))
+            or target.is_relative_to(self.resolved_folder)
+            or target in self._linked_targets
+            or any(parent in self._linked_targets for parent in target.parents)
+        ):
+            raise ValueError(f"--output must be outside the input folder: {output}")
+        if output.is_file() and _file_id(output) in self._input_file_ids:
+            raise ValueError(f"--output refers to an input file: {output}")
+
+
 def _process_folder_to_folder(
     args: argparse.Namespace,
-    max_file_size_bytes: int,
-    input_folder: Path,
-    output_folder: Path,
-) -> int:
-    """Process folder extraction with per-file output.
-
-    Args:
-        args: CLI arguments.
-        max_file_size_bytes: Maximum file size limit.
-        input_folder: The input folder to extract from.
-        output_folder: The output folder to write to.
-
-    Returns:
-        Number of files successfully extracted.
-    """
+    results: Iterator[ExtractedDocument],
+    guard: _FolderOutputGuard,
+) -> None:
+    """Validate each mirrored destination before creating directories or files."""
     extension = _get_output_extension(args)
-    files_written = 0
-
-    # Parse suffixes if provided
-    suffixes: list[str] | None = None
-    extract_all_supported = True
-    if args.suffixes:
-        suffixes = _parse_suffixes(args.suffixes)
-        if not suffixes:
-            raise ValueError("--suffixes must contain at least one valid suffix")
-        extract_all_supported = False
-
-    results = sharepoint2text.read_many(
-        input_folder,
-        suffixes=suffixes,
-        extract_all_supported=extract_all_supported,
-        max_file_size=max_file_size_bytes,
-        ignore_images=args.no_images,
-        force_plain_text=args.force_plain_text,
-        include_attachments=not args.no_attachments,
-        extract_annotations=args.extract_annotations,
-        recursive=not args.no_recursive,
-        zip_bomb_limits=_build_zip_bomb_limits(args.zip_bomb_limit_multiplier),
-    )
+    written: set[tuple[int, int]] = set()
     for source_path, source_results in _group_results_by_source(results):
-        # Compute output path
-        output_path = _compute_output_path(
-            source_path, input_folder, output_folder, extension
+        preferred = _compute_output_path(
+            source_path, guard.resolved_folder, args.output, extension
         )
-
-        # Write every document yielded from the current source together.
+        output_path = _unused_output_path(preferred, written)
+        guard.check(output_path)
         _write_results_to_file(source_results, output_path, args)
-        files_written += 1
+        written.add(_file_id(output_path))
         print(f"Extracted: {source_path} -> {output_path}", file=sys.stderr)
 
+    files_written = len(written)
+    if not files_written:
+        raise RuntimeError(f"No extraction results for folder: {args.folder}")
     logger.debug(
         "Finished folder output",
         extra={"output_destination": "folder", "files_written": files_written},
     )
-    return files_written
+    print(
+        f"Successfully extracted {files_written} file(s) to {args.output}",
+        file=sys.stderr,
+    )
 
 
 def _parse_suffixes(suffixes_str: str) -> list[str]:
@@ -831,6 +900,55 @@ def _get_folder_results(
     )
 
 
+def _write_stream(
+    results: Iterator[ExtractedDocument], output: TextIO, args: argparse.Namespace
+) -> None:
+    """Stream plain text or JSON to the selected destination."""
+    if args.json or args.json_unit:
+        serialize = (
+            _iter_serialized_unit_results
+            if args.json_unit
+            else _iter_serialized_results
+        )
+        _write_json_array(
+            serialize(results, include_binary=args.include_binary), output
+        )
+    else:
+        _write_full_text(results, output)
+
+
+def _run_extraction(args: argparse.Namespace, max_file_size_bytes: int) -> None:
+    """Validate output paths before writing and wait for input before truncation."""
+    output: Path | None = args.output
+    if args.folder:
+        results = _get_folder_results(args, max_file_size_bytes)
+        if output is not None:
+            guard = _FolderOutputGuard(args.folder, recursive=not args.no_recursive)
+            guard.check(output)
+            if output.is_dir() or (not output.exists() and not output.suffix):
+                _process_folder_to_folder(args, results, guard)
+                return
+    else:
+        results = _get_file_results(args, max_file_size_bytes)
+        if output is not None and output.exists() and output.samefile(args.file):
+            raise ValueError(f"--output must differ from the input file: {output}")
+
+    first_result = next(results, None)
+    if first_result is None:
+        source = f"folder: {args.folder}" if args.folder else str(args.file)
+        raise RuntimeError(f"No extraction results for {source}")
+
+    destination = (
+        output.open("w", encoding="utf-8") if output else nullcontext(sys.stdout)
+    )
+    with destination as stream:
+        _write_stream(itertools.chain([first_result], results), stream, args)
+    logger.debug(
+        "Finished writing extraction results",
+        extra={"output_destination": "file" if output else "stdout"},
+    )
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a process-style exit code.
 
@@ -885,94 +1003,7 @@ def main(argv: Sequence[str] | None = None) -> int:
             },
         )
 
-        # Check for folder-to-folder output mode
-        if args.folder and args.output and args.output.is_dir():
-            # Folder extraction with folder output: write each file separately
-            files_written = _process_folder_to_folder(
-                args, max_file_size_bytes, args.folder, args.output
-            )
-            if files_written == 0:
-                raise RuntimeError(f"No extraction results for folder: {args.folder}")
-            print(
-                f"Successfully extracted {files_written} file(s) to {args.output}",
-                file=sys.stderr,
-            )
-            return 0
-
-        # Standard mode: single output stream (stdout, file, or combined folder output)
-        output_stream: TextIO = sys.stdout
-        output_file: TextIO | None = None
-        if args.output:
-            # If output path doesn't exist and we're in folder mode,
-            # check if user wants folder output (path ends with separator or has no extension)
-            if args.folder and not args.output.exists():
-                # Heuristic: if path has no extension or ends with separator, treat as folder
-                if (
-                    not args.output.suffix
-                    or str(args.output).endswith(os.sep)
-                    or str(args.output).endswith("/")
-                ):
-                    # Create as folder and use folder-to-folder mode
-                    args.output.mkdir(parents=True, exist_ok=True)
-                    files_written = _process_folder_to_folder(
-                        args, max_file_size_bytes, args.folder, args.output
-                    )
-                    if files_written == 0:
-                        raise RuntimeError(
-                            f"No extraction results for folder: {args.folder}"
-                        )
-                    print(
-                        f"Successfully extracted {files_written} file(s) to {args.output}",
-                        file=sys.stderr,
-                    )
-                    return 0
-
-            # Otherwise treat as file output
-            output_file = open(args.output, "w", encoding="utf-8")
-            output_stream = output_file
-
-        try:
-            # Get extraction results based on input type (file or folder)
-            if args.folder:
-                results = _get_folder_results(args, max_file_size_bytes)
-            else:
-                results = _get_file_results(args, max_file_size_bytes)
-
-            first_result = next(results, None)
-            if first_result is None:
-                if args.folder:
-                    raise RuntimeError(
-                        f"No extraction results for folder: {args.folder}"
-                    )
-                raise RuntimeError(f"No extraction results for {args.file}")
-            results = itertools.chain([first_result], results)
-
-            if args.json or args.json_unit:
-                include_binary = bool(args.include_binary)
-                payload_items = (
-                    _iter_serialized_unit_results(
-                        results,
-                        include_binary=include_binary,
-                    )
-                    if args.json_unit
-                    else _iter_serialized_results(
-                        results,
-                        include_binary=include_binary,
-                    )
-                )
-                _write_json_array(payload_items, output_stream)
-            else:
-                _write_full_text(results, output_stream)
-        finally:
-            if output_file is not None:
-                output_file.close()
-
-        logger.debug(
-            "Finished writing extraction results",
-            extra={
-                "output_destination": "file" if output_file is not None else "stdout"
-            },
-        )
+        _run_extraction(args, max_file_size_bytes)
         return 0
     except (
         FileNotFoundError,

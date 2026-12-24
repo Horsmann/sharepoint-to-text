@@ -497,6 +497,35 @@ def test_read_mhtml_preserves_v12_heading_records() -> None:
     )
 
 
+def test_single_column_values_are_not_split_on_repeated_characters() -> None:
+    """Keep letters, spaces and punctuation inside CSV and TSV values."""
+    for path in ("names.csv", "names.tsv"):
+        for data, expected in (
+            (b"Name\nJane\nDave\n", [["Name"], ["Jane"], ["Dave"]]),
+            (
+                b"First Name\nJohn Doe\nMary Smith\n",
+                [["First Name"], ["John Doe"], ["Mary Smith"]],
+            ),
+            (b"08:00\n09:00\n", [["08:00"], ["09:00"]]),
+        ):
+            with tc.subTest(path=path, data=data):
+                (document,) = read_csv(io.BytesIO(data), path)
+                tc.assertEqual(data.decode("ascii"), document.units[0].text)
+                tc.assertEqual(expected, document.units[0].tables[0].rows)
+
+
+def test_csv_detects_common_separators_and_respects_quotes() -> None:
+    """Keep quoted delimiter characters inside cells for all supported dialects."""
+    for separator in [",", ";", "\t", "|"]:
+        with tc.subTest(separator=separator):
+            data = f'Name{separator}Value\n"A{separator}B"{separator}42\n'
+            (document,) = read_csv(io.BytesIO(data.encode("ascii")), "data.csv")
+            tc.assertEqual(
+                [["Name", "Value"], [f"A{separator}B", "42"]],
+                document.units[0].tables[0].rows,
+            )
+
+
 def test_read_csv_2() -> None:
     path = "sharepoint2text/tests/resources/plain_text/plain.csv"
     results = list(read_csv(file_like=_read_file_to_file_like(path=path), path=path))

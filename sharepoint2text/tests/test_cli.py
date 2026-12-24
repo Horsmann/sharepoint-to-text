@@ -185,6 +185,51 @@ def test_cli_json_unit_emits_one_v2_envelope_per_unit(capsys: Any) -> None:
     assert all(_body(item)["source"]["filename"] == "plain.txt" for item in payload)
 
 
+def test_json_unit_drops_parent_text_without_mutating_document() -> None:
+    """Keep only the selected unit's text while preserving other properties."""
+    document = ExtractedDocument(
+        format="docx",
+        units=[
+            ContentUnit(number=1, kind="section", text="First"),
+            ContentUnit(number=2, kind="section", text=""),
+        ],
+        properties={"document.full_text": "Whole book", "docx.paragraph_count": 1},
+    )
+
+    payload = _serialize_unit_results([document], include_binary=False)
+
+    tc.assertEqual(2, len(payload))
+    first = sharepoint2text.document_from_dict(payload[0])
+    tc.assertEqual("First", first.full_text)
+    tc.assertEqual({"docx.paragraph_count": 1}, first.properties)
+    second = sharepoint2text.document_from_dict(payload[1])
+    tc.assertEqual("", second.full_text)
+    tc.assertEqual({"docx.paragraph_count": 1}, second.properties)
+    tc.assertEqual("Whole book", document.full_text)
+    tc.assertEqual(2, len(document.units))
+
+
+def test_cli_json_unit_round_trips_individual_sections(
+    capsys: pytest.CaptureFixture[str],
+) -> None:
+    """Decode the streamed DOCX envelopes as independent sections."""
+    path = "sharepoint2text/tests/resources/modern_ms/word_structure.docx"
+    status = main(["--file", path, "--json-unit"])
+    payload = json.loads(capsys.readouterr().out)
+
+    tc.assertEqual(0, status)
+    tc.assertEqual(
+        [
+            "blabla",
+            "This is chapter 1",
+            "A subsection",
+            "This is chapter 2",
+            "This is chapter 3",
+        ],
+        [sharepoint2text.document_from_dict(item).full_text for item in payload],
+    )
+
+
 def test_json_unit_preserves_document_level_content() -> None:
     """Verify every self-contained unit envelope retains parent-level records."""
     document = ExtractedDocument(
