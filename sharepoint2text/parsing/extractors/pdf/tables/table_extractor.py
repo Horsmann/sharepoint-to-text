@@ -26,6 +26,7 @@ Grid = tuple[list[float], list[float]]
 Levels = list[tuple[float, set[float]]]
 Cells = list[list[list[Fragment]]]
 MIN_ALIGNED_ROWS = 3
+MIN_HEADER_TIERS = 3  # Two-level headings use the simpler group-label pass.
 MIN_TABLE_GAP = 60  # Points between separate ruled tables with shared margins.
 ALIGNMENT_TOLERANCE = 3
 BASELINE_TOLERANCE = 2
@@ -245,13 +246,14 @@ def _sections(
 ) -> Iterator[Levels]:
     ys = [y for y, _ in levels]
     # Split separate tables sharing page margins across a large blank gap.
-    limit = max(MIN_TABLE_GAP, median(b - a for a, b in pairwise(ys)) * 3)
+    limit = median(b - a for a, b in pairwise(ys)) * 3
     breaks = (
         [0]
         + [
             i
             for i, (a, b) in enumerate(pairwise(ys), 1)
             if b - a > limit
+            and (b - a > MIN_TABLE_GAP or len(levels[i - 1][1]) != len(levels[i][1]))
             and not any(_group_rules(horizontal, left, right, a, b))
             and not any(
                 v.start <= a + SNAP
@@ -520,13 +522,15 @@ def _decoration(
     block: list[Row], horizontal: list[Rule], size: float, count: int, cut: float
 ) -> bool:
     y, _, anchor = block[0]
-    # Justified prose fills both wide columns almost to their shared gutter.
+    # Justified prose fills most columns, even beside a short paragraph ending.
     if (
-        len(anchor) == 2
-        and sum(
-            len(fields) == 2
-            and min(end - start for start, end in fields) > PROSE_COLUMN_WIDTH * size
-            and fields[1][0] - fields[0][1] < PROSE_GUTTER * size
+        sum(
+            sum(end - start > PROSE_COLUMN_WIDTH * size for start, end in fields)
+            > len(anchor) / 2
+            and any(
+                second[0] - first[1] < PROSE_GUTTER * size
+                for first, second in pairwise(fields)
+            )
             for _, _, fields in block
         )
         >= len(block) / 2
@@ -714,6 +718,11 @@ def _has_header(
         or (ruled and not numbers(rows[0]))
         or (
             ruled
+            and not rows[0][0]
+            and all(re.fullmatch(r"(?:19|20)\d{2}", label) for label in rows[0][1:])
+        )
+        or (
+            ruled
             and any(len(list(_lines(cell))) > 1 for cell in grid[0])
             and numbers(rows[0]) > 0
         )
@@ -798,12 +807,110 @@ def _detail_rows(band: list[list[Fragment]]) -> Cells:
     return rows
 
 
+def _header_tiers(
+    cells: list[list[Fragment]],
+    xs: list[float],
+    bottom: float,
+    top: float,
+    horizontal: list[Rule],
+) -> list[list[CellValue]]:
+    """Use partial borders to preserve three or more nested header levels."""
+    borders = [
+        rule
+        for rule in horizontal
+        if bottom + SNAP < rule.axis < top - SNAP
+        and xs[0] - SNAP <= rule.start < rule.end <= xs[-1] + SNAP
+    ]
+    levels = list(_clusters(borders, lambda rule: rule.axis))
+    if (
+        len(levels) + 1 < MIN_HEADER_TIERS
+        or (len(levels) + 1) * len(cells) > MAX_GRID_CELLS
+    ):
+        return []
+    edges = [bottom, *(level[0].axis for level in levels), top]
+    grid = _split_header(cells, xs, levels)
+    if not all(any(row) for row in grid):
+        return []
+    _merge_section_labels(grid, xs, edges, horizontal)
+    return [[_cell_text(cell) for cell in row] for row in grid]
+
+
+def _split_header(
+    cells: list[list[Fragment]], xs: list[float], levels: list[list[Rule]]
+) -> Cells:
+    """Assign each fragment to the closest border above its column."""
+    grid: Cells = [[[] for _ in cells] for _ in range(len(levels) + 1)]
+    for column, cell in enumerate(cells):
+        center = (xs[column] + xs[column + 1]) / 2
+        # A vertically merged label belongs to its highest row.
+        ceilings = [
+            (index, level[0].axis)
+            for index, level in enumerate(levels, 1)
+            if any(rule.start < center < rule.end for rule in level)
+        ]
+        for part in cell:
+            ceiling = next(
+                (index for index, axis in ceilings if part.y < axis), len(grid)
+            )
+            grid[-ceiling][column].append(part)
+    return grid
+
+
+def _merge_section_labels(
+    grid: Cells, xs: list[float], ys: list[float], horizontal: list[Rule]
+) -> None:
+    """Reunite a continuous section label enclosed by matching wide rules."""
+    centers = [(left + right) / 2 for left, right in pairwise(xs)]
+    borders: dict[int, set[tuple[int, int]]] = defaultdict(set)
+    for rule in horizontal:
+        start, end = bisect_right(centers, rule.start), bisect_right(centers, rule.end)
+        if end - start < 2:
+            continue
+        index = bisect_right(ys, rule.axis + SNAP) - 1
+        if index >= 0 and abs(ys[index] - rule.axis) <= SNAP:
+            borders[index].add((start, end))
+    for index, row in enumerate(reversed(grid)):
+        for start, end in sorted(
+            borders.get(index, set()) & borders.get(index + 1, set())
+        ):
+            cells = row[start:end]
+            if sum(map(bool, cells)) < 2:
+                continue
+            parts = [part for cell in cells for part in cell]
+            lines = list(_spaced_rows(parts))
+            if (
+                len(lines) == 1
+                and len(lines[0][2]) == 1
+                and not any(part.direction for part in parts)
+            ):
+                row[start:end] = [parts, *[[] for _ in cells[1:]]]
+
+
+def _prepare_ruled_grid(
+    grid: Cells, xs: list[float], ys: list[float], horizontal: list[Rule]
+) -> list[list[CellValue]]:
+    """Resolve spanning labels and omit empty decorative strips before reading rows."""
+    tiers = _header_tiers(grid[0], xs, ys[-2], ys[-1], horizontal)
+    groups = [] if tiers else _group_labels(grid, xs, ys, horizontal)
+    _merge_section_labels(grid, xs, ys, horizontal)
+    # A thin, empty strip under the column headings can be a double border.
+    if len(grid) > 2 and not any(grid[1]):
+        height = median(upper - lower for lower, upper in pairwise(ys))
+        if ys[-2] - ys[-3] < height / 2:
+            grid.pop(1)
+    if groups:
+        grid[1:] = [row for band in grid[1:] for row in _detail_rows(band)]
+        return [groups]
+    return tiers
+
+
 def _make_table(
     parts: list[Fragment],
     xs: list[float],
     ys: list[float],
     horizontal: list[Rule] | None = None,
 ) -> Table | None:
+    """Read a bounded candidate grid and reject sparsely populated results."""
     if (len(xs) - 1) * (len(ys) - 1) > MAX_GRID_CELLS:
         return None
     grid = _assign_cells(parts, xs, ys)
@@ -812,18 +919,17 @@ def _make_table(
     if len(grid) < 2:
         return None
     ruled = horizontal is not None
-    groups = _group_labels(grid, xs, ys, horizontal) if horizontal else []
-    if groups:
-        grid[1:] = [row for band in grid[1:] for row in _detail_rows(band)]
-        if len(grid) * len(grid[0]) > MAX_GRID_CELLS:
-            return None
+    headers = _prepare_ruled_grid(grid, xs, ys, horizontal) if horizontal else []
+    added_rows = len(headers) - 1 if len(headers) > 1 else len(headers)
+    if (len(grid) + added_rows) * len(grid[0]) > MAX_GRID_CELLS:
+        return None
     rows = [[_cell_text(cell) for cell in row] for row in grid]
     populated = sum(sum(bool(v) for v in row) >= 2 for row in rows)
     if populated < max(2, original_height * 0.5):
         return None
     if not ruled and _numbered_list(rows):
         return None
-    title = _title(grid, rows) if ruled else None
+    title = _title(grid, rows) if ruled and not headers else None
     if title:
         rows.pop(0)
         grid.pop(0)
@@ -831,8 +937,10 @@ def _make_table(
     body_size = median(p.size for p in body)
     values = _values(rows, _has_header(grid, rows, ruled, body, body_size))
     subtitle, caption = _headings(parts, (xs[0], ys[0], xs[-1], ys[-1]), body_size)
-    if groups:
-        values.insert(0, groups)
+    if len(headers) == 1:
+        values.insert(0, headers[0])
+    elif headers:
+        values[:1] = headers
     return Table(rows=values, name=title or subtitle, caption=caption)
 
 

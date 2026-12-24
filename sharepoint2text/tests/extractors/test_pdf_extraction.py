@@ -1597,6 +1597,101 @@ def test_pdf_table_extraction_4() -> None:
     tc.assertEqual([table, ablation], list(pdf.iter_tables()))
 
 
+def test_pdf_table_extraction_5() -> None:
+    """Verify all migration and national accounts tables in the Datenreport."""
+    path = "sharepoint2text/tests/resources/pdf/tables/datenreport-2021.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(2, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    population = pdf.units[0].tables[0]
+    tc.assertIsNone(population.name)
+    tc.assertEqual("u Tab 1 Bevölkerung nach Migrationsstatus 2019", population.caption)
+    tc.assertEqual((16, 7), population.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Mit Migrationshintergrund", "", "", "", "", "Ohne Migrationshintergrund"],
+        ["", "insgesamt", "Ausländer/-innen", "", "Deutsche", "", ""],
+        ["", "", "mit eigener", "ohne eigene", "mit eigener", "ohne eigene", ""],
+        ["", "", "Migrationserfahrung", "", "", "", ""],
+        ["Anzahl in 1 000", "21 246", "8 556", "1 564", "5 125", "6 000", "60 603"],
+        ["Anteil an der Gesamtbevölkerung in %", "26,0", "10,5", "1,9", "6,3", "7,3", "74,0"],
+        ["Durchschnittsalter in Jahren", "35,6", "40,6", "23,6", "50,7", "18,7", "47,3"],
+        ["Mittlere Aufenthaltsdauer in Jahren", "19,8", "16,0", "X", "29,5", "X", "X"],
+        ["Durchschnittliche Haushaltsgröße in Personen", "3,2", "3,0", "3,6", "2,7", "3,7", "2,5"],
+        ["Anteile der … in %", None, None, None, None, None, None],
+        ["Frauen", "48,9", "47,5", "45,5", "52,4", "48,8", "51,1"],
+        ["unter 15-Jährigen", "20,8", "9,2", "36,2", "1,9", "49,6", "11,2"],
+        ["über 65-Jährigen", "9,7", "10,6", "1,7", "21,1", "1,0", "24,9"],
+        ["Ledigen", "48,2", "34,9", "71,2", "19,3", "85,7", "39,5"],
+        ["Verheirateten", "42,9", "54,6", "24,4", "65,0", "12,2", "45,5"],
+        ["in einer Familie Lebenden (als Eltern oder Kinder)", "63,3", "53,6", "80,4", "47,7", "85,9", "43,1"],
+    ], population.rows)
+    # fmt: on
+
+    tc.assertEqual(2, len(pdf.units[1].tables))
+    sectors = pdf.units[1].tables[0]
+    tc.assertIsNone(sectors.name)
+    tc.assertEqual(
+        "u Tab 1 Ergebnisse der Entstehungsrechnung nach Wirtschaftsbereichen 2019",
+        sectors.caption,
+    )
+    tc.assertEqual((27, 4), sectors.dimensions)
+    # fmt: off
+    tc.assertEqual([
+        ["", "Produktionswert", "Vorleistungen", "Bruttowertschöpfung"],
+        [None, "in jeweiligen Preisen, in Milliarden Euro", None, None],
+        ["Land- und Forstwirtschaft, Fischerei", "60,4", "35,5", "24,9"],
+        ["Produzierendes Gewerbe ohne Baugewerbe", "2 163,0", "1 408,8", "754,2"],
+        ["\uf039 Verarbeitendes Gewerbe", "1 932,0", "1 272,8", "659,2"],
+        ["Baugewerbe", "368,5", "201,7", "166,8"],
+        ["Handel, Verkehr, Gastgewerbe", "1 021,3", "520,5", "500,8"],
+        ["Information und Kommunikation", "308,2", "155,0", "153,2"],
+        ["Finanz- und Versicherungsdienstleister", "267,2", "150,3", "116,9"],
+        ["Grundstücks- und Wohnungswesen", "440,8", "113,5", "327,2"],
+        ["Unternehmensdienstleister", "643,9", "282,6", "361,3"],
+        ["Öffentliche Dienstleister, Erziehung, Gesundheit", "856,3", "274,7", "581,6"],
+        ["Sonstige Dienstleister", "175,4", "56,1", "119,2"],
+        ["Alle Wirtschaftsbereiche", "6 304,8", "3 198,7", "3 106,2"],
+        ["preisbereinigt, verkettet, Veränderung zum Vorjahr in %", None, None, None],
+        ["Land- und Forstwirtschaft, Fischerei", "4,1", "4,3", "3,7"],
+        ["Produzierendes Gewerbe ohne Baugewerbe", "– 4,2", "– 4,5", "– 3,6"],
+        ["\uf039 Verarbeitendes Gewerbe", "– 4,1", "– 4,5", "– 3,5"],
+        ["Baugewerbe", "3,4", "3,3", "3,5"],
+        ["Handel, Verkehr, Gastgewerbe", "1,8", "1,5", "2,1"],
+        ["Information und Kommunikation", "2,8", "1,9", "3,8"],
+        ["Finanz- und Versicherungsdienstleister", "1,3", "0,7", "2,0"],
+        ["Grundstücks- und Wohnungswesen", "0,7", "– 0,4", "1,0"],
+        ["Unternehmensdienstleister", "0,8", "0,7", "0,9"],
+        ["Öffentliche Dienstleister, Erziehung, Gesundheit", "2,1", "2,9", "1,6"],
+        ["Sonstige Dienstleister", "1,0", "0,8", "1,1"],
+        ["Alle Wirtschaftsbereiche", "– 0,4", "– 1,2", "0,4"],
+    ], sectors.rows)
+    # fmt: on
+
+    gdp = pdf.units[1].tables[1]
+    tc.assertIsNone(gdp.name)
+    tc.assertEqual(
+        "u Tab 2 Ableitung des Bruttoinlandsprodukts, in jeweiligen Preisen — in Milliarden Euro",
+        gdp.caption,
+    )
+    tc.assertEqual((7, 5), gdp.dimensions)
+    tc.assertEqual(
+        [
+            ["", "2016", "2017", "2018", "2019"],
+            ["Produktionswert", "5 744,5", "6 015,1", "6 227,9", "6 304,8"],
+            ["– Vorleistungen", "2 922,0", "3 078,4", "3 203,4", "3 198,7"],
+            ["= Bruttowertschöpfung", "2 822,4", "2 936,7", "3 024,4", "3 106,2"],
+            ["+ Gütersteuern", "319,1", "330,0", "339,6", "350,9"],
+            ["– Gütersubventionen", "6,8", "6,8", "7,6", "8,0"],
+            ["= Bruttoinlandsprodukt", "3 134,7", "3 259,9", "3 356,4", "3 449,1"],
+        ],
+        gdp.rows,
+    )
+    tc.assertEqual([population, sectors, gdp], list(pdf.iter_tables()))
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()

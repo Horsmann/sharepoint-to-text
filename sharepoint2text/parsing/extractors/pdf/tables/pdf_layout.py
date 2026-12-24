@@ -298,10 +298,40 @@ class _Path:
         self.point = self.origin = None
 
 
+# Helvetica Neue subsets can retain original glyph IDs with a partial ToUnicode
+# map. Check distinguishing glyph widths before filling in missing entries.
+def _complete_helvetica_map(font: Font) -> None:
+    """Recover unmapped glyphs in known Identity-H Helvetica Neue encodings."""
+    face = font.name.split("+")[-1]
+    widths = font.character_widths
+    if (
+        face == "HelveticaNeue-Medium"
+        and font.character_map.get(chr(36)) == "A"
+        and widths.get(chr(58)) == 944
+    ):
+        # Printable ASCII starts at glyph 3 in this encoding.
+        mapping = {index: chr(index + 29) for index in range(3, 98)}
+        mapping.update({195: "ä", 242: "–"})
+    elif (
+        face == "HelveticaNeue-Light"
+        and widths.get(chr(107)) == 741
+        and widths.get(chr(1116)) == 500
+    ):
+        # This version places lowercase a at glyph 72.
+        mapping = {index: chr(index + 25) for index in range(40, 98)}
+        mapping.update({3: " ", 19: ",", 107: "Ö", 1116: "ff"})
+    else:
+        return
+    for code, text in mapping.items():
+        font.character_map.setdefault(chr(code), text)
+
+
 def _layout_font(resource: DictionaryObject) -> Font:
     """Prefer explicit symbol glyphs when a subset retains a stale Unicode map."""
     font = Font.from_font_resource(resource)
     encoding = resource.get("/Encoding")
+    if encoding == "/Identity-H":
+        _complete_helvetica_map(font)
     if not isinstance(encoding, DictionaryObject) or font.sub_type != "Type1":
         return font
     code = 0
