@@ -1,6 +1,8 @@
 """Read text fragments and painted rules in PDF user space (origin at bottom left)."""
 
 import re
+import unicodedata
+from bisect import bisect_left
 from collections.abc import Iterator
 from dataclasses import dataclass, field, replace
 from math import hypot
@@ -9,7 +11,7 @@ from typing import Any, NamedTuple, cast
 from pypdf import PageObject
 from pypdf._page import _get_font_resources
 from pypdf._text_extraction import mult
-from pypdf.generic import ContentStream, DictionaryObject
+from pypdf.generic import ContentStream, DictionaryObject, create_string_object
 from pypdf.generic._font import Font
 
 IDENTITY = [1.0, 0.0, 0.0, 1.0, 0.0, 0.0]
@@ -158,6 +160,41 @@ def _runs(font: Font, item: bytes, state: _State) -> Iterator[tuple[str, float]]
         yield ("" if mask[start] == " " else "".join(chars[start:end])), advance
 
 
+def _is_symbol(text: str) -> bool:
+    """Include the full Dingbats block, including its punctuation and circled digits."""
+    return len(text) == 1 and (
+        "\u2700" <= text <= "\u27bf" or unicodedata.category(text).startswith("S")
+    )
+
+
+@dataclass
+class _TaggedSymbol:
+    """Collect all painted strokes in one ActualText span."""
+
+    text: str
+    points: list[Point] = field(default_factory=list)
+
+
+def _actual_symbol(value: object) -> _TaggedSymbol | None:
+    """Decode a marked-content replacement string from the byte-mode stream."""
+    if isinstance(value, bytes):
+        value = create_string_object(value)
+    return (
+        _TaggedSymbol(value) if isinstance(value, str) and _is_symbol(value) else None
+    )
+
+
+def _symbol_fragment(points: list[Point], text: str) -> Fragment | None:
+    """Position a symbol using its painted bounds."""
+    if not points:
+        return None
+    xs, ys = zip(*points)
+    width, height = max(xs) - min(xs), max(ys) - min(ys)
+    if width and height:
+        return Fragment(min(xs), min(ys), width, height, text, 0)
+    return None
+
+
 @dataclass
 class _Path:
     """Collect edges until the path is painted or discarded as a clip."""
@@ -171,10 +208,23 @@ class _Path:
     curves: list[Point] = field(default_factory=list)
     marks: list[Fragment] = field(default_factory=list)
 
-    def _checkmark(self) -> None:
-        """Recognize a closed tick by its low left elbow and high right tip."""
+    tagged_points: list[Point] = field(default_factory=list)
+
+    def _outline_symbol(self) -> None:
+        """Infer a symbol only for recognizable outlines without a character mapping."""
         if not self.origin or self.point != self.origin or len(self.curves) < 4:
             return
+        if len(self.curves) == 4:
+            dot = _symbol_fragment(self.curves, "●")
+            if dot and abs(dot.width - dot.size) <= AXIS_TOLERANCE:
+                center = (dot.x + dot.width / 2, dot.y + dot.size / 2)
+                if all(
+                    abs(hypot(x - center[0], y - center[1]) - dot.width / 2)
+                    <= AXIS_TOLERANCE
+                    for x, y in self.curves
+                ):
+                    self.marks.append(dot)
+                    return
         left, start = self.origin
         right, top = max(self.curves, key=lambda point: point[1])
         elbow, bottom = min(self.curves, key=lambda point: point[1])
@@ -199,10 +249,17 @@ class _Path:
         elif abs(x - u) < AXIS_TOLERANCE and abs(y - v) > MIN_RULE_LENGTH:
             self.pending.append((self.vertical, Rule(x, min(y, v), max(y, v))))
 
-    def _draw(self, op: bytes, args: list[Any], state: _State) -> None:
+    def _draw(
+        self, op: bytes, args: list[Any], state: _State, symbol: _TaggedSymbol | None
+    ) -> None:
         if op == b"re":
             x, y, width, height = args
+            self.curves.clear()
             self.point = self.origin = state._transform(x, y)
+            if symbol:
+                self.tagged_points.extend(
+                    [self.origin, state._transform(x + width, y + height)]
+                )
             self._edge(state._transform(x + width, y))
             self._edge(state._transform(x + width, y + height))
             self._edge(state._transform(x, y + height))
@@ -218,16 +275,26 @@ class _Path:
         elif op == b"h":
             self._edge(self.origin)
         elif op in (b"n", b"S", b"s", b"f", b"F", b"f*", b"b", b"b*", b"B", b"B*"):
-            if op != b"n":
+            self._paint(op, symbol)
+        if symbol and self.point is not None and op in (b"m", b"l", b"c", b"v", b"y"):
+            self.tagged_points.append(self.point)
+
+    def _paint(self, op: bytes, symbol: _TaggedSymbol | None) -> None:
+        """Prefer the PDF's character label over inferred geometry."""
+        if op != b"n":
+            if symbol:
+                symbol.points.extend(self.tagged_points)
+            else:
                 if op in (b"s", b"b", b"b*"):
                     self._edge(self.origin)
                 for target, rule in self.pending:
                     target.append(rule)
-            if op in (b"f", b"f*") and self.curves:
-                self._checkmark()
-            self.curves.clear()
-            self.pending.clear()
-            self.point = self.origin = None
+                if op in (b"f", b"F", b"f*") and self.curves:
+                    self._outline_symbol()
+        self.tagged_points.clear()
+        self.curves.clear()
+        self.pending.clear()
+        self.point = self.origin = None
 
 
 def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
@@ -257,23 +324,52 @@ def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule
     return _interpret(stream, fonts)
 
 
+def _aligned_marks(parts: list[Fragment], marks: list[Fragment]) -> Iterator[Fragment]:
+    """Exclude decorative artwork outside columns with rotated headings."""
+    columns = sorted(part.x for part in parts if part.direction == 1)
+    for mark in marks:
+        index = bisect_left(columns, mark.x - AXIS_TOLERANCE)
+        if (
+            index < len(columns)
+            and columns[index] <= mark.x + mark.width + AXIS_TOLERANCE
+        ):
+            yield mark
+
+
+@dataclass
+class _Content:
+    """Track nested marked content, including pagination and symbol labels."""
+
+    pagination: bool = False
+    symbol: _TaggedSymbol | None = None
+
+    def _nested(self, args: list[Any]) -> "_Content":
+        props = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
+        pagination = (
+            self.pagination
+            or props.get("/Type") == "/Pagination"
+            or props.get("/Subtype") in ("/Header", "/Footer")
+        )
+        symbol = _actual_symbol(props.get("/ActualText")) or self.symbol
+        return _Content(pagination, None if pagination else symbol)
+
+
 def _interpret(
     stream: ContentStream, fonts: dict[str, Font]
 ) -> tuple[list[Fragment], list[Rule], list[Rule]]:
     fragments: list[Fragment] = []
     stack: list[_State] = []
-    pagination: list[bool] = []
+    content = [_Content()]
     state, cursor, path = _State(), _Cursor(), _Path()
     for operands, op in stream.operations:
         args = cast(list[Any], operands)
         if op in (b"BDC", b"BMC"):
-            props = args[1] if len(args) > 1 and isinstance(args[1], dict) else {}
-            pagination.append(
-                props.get("/Type") == "/Pagination"
-                or props.get("/Subtype") in ("/Header", "/Footer")
-            )
-        elif op == b"EMC" and pagination:
-            pagination.pop()
+            content.append(content[-1]._nested(args))
+        elif op == b"EMC" and len(content) > 1:
+            symbol = content.pop().symbol
+            if symbol and symbol is not content[-1].symbol:
+                if mark := _symbol_fragment(symbol.points, symbol.text):
+                    fragments.append(mark)
         elif op == b"q":
             stack.append(replace(state))
         elif op == b"Q" and stack:
@@ -282,13 +378,12 @@ def _interpret(
             cursor._move(op, args, state)
         else:
             state._configure(op, args, fonts)
-            path._draw(op, args, state)
+            path._draw(op, args, state, content[-1].symbol)
         if op in (b"Tj", b"TJ", b"'", b'"'):
             cursor._show(
                 args[0] if op == b"TJ" else [args[-1]],
                 state,
-                [] if any(pagination) else fragments,
+                [] if content[-1].pagination else fragments,
             )
-    if any(part.direction for part in fragments):
-        fragments.extend(path.marks)
+    fragments.extend(_aligned_marks(fragments, path.marks))
     return fragments, path.horizontal, path.vertical

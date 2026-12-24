@@ -15,7 +15,7 @@ from pypdf.errors import LimitReachedError, PyPdfError
 
 from sharepoint2text.parsing.models import CellValue, Table
 
-from .pdf_layout import Fragment, Rule, read_layout
+from .pdf_layout import Fragment, Rule, _is_symbol, read_layout
 
 logger = logging.getLogger(__name__)
 Item = TypeVar("Item")
@@ -309,7 +309,7 @@ def _header_cuts(header: list[Fragment], inside: list[Fragment]) -> list[float]:
 def _matrix_grid(
     parts: list[Fragment], left: float, right: float, edges: list[float]
 ) -> Grid | None:
-    """Use rotated labels as column centers for a ruled checkmark matrix."""
+    """Use rotated labels as column centers for a ruled symbol matrix."""
     top = edges[-1]
     labels = [
         f
@@ -321,7 +321,10 @@ def _matrix_grid(
     marks = [
         f
         for f in parts
-        if f.text == "✓" and edges[0] < f.y < top and left <= f.x < right
+        if not f.direction
+        and edges[0] < f.y < top
+        and left <= f.x < right
+        and _is_symbol(f.text)
     ]
     if len(marks) < MIN_ALIGNED_ROWS:
         return None
