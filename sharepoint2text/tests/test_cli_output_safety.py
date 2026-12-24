@@ -1,5 +1,6 @@
 """Verify that CLI output never replaces extraction inputs."""
 
+import json
 from pathlib import Path
 from unittest import TestCase
 from zipfile import ZipFile
@@ -143,6 +144,101 @@ def test_relative_folder_keeps_mirrored_paths(
     tc.assertEqual(
         "page\n", (output / "book.zip!/page.txt").read_text(encoding="utf-8")
     )
+
+
+@pytest.mark.parametrize("option", ["", "--json", "--json-unit"])
+def test_mirrored_files_with_same_stem_survive_reruns(
+    tmp_path: Path, option: str
+) -> None:
+    """Distinguish same-stem exports without multiplying files on repeated runs."""
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "report.txt").write_bytes(b"plain")
+    (folder / "report.md").write_bytes(b"markdown")
+    (folder / "report.log").write_bytes(b"log")
+    output = tmp_path / "export"
+    args = ["-d", str(folder), "-o", str(output)]
+    if option:
+        args.append(option)
+    extension = ".json" if option else ".txt"
+
+    tc.assertEqual(0, main(args))
+    tc.assertEqual(0, main(args))
+
+    tc.assertCountEqual(
+        ["report" + extension, "report.2" + extension, "report.3" + extension],
+        [file.name for file in output.iterdir()],
+    )
+    contents = [file.read_text(encoding="utf-8") for file in output.iterdir()]
+    if option:
+        tc.assertCountEqual(
+            ["plain", "markdown", "log"],
+            [json.loads(data)[0]["document"]["units"][0]["text"] for data in contents],
+        )
+    else:
+        tc.assertCountEqual(["plain\n", "markdown\n", "log\n"], contents)
+
+
+def test_linked_output_names_cannot_overwrite_an_earlier_export(tmp_path: Path) -> None:
+    """Recognize collisions even when distinct output names share a file."""
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "first.md").write_bytes(b"first")
+    (folder / "second.md").write_bytes(b"second")
+    output = tmp_path / "export"
+    output.mkdir()
+    (output / "first.txt").touch()
+    (output / "second.txt").hardlink_to(output / "first.txt")
+
+    status = main(["-d", str(folder), "-o", str(output)])
+
+    tc.assertEqual(0, status)
+    tc.assertEqual(
+        {"first\n", "second\n"},
+        {file.read_text(encoding="utf-8") for file in output.iterdir()},
+    )
+
+
+@pytest.mark.parametrize("mirror", [True, False])
+@pytest.mark.parametrize("nested", [False, True])
+def test_reject_output_reachable_through_input_directory_link(
+    tmp_path: Path, mirror: bool, nested: bool
+) -> None:
+    """Prevent folder traversal from reading the CLI's own exports through a link."""
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "report.md").write_bytes(b"original")
+    export = tmp_path / "export"
+    export.mkdir()
+    target = export
+    if nested:
+        target = tmp_path / "intermediate"
+        target.mkdir()
+        (target / "second-link").symlink_to(export, target_is_directory=True)
+    (folder / "alias").symlink_to(target, target_is_directory=True)
+    output = export if mirror else export / "combined.txt"
+
+    status = main(["-d", str(folder), "-o", str(output)])
+
+    tc.assertEqual(1, status)
+    tc.assertEqual([], list(export.iterdir()))
+
+
+@pytest.mark.parametrize("mirror", [True, False])
+def test_new_output_cannot_activate_a_dangling_input_link(
+    tmp_path: Path, mirror: bool
+) -> None:
+    """Keep new output from turning a broken input link into generated content."""
+    folder = tmp_path / "input"
+    folder.mkdir()
+    (folder / "report.md").write_bytes(b"original")
+    destination = tmp_path / ("export" if mirror else "export.txt")
+    (folder / "alias.txt").symlink_to(destination, target_is_directory=mirror)
+
+    status = main(["-d", str(folder), "-o", str(destination)])
+
+    tc.assertEqual(1, status)
+    tc.assertFalse(destination.exists())
 
 
 @pytest.mark.parametrize("option", ["--file", "--folder"])

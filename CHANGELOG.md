@@ -12,6 +12,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   including symbolic links and hard links. Folder exports now require a
   destination outside the input folder and preserve subdirectories when
   the input path is relative.
+- Number colliding filenames in mirrored CLI exports and reject recursive
+  destinations reachable through directory links in the input tree.
+- Treat folder names such as `report[1]` literally in `read_many` and the CLI.
+- Keep decoded `--json-unit` text local to the selected unit.
+- Restrict CSV and TSV delimiter detection to commas, semicolons, tabs and
+  pipes so repeated letters and spaces no longer split single-column values.
 
 ### Added
 - [Extract tables from PDF pages](README.md#extract-tables-from-a-pdf)

@@ -418,8 +418,10 @@ def _iter_folder_files(folder: Path, *, recursive: bool) -> Iterator[Path]:
     import glob as glob_module
 
     pattern = "**/*" if recursive else "*"
-    for file_path_str in glob_module.iglob(str(folder / pattern), recursive=recursive):
-        file_path = Path(file_path_str)
+    for relative_path in glob_module.iglob(
+        pattern, root_dir=folder, recursive=recursive
+    ):
+        file_path = folder / relative_path
         if not file_path.is_dir():
             yield file_path
 

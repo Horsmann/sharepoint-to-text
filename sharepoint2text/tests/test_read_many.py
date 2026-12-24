@@ -477,6 +477,24 @@ def test_read_many_case_insensitive_suffix_matching() -> None:
         tc.assertEqual(3, len(results))
 
 
+@pytest.mark.parametrize("recursive", [False, True])
+def test_read_many_treats_folder_name_literally(
+    tmp_path: Path, recursive: bool
+) -> None:
+    """Keep brackets in the requested folder from selecting a different tree."""
+    folder = tmp_path / "report[1]"
+    other = tmp_path / "report1"
+    for root in (folder, other):
+        destination = root / "nested" if recursive else root
+        destination.mkdir(parents=True)
+        (destination / "contents.txt").write_text(root.name, encoding="utf-8")
+
+    documents = list(read_many(folder, suffixes=["txt"], recursive=recursive))
+
+    tc.assertEqual(1, len(documents))
+    tc.assertEqual("report[1]", documents[0].full_text)
+
+
 def test_read_many_enumerates_folder_lazily(monkeypatch: Any) -> None:
     """Use lazy glob iteration instead of materializing every folder path."""
     with tempfile.TemporaryDirectory() as tmpdir:

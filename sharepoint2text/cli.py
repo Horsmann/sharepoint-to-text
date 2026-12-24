@@ -513,7 +513,9 @@ def _document_for_unit(
     Returns:
         A shallow copy containing only ``unit`` in its unit collection.
     """
-    return replace(document, units=[unit])
+    properties = document.properties.copy()
+    properties.pop("document.full_text", None)
+    return replace(document, units=[unit], properties=properties)
 
 
 def _serialize_full_text(results: list[ExtractedDocument]) -> str:
@@ -704,6 +706,22 @@ def _group_results_by_source(
         yield path, list(grouped_results)
 
 
+def _file_id(path: Path) -> tuple[int, int]:
+    """Identify a file across symbolic links, hard links and case aliases."""
+    info = path.stat()
+    return info.st_dev, info.st_ino
+
+
+def _unused_output_path(output: Path, written: set[tuple[int, int]]) -> Path:
+    """Number later exports when an earlier write already occupies this file."""
+    candidate = output
+    number = 1
+    while candidate.is_file() and _file_id(candidate) in written:
+        number += 1
+        candidate = output.with_name(f"{output.stem}.{number}{output.suffix}")
+    return candidate
+
+
 @dataclass
 class _FolderOutputGuard:
     """Protect the input folder and its files throughout one CLI run."""
@@ -717,16 +735,40 @@ class _FolderOutputGuard:
         return self.folder.resolve()
 
     @cached_property
+    def _linked_targets(self) -> set[Path]:
+        """Find reachable link targets, including paths created by this export."""
+        targets: set[Path] = set()
+        pending = [self.resolved_folder]
+        while pending:
+            try:
+                entries = os.scandir(pending.pop())
+            except (FileNotFoundError, PermissionError):
+                # Glob skips directories it cannot enumerate.
+                continue
+            with entries:
+                for entry in entries:
+                    if entry.name.startswith("."):
+                        continue
+                    if entry.is_symlink():
+                        target = Path(entry.path).resolve()
+                        if target in targets or target == self.resolved_folder:
+                            continue
+                        if self.recursive or not entry.is_dir():
+                            targets.add(target)
+                    if self.recursive and entry.is_dir():
+                        pending.append(Path(entry.path))
+        return targets
+
+    @cached_property
     def _input_file_ids(self) -> set[tuple[int, int]]:
         """Index file identities once, only when replacing an existing output."""
         identities = set()
         for path in _iter_folder_files(self.folder, recursive=self.recursive):
             try:
-                info = path.stat()
+                identities.add(_file_id(path))
             except FileNotFoundError:
                 # A dangling link or a vanished input has no file identity.
                 continue
-            identities.add((info.st_dev, info.st_ino))
         return identities
 
     def check(self, output: Path) -> None:
@@ -739,14 +781,17 @@ class _FolderOutputGuard:
             ValueError: If writing here could replace an input.
         """
         # Check both the requested path and the target of any symbolic links.
-        if Path(os.path.abspath(output)).is_relative_to(
-            os.path.abspath(self.folder)
-        ) or output.resolve().is_relative_to(self.resolved_folder):
+        target = output.resolve()
+        requested = Path(os.path.abspath(output))
+        if (
+            requested.is_relative_to(os.path.abspath(self.folder))
+            or target.is_relative_to(self.resolved_folder)
+            or target in self._linked_targets
+            or any(parent in self._linked_targets for parent in target.parents)
+        ):
             raise ValueError(f"--output must be outside the input folder: {output}")
-        if output.is_file():
-            info = output.stat()
-            if (info.st_dev, info.st_ino) in self._input_file_ids:
-                raise ValueError(f"--output refers to an input file: {output}")
+        if output.is_file() and _file_id(output) in self._input_file_ids:
+            raise ValueError(f"--output refers to an input file: {output}")
 
 
 def _process_folder_to_folder(
@@ -756,16 +801,18 @@ def _process_folder_to_folder(
 ) -> None:
     """Validate each mirrored destination before creating directories or files."""
     extension = _get_output_extension(args)
-    files_written = 0
+    written: set[tuple[int, int]] = set()
     for source_path, source_results in _group_results_by_source(results):
-        output_path = _compute_output_path(
+        preferred = _compute_output_path(
             source_path, guard.resolved_folder, args.output, extension
         )
+        output_path = _unused_output_path(preferred, written)
         guard.check(output_path)
         _write_results_to_file(source_results, output_path, args)
-        files_written += 1
+        written.add(_file_id(output_path))
         print(f"Extracted: {source_path} -> {output_path}", file=sys.stderr)
 
+    files_written = len(written)
     if not files_written:
         raise RuntimeError(f"No extraction results for folder: {args.folder}")
     logger.debug(
