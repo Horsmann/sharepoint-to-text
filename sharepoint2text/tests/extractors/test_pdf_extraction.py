@@ -143,3 +143,17 @@ def test_password_protected__pdf() -> None:
     path = "sharepoint2text/tests/resources/legacy_ms/password_protected/pdf-password-protected-pw123.pdf"
     with tc.assertRaises(ExtractionFileEncryptedError):
         list(read_pdf(file_like=read_file_to_file_like(path=path), path=path))
+
+
+def test_pdf__3_table_of_contents() -> None:
+    path = "sharepoint2text/tests/resources/pdf/Gemeinsamer_Bericht_ADS_4.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+
+    tc.assertEqual(1, len(pdf.tables_of_contents))
+    toc = pdf.tables_of_contents[0]
+
+    tc.assertEqual("Abkürzungsverzeichnis", toc[0].name)
+    tc.assertEqual("Vorbemerkung", toc[1].name)
+    tc.assertEqual("Einleitung", toc[2].name)
