@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Extract [SVG labels and drawing metadata](README.md#svg-drawings) from
+  `.svg` files and `image/svg+xml` input.
 - List built-in extensions and MIME types with
   [`sharepoint2text --list-formats`](doc/cli.md#supported-formats) or the
   Python functions `supported_extensions()` and `supported_mime_types()`.

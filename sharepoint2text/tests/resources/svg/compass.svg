@@ -1,0 +1,10 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 120 120">
+  <circle cx="60" cy="60" r="56" fill="#142d43"/>
+  <circle cx="60" cy="60" r="46" fill="none" stroke="#7eaabd" stroke-width="2"/>
+  <path d="M60 10v12m0 76v12M10 60h12m76 0h12" stroke="#fff4dd" stroke-width="4"/>
+  <g transform="rotate(32 60 60)">
+    <path d="M60 18 73 60H47Z" fill="#ff815c"/>
+    <path d="M60 102 73 60H47Z" fill="#fff4dd"/>
+    <circle cx="60" cy="60" r="5" fill="#142d43"/>
+  </g>
+</svg>

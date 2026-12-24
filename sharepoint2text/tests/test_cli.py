@@ -610,6 +610,8 @@ EXPECTED_FORMATS = """Supported extensions and registered MIME types
 .rtf
   application/rtf
   text/rtf
+.svg
+  image/svg+xml
 .tar
   application/x-tar
 .tar.bz2, .tbz2

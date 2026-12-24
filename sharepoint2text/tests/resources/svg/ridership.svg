@@ -1,0 +1,28 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 480 252" xml:lang="en">
+  <title>Weekday ridership</title>
+  <desc>Daily boardings on three tram lines, highest on the riverside route.</desc>
+  <style>
+    text { font-family: system-ui, sans-serif; fill: #16344b }
+    .count { font-weight: bold; font-variant-numeric: tabular-nums }
+  </style>
+  <rect width="480" height="252" rx="18" fill="#f3f6fa"/>
+  <text x="24" y="46" font-size="24" font-weight="bold">Tram boardings</text>
+  <text x="24" y="70" font-size="14">Daily average · May 2026</text>
+  <g font-size="15">
+    <g transform="translate(24 108)">
+      <text y="5">Riverside</text>
+      <rect x="108" y="-10" width="264" height="20" rx="5" fill="#087e82"/>
+      <text class="count" x="432" y="5" text-anchor="end">8,800</text>
+    </g>
+    <g transform="translate(24 156)">
+      <text y="5">Old Town</text>
+      <rect x="108" y="-10" width="189" height="20" rx="5" fill="#3c70a5"/>
+      <text class="count" x="432" y="5" text-anchor="end">6,300</text>
+    </g>
+    <g transform="translate(24 204)">
+      <text y="5">Park &amp; Ride</text>
+      <rect x="108" y="-10" width="126" height="20" rx="5" fill="#c26b34"/>
+      <text class="count" x="432" y="5" text-anchor="end">4,200</text>
+    </g>
+  </g>
+</svg>

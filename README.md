@@ -635,11 +635,24 @@ errors propagate to the caller.
 | Email | `.eml`, `.msg`, `.mbox` |
 | Plain/data | `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.yaml`, `.yml`, `.xml`, `.log`, `.ini`, `.cfg`, `.conf`, `.properties` |
 | Web/ebook | `.html`, `.htm`, `.mhtml`, `.mht`, `.epub` |
+| Vector graphics | `.svg` |
 | PDF | `.pdf` |
 | Archives | `.zip`, `.tar`, `.7z`, `.tar.gz`, `.tgz`, `.tar.bz2`, `.tbz2`, `.tar.xz`, `.txz` |
 
 See [doc/format-matrix.md](doc/format-matrix.md) for result cardinality and
 unit behavior.
+
+### SVG drawings
+
+Read a standalone SVG with `read_file("drawing.svg")` or
+`read_bytes(data, mime_type="image/svg+xml")`. Each drawing yields one document.
+`full_text` lists labels in XML order, including inline spans, text on paths
+and XHTML labels in `foreignObject`. The root `title`, `desc` and language
+populate `metadata.title`, `metadata.subject` and `metadata.language`.
+
+The extractor reads text directly from the markup. It skips unused definitions
+and does not render CSS, expand `use` references, or recognize lettering drawn
+as outlines or pixels. See the [sample drawings](sharepoint2text/tests/resources/svg).
 
 ## CLI
 
