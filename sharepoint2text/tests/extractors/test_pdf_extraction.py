@@ -1530,6 +1530,48 @@ def test_pdf_table_extraction_3() -> None:
     tc.assertEqual([committees, qualifications, awards], list(pdf.iter_tables()))
 
 
+def test_pdf_table_extraction_4() -> None:
+    """Verify every cell of the first-page TrickCatcher comparison table."""
+    path = "sharepoint2text/tests/resources/pdf/tables/2025.acl-long.20.pdf"
+    pdf: ExtractedDocument = next(
+        read_pdf(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual(2, len(pdf.units))
+    tc.assertEqual(1, len(pdf.units[0].tables))
+    table = pdf.units[0].tables[0]
+    tc.assertIsNone(table.name)
+    tc.assertEqual(
+        "Table 1: (RQ1) Effectiveness of different methods in detecting bugs in plausible programs. "
+        "k denotes the number of generated program variants. R, P, and F denote recall, precision, "
+        "and F1 score. Bold numbers indicate the best F1 scores. Overall, TrickCatcher shows the "
+        "best effectiveness in detecting bugs in both human-written and AI-generated plausible programs.",
+        table.caption,
+    )
+    tc.assertEqual((17, 11), table.dimensions)
+    # fmt: off
+    expected = [
+        ["", "k", "TrickyBugs (C++)", "", "", "TrickyBugs (Python)", "", "", "EvalPlus", "", ""],
+        ["", "", "R", "P", "F", "R", "P", "F", "R", "P", "F"],
+        ["CHAT", "-", "3.78", "6.31", "4.27", "3.77", "8.85", "5.29", "1.21", "8.28", "2.12"],
+        ["APR", "-", "16.46", "34.58", "22.30", "10.20", "36.64", "15.96", "41.39", "49.97", "45.28"],
+        ["DPP", "2", "20.96", "26.37", "23.35", "32.54", "40.79", "36.20", "23.36", "53.54", "32.52"],
+        [None, "4", "19.46", "32.22", "24.27", "28.72", "46.32", "35.46", "23.01", "61.16", "33.45"],
+        [None, "6", "17.68", "41.60", "24.81", "26.17", "53.03", "35.05", "22.80", "72.71", "34.71"],
+        [None, "8", "16.31", "53.09", "24.95", "24.41", "62.02", "35.03", "22.55", "80.51", "35.23"],
+        [None, "10", "15.50", "60.80", "24.71", "23.22", "70.26", "34.90", "22.29", "90.36", "35.76"],
+        ["TrickCatcher", "2", "25.06", "69.91", "36.90", "23.74", "78.95", "36.51", "32.78", "85.09", "47.33"],
+        [None, "4", "27.74", "69.69", "39.68", "27.17", "77.81", "40.28", "35.35", "84.41", "49.83"],
+        [None, "6", "28.65", "69.45", "40.57", "28.69", "77.81", "41.92", "36.32", "83.85", "50.69"],
+        [None, "8", "29.19", "69.34", "41.09", "29.09", "77.81", "42.35", "36.90", "83.38", "51.16"],
+        [None, "10", "29.38", "69.57", "41.31", "29.09", "77.81", "42.35", "37.14", "83.14", "51.34"],
+        ["Improvement", "Average", "55.73% ↑", "62.54% ↑", "63.44% ↑", "2.01% ↑", "43.23% ↑", "15.16% ↑", "56.56% ↑", "17.19% ↑", "45.83% ↑"],
+        [None, "Best vs. Best", "80.13% ↑", "31.04% ↑", "65.57% ↑", "10.61% ↓", "90.76% ↑", "16.99% ↑", "66.62% ↑", "7.99% ↓", "43.57% ↑"],
+        [None, "Worst vs. Worst", "19.56% ↑", "165.11% ↑", "58.03% ↑", "2.24% ↑", "12.37% ↑", "4.61% ↑", "40.33% ↑", "58.93% ↑", "45.50% ↑"],
+    ]
+    # fmt: on
+    tc.assertEqual(expected, table.rows)
+
+
 def test_pdf_borderless_table_after_blank_page() -> None:
     """Keep a borderless table on its source page and preserve leading zeros."""
     writer = PdfWriter()

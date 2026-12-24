@@ -9,6 +9,7 @@ from math import hypot
 from typing import Any, NamedTuple, cast
 
 from pypdf import PageObject
+from pypdf._codecs import adobe_glyphs
 from pypdf._page import _get_font_resources
 from pypdf._text_extraction import mult
 from pypdf.generic import ContentStream, DictionaryObject, create_string_object
@@ -297,6 +298,31 @@ class _Path:
         self.point = self.origin = None
 
 
+def _layout_font(resource: DictionaryObject) -> Font:
+    """Prefer explicit symbol glyphs when a subset retains a stale Unicode map."""
+    font = Font.from_font_resource(resource)
+    encoding = resource.get("/Encoding")
+    if not isinstance(encoding, DictionaryObject) or font.sub_type != "Type1":
+        return font
+    code = 0
+    differences = encoding.get("/Differences")
+    if not isinstance(differences, list):
+        return font
+    for entry in differences:
+        if isinstance(entry, int):
+            code = entry
+            continue
+        glyph = adobe_glyphs.get(str(entry), "")
+        if (
+            0 <= code <= 0xFF
+            and _is_symbol(glyph)
+            and _is_symbol(font.character_map.get(chr(code), ""))
+        ):
+            font.character_map[chr(code)] = glyph
+        code += 1
+    return font
+
+
 def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule]]:
     """Read positioned text and painted lines without coalescing adjacent cells.
 
@@ -314,7 +340,7 @@ def read_layout(page: PageObject) -> tuple[list[Fragment], list[Rule], list[Rule
         return [], [], []
     resources = _get_font_resources(page["/Resources"])
     fonts = {
-        str(key): Font.from_font_resource(cast(DictionaryObject, resources[key]))
+        str(key): _layout_font(cast(DictionaryObject, resources[key]))
         for key in resources
         if isinstance(resources[key], DictionaryObject)
     }

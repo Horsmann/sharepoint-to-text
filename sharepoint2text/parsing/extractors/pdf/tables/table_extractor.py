@@ -30,6 +30,8 @@ ALIGNMENT_TOLERANCE = 3
 BASELINE_TOLERANCE = 2
 WORD_GAP = 0.13  # Fraction of the local font size.
 FIELD_GAP = 0.85
+PROSE_COLUMN_WIDTH = 15  # Minimum justified line width in ems.
+PROSE_GUTTER = 2  # Maximum gap in ems between justified columns.
 HEADER_SCALE = 1.12
 MAX_GRID_CELLS = 100_000  # Bound allocations on pages with dense vector artwork.
 SNAP = 1.5  # points, also collapses the two faces of a thin filled rule
@@ -130,6 +132,22 @@ def _infer_cuts(rows: list[Row]) -> list[float]:
     return cuts
 
 
+def _body_cuts(rows: list[Row]) -> list[float]:
+    """Recover a sparse leading label column beside repeated aligned fields."""
+    cuts = _infer_cuts(rows)
+    if not cuts:
+        return []
+    full = [fields for _, _, fields in rows if len(fields) == len(cuts) + 2]
+    if len(full) >= MIN_ALIGNED_ROWS:
+        end = max(fields[0][1] for fields in full)
+        start = min(fields[1][0] for fields in full)
+        if end < start < cuts[0] and all(
+            _aligned(fields[1:], full[0][1:]) for fields in full
+        ):
+            cuts.insert(0, (end + start) / 2)
+    return cuts
+
+
 def _spans(horizontal: list[Rule]) -> dict[tuple[int, int], Levels]:
     # Combine adjacent strokes into a row boundary but retain their junctions.
     spans: dict[tuple[int, int], Levels] = defaultdict(list)
@@ -169,7 +187,7 @@ def _group_rules(
     for rule in horizontal:
         if (
             bottom + SNAP < rule.axis < top - SNAP
-            and left + SNAP < rule.start < rule.end < right - SNAP
+            and left + SNAP < rule.start < rule.end <= right + SNAP
         ):
             yield rule
 
@@ -362,7 +380,7 @@ def _rule_grids(
             cuts = _column_cuts(section, vertical, left, right)
             if not cuts:
                 inside = [p for p in parts if low < p.y < high and left <= p.x < right]
-                cuts = _header_cuts(header, inside) or _infer_cuts(
+                cuts = _header_cuts(header, inside) or _body_cuts(
                     list(_spaced_rows(inside))
                 )
             else:
@@ -438,6 +456,18 @@ def _decoration(
     block: list[Row], horizontal: list[Rule], size: float, count: int, cut: float
 ) -> bool:
     y, _, anchor = block[0]
+    # Justified prose fills both wide columns almost to their shared gutter.
+    if (
+        len(anchor) == 2
+        and sum(
+            len(fields) == 2
+            and min(end - start for start, end in fields) > PROSE_COLUMN_WIDTH * size
+            and fields[1][0] - fields[0][1] < PROSE_GUTTER * size
+            for _, _, fields in block
+        )
+        > len(block) / 2
+    ):
+        return True
     # A rule on the baseline connecting fields is often a TOC leader.
     if (
         sum(
@@ -645,14 +675,12 @@ def _group_labels(
 ) -> list[CellValue]:
     """Anchor a heading spanning several columns in its leftmost cell."""
     labels: list[CellValue] = [""] * len(grid[0])
+    # Partial underlines may stop in the gutter between numeric columns.
+    centers = [(left + right) / 2 for left, right in pairwise(xs)]
     for rule in _group_rules(horizontal, xs[0], xs[-1], ys[-2], ys[-1]):
-        start = min(range(len(xs)), key=lambda index: abs(xs[index] - rule.start))
-        end = min(range(len(xs)), key=lambda index: abs(xs[index] - rule.end))
-        if (
-            end - start < 2
-            or abs(xs[start] - rule.start) > SNAP
-            or abs(xs[end] - rule.end) > SNAP
-        ):
+        start = bisect_right(centers, rule.start)
+        end = bisect_right(centers, rule.end)
+        if end - start < 2:
             continue
         cells = grid[0][start:end]
         above = [part for cell in cells for part in cell if part.y > rule.axis]
@@ -663,7 +691,17 @@ def _group_labels(
         labels[start] = _cell_text(above)
         for cell in cells:
             cell[:] = [part for part in cell if part.y <= rule.axis]
-    return labels if any(labels) else []
+    if any(labels):
+        for index, cell in enumerate(grid[0]):
+            if (
+                not labels[index]
+                and cell
+                and min(part.y for part in cell) > (ys[-2] + ys[-1]) / 2 - SNAP
+            ):
+                labels[index] = _cell_text(cell)
+                cell.clear()
+        return labels
+    return []
 
 
 def _trim_bands(grid: Cells, ys: list[float]) -> list[float]:
@@ -675,6 +713,25 @@ def _trim_bands(grid: Cells, ys: list[float]) -> list[float]:
         grid.pop()
         ys = ys[1:]
     return ys
+
+
+def _detail_rows(band: list[list[Fragment]]) -> Cells:
+    """Split aligned numeric lines under a vertically spanning row label."""
+    if len(band) < MIN_ALIGNED_ROWS or len(list(_lines(band[0]))) != 1:
+        return [band]
+    columns = [list(_lines(cell)) for cell in band[1:]]
+    count = len(columns[0])
+    if count < 2 or any(len(column) != count for column in columns):
+        return [band]
+    rows: Cells = []
+    for lines in zip(*columns):
+        bases = [line[0].y for line in lines]
+        if max(bases) - min(bases) > BASELINE_TOLERANCE:
+            return [band]
+        if not all(any(part.text[:1].isdigit() for part in line) for line in lines[1:]):
+            return [band]
+        rows.append([band[0] if not rows else [], *lines])
+    return rows
 
 
 def _make_table(
@@ -692,6 +749,10 @@ def _make_table(
         return None
     ruled = horizontal is not None
     groups = _group_labels(grid, xs, ys, horizontal) if horizontal else []
+    if groups:
+        grid[1:] = [row for band in grid[1:] for row in _detail_rows(band)]
+        if len(grid) * len(grid[0]) > MAX_GRID_CELLS:
+            return None
     rows = [[_cell_text(cell) for cell in row] for row in grid]
     populated = sum(sum(bool(v) for v in row) >= 2 for row in rows)
     if populated < max(2, original_height * 0.5):
