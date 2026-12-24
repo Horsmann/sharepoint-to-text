@@ -125,6 +125,29 @@ logger = logging.getLogger(__name__)
 # Re-export NAMESPACES for any code that might import it from here
 NAMESPACES = DOCX_NAMESPACES
 
+# Keep paragraph styles, section layout, fields and drawings. These Word
+# properties only control typography, table appearance and paragraph spacing.
+_WORD_FORMATTING = frozenset(
+    W_NS_B + name
+    for name in (
+        "rPr",
+        "tcPr",
+        "tblPr",
+        "trPr",
+        "tblGrid",
+        "latentStyles",
+        "widowControl",
+        "overflowPunct",
+        "autoSpaceDE",
+        "autoSpaceDN",
+        "adjustRightInd",
+        "textAlignment",
+        "spacing",
+        "ind",
+        "jc",
+    )
+)
+
 
 # =============================================================================
 # Text extraction helpers
@@ -212,7 +235,8 @@ def _extract_full_text_from_body(
 class _DocxContext(OOXMLZipContext):
     """Cached context for DOCX extraction - opens ZIP once and caches XML."""
 
-    def __init__(self, file_like: io.BytesIO):
+    def __init__(self, file_like: io.BytesIO) -> None:
+        """Open the package and load the XML parts used by Word extraction."""
         super().__init__(file_like)
 
         # XML roots cache
@@ -232,17 +256,16 @@ class _DocxContext(OOXMLZipContext):
 
     def _load_xml_files(self) -> None:
         """Load and parse all XML files from the ZIP at once."""
-        xml_files = [
-            ("word/document.xml", "_document_root"),
-            ("docProps/core.xml", "_core_root"),
-            ("word/styles.xml", "_styles_root"),
-            ("word/footnotes.xml", "_footnotes_root"),
-            ("word/endnotes.xml", "_endnotes_root"),
-            ("word/comments.xml", "_comments_root"),
-        ]
-
-        for path, attr in xml_files:
-            setattr(self, attr, self.read_xml_root_if_exists(path))
+        self._document_root = self.read_xml_root_if_exists(
+            "word/document.xml", excluded=_WORD_FORMATTING
+        )
+        self._core_root = self.read_xml_root_if_exists("docProps/core.xml")
+        self._styles_root = self.read_xml_root_if_exists(
+            "word/styles.xml", excluded=_WORD_FORMATTING
+        )
+        self._footnotes_root = self.read_xml_root_if_exists("word/footnotes.xml")
+        self._endnotes_root = self.read_xml_root_if_exists("word/endnotes.xml")
+        self._comments_root = self.read_xml_root_if_exists("word/comments.xml")
 
         # Pre-load header and footer files
         self._relationships = self._parse_relationships()
@@ -330,6 +353,7 @@ class _DocxBodyAnalysis:
     paragraph_elements: list[ET.Element]
     paragraphs: list[_ParagraphData]
     tables: list[Table]
+    table_text: dict[ET.Element, list[str]]
     table_anchor_paragraph_indices: list[int]
     hyperlinks: list[Annotation]
     formulas: list[Annotation]
@@ -462,6 +486,7 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
             paragraph_elements=[],
             paragraphs=[],
             tables=[],
+            table_text={},
             table_anchor_paragraph_indices=[],
             hyperlinks=[],
             formulas=[],
@@ -475,6 +500,7 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
     paragraph_elements: list[ET.Element] = []
     paragraphs: list[_ParagraphData] = []
     tables: list[Table] = []
+    table_text: dict[ET.Element, list[str]] = {}
     table_anchor_paragraph_indices: list[int] = []
     hyperlinks: list[Annotation] = []
     formulas: list[Annotation] = []
@@ -506,7 +532,8 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
             tables.append(Table(rows=cast(Any, _extract_table_data(table))))
             table_anchor_paragraph_indices.append(anchor)
 
-        full_text_parts.extend(_extract_table_text(child, include_formulas=True))
+        table_text[child] = _extract_table_text(child, include_formulas=True)
+        full_text_parts.extend(table_text[child])
         hyperlinks.extend(_extract_hyperlinks_from_element(child, rels))
         formulas.extend(_extract_formulas_from_element(child))
         _collect_section_properties(child, section_properties)
@@ -519,6 +546,7 @@ def _analyze_document_body(ctx: _DocxContext) -> _DocxBodyAnalysis:
         paragraph_elements=paragraph_elements,
         paragraphs=paragraphs,
         tables=tables,
+        table_text=table_text,
         table_anchor_paragraph_indices=table_anchor_paragraph_indices,
         hyperlinks=hyperlinks,
         formulas=formulas,
@@ -878,17 +906,17 @@ def _has_toc_bookmark(paragraph: ET.Element) -> bool:
 
 
 def _section_lines(
-    body: ET.Element, paragraphs: list[_ParagraphData], roots: list[TocEntry]
+    body: ET.Element, analysis: _DocxBodyAnalysis, roots: list[TocEntry]
 ) -> Iterator[tuple[int | None, TocEntry | None, str]]:
     """Match styled or bookmarked headings and retain intervening paragraphs and cells."""
     titles: dict[str, deque[tuple[int, TocEntry]]] = defaultdict(deque)
     for rank, entry in _toc_entries(roots):
         titles[" ".join(entry.name.split())].append((rank, entry))
 
-    ordered = iter(paragraphs)
+    ordered = iter(analysis.paragraphs)
     for child in body:
         if child.tag == W_TBL:
-            for cell in _extract_table_text(child, include_formulas=True):
+            for cell in analysis.table_text[child]:
                 yield None, None, cell.strip()
         if child.tag != W_P:
             continue
@@ -906,7 +934,7 @@ def _section_lines(
 
 
 def _tables_of_contents_with_text(
-    ctx: _DocxContext, paragraphs: list[_ParagraphData]
+    ctx: _DocxContext, analysis: _DocxBodyAnalysis
 ) -> list[TableOfContents]:
     """Close each matched section at the next heading of equal or higher rank."""
     body = ctx.document_body
@@ -916,7 +944,7 @@ def _tables_of_contents_with_text(
     roots = [entry for table in tables for entry in table.entries]
     active: list[tuple[int, TocEntry, int]] = []
     lines: list[str] = []
-    for depth, entry, line in _section_lines(body, paragraphs, roots):
+    for depth, entry, line in _section_lines(body, analysis, roots):
         if depth is not None:
             while active and active[-1][0] >= depth:
                 _, section, start = active.pop()
@@ -1199,7 +1227,7 @@ def read_docx(
                     if path and path.lower().endswith((".docm", ".dotm"))
                     else "docx"
                 ),
-                tables_of_contents=_tables_of_contents_with_text(ctx, paragraphs),
+                tables_of_contents=_tables_of_contents_with_text(ctx, body_analysis),
                 source=source_metadata(path),
                 metadata=metadata,
                 units=units,
