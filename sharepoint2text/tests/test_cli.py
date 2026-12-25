@@ -217,7 +217,7 @@ def test_cli_json_unit_round_trips_individual_sections(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
     """Decode the streamed DOCX envelopes as independent sections."""
-    path = "sharepoint2text/tests/resources/modern_ms/word_structure.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/word_structure.docx"
     status = main(["--file", path, "--json-unit"])
     payload = json.loads(capsys.readouterr().out)
 

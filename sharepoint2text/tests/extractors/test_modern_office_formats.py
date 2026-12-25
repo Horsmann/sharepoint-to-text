@@ -58,7 +58,9 @@ def _assert_pptx_image(image: ImageAsset, expected: _PptxImageMetadata) -> None:
 # Modern Microsoft #
 ####################
 def test_read_xlsx_1() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/Country_Codes_and_Names.xlsx"
+    path = (
+        "sharepoint2text/tests/resources/modern_ms/excel/Country_Codes_and_Names.xlsx"
+    )
     xlsx: ExtractedDocument = next(
         read_xlsx(file_like=read_file_to_file_like(path=path))
     )
@@ -108,7 +110,7 @@ def test_read_xlsx_1() -> None:
 
 
 def test_read_xlsx_2() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/mwe.xlsx"
+    path = "sharepoint2text/tests/resources/modern_ms/excel/mwe.xlsx"
     xlsx: ExtractedDocument = next(
         read_xlsx(file_like=read_file_to_file_like(path=path))
     )
@@ -127,7 +129,7 @@ def test_read_xlsx_3() -> None:
     dataframes. This requires that None/Nulls are not accidentally pruned. The rows must have
     the same number of columns for this to work
     """
-    path = "sharepoint2text/tests/resources/modern_ms/empty_row_columns.xlsx"
+    path = "sharepoint2text/tests/resources/modern_ms/excel/empty_row_columns.xlsx"
 
     xlsx: ExtractedDocument = next(
         read_xlsx(file_like=read_file_to_file_like(path=path))
@@ -165,7 +167,7 @@ def test_read_xlsx_3() -> None:
 
 
 def test_read_xlsx_4__image_extraction() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/image_in_excel.xlsx"
+    path = "sharepoint2text/tests/resources/modern_ms/excel/image_in_excel.xlsx"
 
     xlsx: ExtractedDocument = next(
         read_xlsx(file_like=read_file_to_file_like(path=path))
@@ -201,7 +203,7 @@ def test_read_xlsx_4__image_extraction() -> None:
 
 
 def test_read_pptx_1() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/eu-visibility_rules_00704232-AF9F-1A18-BD782C469454ADAD_68401.pptx"
+    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/eu-visibility_rules_00704232-AF9F-1A18-BD782C469454ADAD_68401.pptx"
     pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
 
     # metadata
@@ -327,7 +329,9 @@ def test_read_pptx_1() -> None:
 
 
 def test_read_pptx_2() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/pptx_formula_image.pptx"
+    path = (
+        "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
+    )
     pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
 
     # Test canonical full text - formulas included (no comments or image captions)
@@ -387,7 +391,7 @@ def test_read_pptx_2() -> None:
 
 
 def test_read_pptx_3() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/pptx_table.pptx"
+    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_table.pptx"
     pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
 
     tables = list(pptx.iter_tables())
@@ -427,7 +431,7 @@ def test_read_pptx_3() -> None:
 
 
 def test_read_pptx_4_units() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/slide_titles.pptx"
+    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/slide_titles.pptx"
     pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
 
     units = list(pptx.units)
@@ -437,7 +441,7 @@ def test_read_pptx_4_units() -> None:
 
 
 def test_read_pptx_5_full() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/Scope Ratings_Italy_update_October_2022.pptx"
+    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/Scope Ratings_Italy_update_October_2022.pptx"
     pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
 
     # full content
@@ -536,7 +540,7 @@ def test_read_pptx_5_full() -> None:
 
 
 def test_read_pptx__image_flag() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/pptx_images.pptx"
+    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_images.pptx"
     pptx: ExtractedDocument = next(
         read_pptx(read_file_to_file_like(path=path), ignore_images=False)
     )
@@ -552,9 +556,7 @@ def test_read_pptx__image_flag() -> None:
 
 def test_read_docx_1() -> None:
     # An actual document from the web - this is likely created on a Windows client
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/GKIM_Skills_Framework_-_static.docx"
-    )
+    path = "sharepoint2text/tests/resources/modern_ms/word/GKIM_Skills_Framework_-_static.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
 
     # text is long. Verify only beginning
@@ -588,9 +590,7 @@ def test_read_docx_1() -> None:
 def test_read_docx_2() -> None:
     # A converted docx from OSX pages - may not populate like a true MS client .docx
     # dedicated test for comment, table and footnote extraction
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/sample_with_comment_and_table.docx"
-    )
+    path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
 
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
     # Formula with properly converted multiplication sign
@@ -685,7 +685,7 @@ def test_read_docx_2() -> None:
 def test_read_docx__image_flag() -> None:
     # A converted docx from OSX pages - may not populate like a true MS client .docx
     # dedicated test for comment, table and footnote extraction
-    path = "sharepoint2text/tests/resources/modern_ms/document_with_image.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/document_with_image.docx"
     docx: ExtractedDocument = next(
         read_docx(read_file_to_file_like(path=path), ignore_images=False)
     )
@@ -702,7 +702,7 @@ def test_read_docx__image_flag() -> None:
 def test_read_docx_image_and_toc() -> None:
     """Verify the contents hierarchy, image caption and description."""
     # Test for caption extraction from following paragraph with caption style
-    path = "sharepoint2text/tests/resources/modern_ms/vorlage-abschlussarbeit.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/vorlage-abschlussarbeit.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
 
     tc.assertEqual("Inhaltsverzeichnis", docx.tables_of_contents[0].name)
@@ -757,7 +757,7 @@ def test_read_docx_image_and_toc() -> None:
 
 
 def test_read_docx__image_extraction_2() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/thesis-template.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/thesis-template.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
 
     images = list(docx.iter_images())
@@ -811,7 +811,7 @@ def test_read_docx__image_extraction_2() -> None:
 
 
 def test_read_docx__units() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/headings.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/headings.docx"
     docx: ExtractedDocument = next(
         read_docx(file_like=read_file_to_file_like(path=path))
     )
@@ -879,7 +879,7 @@ def test_read_docx__units() -> None:
 
 
 def test_read_docx__unit_structure() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/word_structure.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/word_structure.docx"
     docx: ExtractedDocument = next(
         read_docx(file_like=read_file_to_file_like(path=path))
     )
@@ -913,7 +913,7 @@ def test_read_docx__unit_structure() -> None:
 
 def test_docx_toc_parsing() -> None:
     """Verify the main and appendix tables and the text of nested sections."""
-    path = "sharepoint2text/tests/resources/modern_ms/3a_hygieneplan_schulen.docx"
+    path = "sharepoint2text/tests/resources/modern_ms/word/3a_hygieneplan_schulen.docx"
     result: ExtractedDocument = next(
         read_docx(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -1032,7 +1032,7 @@ Sind in der Einrichtung Textilien wie Decken, Bezüge, Kissen, Stofftiere etc. v
 
 def test_read_macro_enabled_docm() -> None:
     """Test .docm (macro-enabled Word) extraction - same structure as .docx."""
-    path = "sharepoint2text/tests/resources/modern_ms/sample.docm"
+    path = "sharepoint2text/tests/resources/modern_ms/word/sample.docm"
     result: ExtractedDocument = next(
         read_docx(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -1043,7 +1043,7 @@ def test_read_macro_enabled_docm() -> None:
 
 def test_read_macro_enabled_xlsm() -> None:
     """Test .xlsm (macro-enabled Excel) extraction - same structure as .xlsx."""
-    path = "sharepoint2text/tests/resources/modern_ms/sample.xlsm"
+    path = "sharepoint2text/tests/resources/modern_ms/excel/sample.xlsm"
     result: ExtractedDocument = next(
         read_xlsx(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -1054,7 +1054,7 @@ def test_read_macro_enabled_xlsm() -> None:
 
 def test_read_xlsb() -> None:
     """Test that XLSB extraction preserves worksheets, rows, and cell positions."""
-    path = "sharepoint2text/tests/resources/modern_ms/excel.xlsb"
+    path = "sharepoint2text/tests/resources/modern_ms/excel/excel.xlsb"
     result: ExtractedDocument = next(
         read_xlsx(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -1081,7 +1081,7 @@ def test_read_xlsb() -> None:
 
 def test_read_xlsx__image_flag() -> None:
     """Test .xlsm (macro-enabled Excel) extraction - same structure as .xlsx."""
-    path = "sharepoint2text/tests/resources/modern_ms/excel_images.xlsx"
+    path = "sharepoint2text/tests/resources/modern_ms/excel/excel_images.xlsx"
     result: ExtractedDocument = next(
         read_xlsx(
             file_like=read_file_to_file_like(path=path), path=path, ignore_images=False
@@ -1099,7 +1099,7 @@ def test_read_xlsx__image_flag() -> None:
 
 def test_read_macro_enabled_pptm() -> None:
     """Test .pptm (macro-enabled PowerPoint) extraction - same structure as .pptx."""
-    path = "sharepoint2text/tests/resources/modern_ms/sample.pptm"
+    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/sample.pptm"
     result: ExtractedDocument = next(
         read_pptx(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -1110,9 +1110,7 @@ def test_read_macro_enabled_pptm() -> None:
 
 def test_markdown_export() -> None:
     """Retain the exact DOCX Markdown content produced on the main branch."""
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/sample_with_comment_and_table.docx"
-    )
+    path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
     document = next(read_docx(read_file_to_file_like(path=path)))
 
     tc.assertEqual(
@@ -1143,9 +1141,7 @@ def test_password_protected__pptx() -> None:
 
 def test_extract_annotations__docx() -> None:
     """Test that extract_annotations flag includes comments in text and ensures consistency."""
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/sample_with_comment_and_table.docx"
-    )
+    path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
 
     # Without extract_annotations - comments should NOT be in full_text
     docx: ExtractedDocument = next(
@@ -1170,7 +1166,9 @@ def test_extract_annotations__docx() -> None:
 
 def test_extract_annotations__pptx() -> None:
     """Test that extract_annotations flag includes comments in text and ensures consistency."""
-    path = "sharepoint2text/tests/resources/modern_ms/pptx_formula_image.pptx"
+    path = (
+        "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
+    )
 
     # Without extract_annotations - comments should NOT be in full_text
     pptx: ExtractedDocument = next(
@@ -1197,10 +1195,10 @@ def test_extract_annotations__api_integration() -> None:
     """Test that extract_annotations flag works via the read_file API."""
     import sharepoint2text
 
-    docx_path = (
-        "sharepoint2text/tests/resources/modern_ms/sample_with_comment_and_table.docx"
+    docx_path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
+    pptx_path = (
+        "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
     )
-    pptx_path = "sharepoint2text/tests/resources/modern_ms/pptx_formula_image.pptx"
 
     # DOCX via read_file API
     docx: ExtractedDocument = next(

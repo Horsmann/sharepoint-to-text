@@ -17,7 +17,7 @@ _PRESENTATION_NOTES = (
         "This is an example text in the notes section",
     ),
     (
-        "modern_ms/Scope Ratings_Italy_update_October_2022.pptx",
+        "modern_ms/powerpoint/Scope Ratings_Italy_update_October_2022.pptx",
         0,
         "Cover_Company_Presentation",
     ),

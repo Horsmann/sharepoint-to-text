@@ -23,9 +23,9 @@ _SAMPLES = [
     "html/sample.mhtml",
     "pdf/sample.pdf",
     "epub/sample.epub",
-    "modern_ms/sample.docm",
-    "modern_ms/mwe.xlsx",
-    "modern_ms/slide_titles.pptx",
+    "modern_ms/word/sample.docm",
+    "modern_ms/excel/mwe.xlsx",
+    "modern_ms/powerpoint/slide_titles.pptx",
     "legacy_ms/headings.doc",
     "legacy_ms/mwe.xls",
     "legacy_ms/slide_headlines.ppt",
@@ -65,7 +65,7 @@ def test_read_bytes_returns_a_normalized_document() -> None:
 def test_read_bytes_skips_image_extraction_when_requested() -> None:
     """Avoid returning image records for an in-memory image-bearing document."""
     path = (
-        Path(__file__).parent / "resources" / "modern_ms" / "document_with_image.docx"
+        Path(__file__).parent / "resources" / "modern_ms/word/document_with_image.docx"
     )
 
     result = next(read_bytes(path.read_bytes(), extension="docx", ignore_images=True))

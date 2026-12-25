@@ -107,7 +107,7 @@ def test_binary_excel_comment_relationship() -> None:
         b'officeDocument/2006/relationships/comments" Target="../comments7.bin"/></Relationships>'
     )
     with (
-        ZipFile(RESOURCES / "modern_ms/excel.xlsb") as source,
+        ZipFile(RESOURCES / "modern_ms/excel/excel.xlsb") as source,
         ZipFile(data, "w") as archive,
     ):
         for path in source.namelist():
