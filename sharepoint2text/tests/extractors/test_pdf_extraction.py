@@ -25,7 +25,10 @@ from sharepoint2text.parsing.models import (
     document_from_dict,
     document_to_dict,
 )
-from sharepoint2text.tests.extractors.utils import read_file_to_file_like
+from sharepoint2text.tests.extractors.utils import (
+    normalize_text,
+    read_file_to_file_like,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -34,6 +37,7 @@ tc.maxDiff = None
 
 
 def test_pdf__1() -> None:
+    """Verify page text, metadata and embedded images in the sample PDF."""
     path = "sharepoint2text/tests/resources/pdf/sample.pdf"
     pdf: ExtractedDocument = next(read_pdf(file_like=read_file_to_file_like(path=path)))
 
@@ -49,23 +53,28 @@ def test_pdf__1() -> None:
     tc.assertIn("Quartz PDFContext", pdf.metadata.properties["pdf.producer"])
 
     # Text page 1
-    expected = (
-        "This is a test sentence" + "\n"
-        "This is a table" + "\n"
-        "C1 C2" + "\n"
-        "R1 V1" + "\n"
-        "R2 V2"
-    )
-    page_1_text = pdf.units[0].text
     tc.assertEqual(
-        expected.strip().replace("\n", " "), page_1_text.strip().replace("\n", " ")
+        normalize_text(
+            """
+            This is a test sentence
+            This is a table
+            C1 C2
+            R1 V1
+            R2 V2
+            """
+        ),
+        pdf.units[0].text.strip().replace("\n", " "),
     )
 
     # Text page 2
-    expected = "This is page 2" "\n" "An image of the Google landing page"
-    page_2_text = pdf.units[1].text
     tc.assertEqual(
-        expected.strip().replace("\n", " "), page_2_text.strip().replace("\n", " ")
+        normalize_text(
+            """
+            This is page 2
+            An image of the Google landing page
+            """
+        ),
+        pdf.units[1].text.strip().replace("\n", " "),
     )
 
     # Image data
@@ -171,10 +180,9 @@ def test_pdf__3_table_of_contents() -> None:
     tc.assertEqual(1, len(pdf.tables_of_contents))
     toc = pdf.tables_of_contents[0]
 
-    #
     tc.assertEqual("Abkürzungsverzeichnis", toc[0].name)
     tc.assertEqual("9", toc[0].start_page)
-    #
+
     tc.assertEqual("Vorbemerkung", toc[1].name)
     tc.assertEqual("13", toc[1].start_page)
     tc.assertEqual(
@@ -234,325 +242,15 @@ def test_pdf__3_table_of_contents() -> None:
         toc[1].text,
     )
     tc.assertEqual([], toc[1].footnote)
+
     # 1
     tc.assertEqual("Einleitung", toc[2].name)
     tc.assertEqual("15", toc[2].start_page)
-    tc.assertEqual(
-        "1. Einleitung\n"
-        "1.1 Zielsetzung und Grundlage des Berichts\n"
-        "Der Schutz vor Diskriminierung, Chancengerechtigkeit und Maßnahmen der Antidiskriminierung sind \n"
-        "zentrale Bausteine für den gesellschaftlichen und wirtschaftlichen Zusammenhalt in Deutschland. Sie tra-\n"
-        "gen dazu bei, dass alle Menschen ihre Potenziale entfalten und gleichberechtigt teilhaben können. Mit dem \n"
-        "Grundgesetz (Art. 3) und dem Allgemeinen Gleichbehandlungsgesetz (AGG), aber auch mit der Unterzeich-\n"
-        "nung verschiedener internationaler Menschenrechtsübereinkommen der Vereinten Nationen bekennt \n"
-        "sich die Bundesrepublik Deutschland zum Schutz vor Diskriminierung und zu Gleichbehandlung.\n"
-        "Forschung, statistische Daten und die Stimmen der betroffenen Gruppen zeigen immer wieder, dass Dis-\n"
-        "kriminierung kein Randphänomen ist (Schröttle et al. 2019, Antidiskriminierungsstelle des Bundes 2020, \n"
-        "FRA 2018, FRA 2020). Diskriminierung äußert sich in Deutschland auf vielfältige Weise. Menschen erleben \n"
-        "Benachteiligungen im Arbeitsleben, bei der Wohnungssuche, beim Zugang zu Clubs und Fitnessstudios, \n"
-        "aber auch bei der Vergabe von Krediten oder im Einzelhandel. Auch im Umgang mit Ämtern und Behör-\n"
-        "den oder bei der Inanspruchnahme von Gesundheitsdiensten berichten Menschen von Diskriminierungs-\n"
-        "erfahrungen. Kinder erleben Diskriminierung mitunter bereits in der Kita, diese setzt sich häufig in der \n"
-        "Schule fort, und auch beim Zugang zur Ausbildung erleben Jugendliche Benachteiligungen. Dabei kann \n"
-        "die Diskriminierung an eine der in §  1 AGG geschützten Kategorien wie die ethnische Herkunft, das \n"
-        "Geschlecht1, die Religion oder Weltanschauung, das Alter, eine Behinderung oder die sexuelle Identität an-\n"
-        "knüpfen. Aber auch andere Dimensionen wie der soziale Status, das Aussehen und Gewicht, der Familien-\n"
-        "status oder aber auch die Staatsangehörigkeit spielen eine Rolle. Diskriminierung wird in unterschied-\n"
-        "lichsten Formen erlebt und äußert sich beispielsweise in abwertenden Beleidigungen, sexueller Belästigung, \n"
-        "der Verwehrung des Zugangs, im Erhalt schlechterer Leistungen bis hin zum Vorenthalten von Leistungen.\n"
-        "Dieser Bericht gibt – als Bericht zu Diskriminierung in Deutschland – auf Grundlage von Beratungsan-\n"
-        "fragen und Fallkonstellationen einen Überblick über Diskriminierungserfahrungen in Deutschland in der \n"
-        "19. Legislaturperiode. Ziel ist es, Diskriminierungserfahrungen sichtbar zu machen und Diskriminierungs-\n"
-        "risiken in Deutschland zu identifizieren. Darauf aufbauend formuliert der Bericht Empfehlungen für Poli-\n"
-        "tik, Gesetzgeber, Verwaltung, Arbeitgeber und die Zivilgesellschaft, die auf einen verbesserten Diskriminie-\n"
-        "rungsschutz und eine effektive Prävention von Diskriminierung aus den in § 1 AGG genannten Gründen \n"
-        "abzielen.\n"
-        "Grundlage für den Bericht sind v. a. Beratungsanfragen zu Diskriminierung, die bei der Antidiskriminie-\n"
-        "rungsstelle des Bundes, beim Beauftragten der Bundesregierung für die Belange von Menschen mit Be-\n"
-        "hinderungen und bei der Beauftragten der Bundesregierung für Migration, Flüchtlinge und Integration im \n"
-        "Berichtszeitraum 1. Januar 2017 bis 31. Dezember 2020 eingingen. Darüber hinaus wurden Informationen \n"
-        "zum Beratungsaufkommen und Fallkonstellationen bei staatlichen und zivilgesellschaftlichen Antidiskri-\n"
-        "minierungsberatungsstellen aus der gesamten Bundesrepublik berücksichtigt (siehe ausführlich Kapitel 21). \n"
-        "Dabei konzentriert sich der Bericht auf die Auswertung von Beratungsanfragen im Hinblick auf alle in § 1 \n"
-        "AGG genannten Kategorien sowie mehrdimensionale Diskriminierung. Die Antidiskriminierungsstelle \n"
-        "des Bundes und andere Antidiskriminierungsberatungsstellen erreichen aber auch Anfragen zu Diskrimi-\n"
-        "nierung aufgrund anderer, im AGG nicht genannter Merkmale (z. B. aufgrund des sozialen Status). Auf diese \n"
-        "16 Einleitung\n"
-        "Fälle wird in Kapitel 2.10.3 separat eingegangen. Neben Beratungsanfragen wurde für den Bericht auch die \n"
-        "für den Berichtszeitraum relevante Rechtsprechung im Bereich des Antidiskriminierungsrechts in den \n"
-        "Blick genommen. Dabei wurden ausgewählte Entscheidungen deutscher Gerichte zum AGG sowie des \n"
-        "Europäischen Gerichtshofs (EuGH), die die Auslegung und Anwendung des europäischen Rechts zum Dis-\n"
-        "kriminierungsschutz betreffen, ausgewertet. Zudem wurden bereits vorliegende, im Auftrag der Antidis-\n"
-        "kriminierungsstelle des Bundes erstellte Studien, die sich mit Diskriminierungserfahrungen und mögli-\n"
-        "chem Diskriminierungsschutz befassen, wie insbesondere die Studie „Möglichkeiten der Rechtsdurchsetzung \n"
-        "des Diskriminierungsschutzes bei der Begründung, Durchführung und Beendigung zivilrechtlicher Schuld-\n"
-        "verhältnisse: Bestandsaufnahme, Alternativen, Weiterentwicklung“ (Beigang et al. 2021), sowie weitere Lite-\n"
-        "ratur ergänzend bei der Erstellung des Berichts herangezogen.\n"
-        "Um möglichst umfassend Diskriminierungserfahrungen darzustellen, werden wie schon im letzten Be-\n"
-        "richt (Antidiskriminierungsstelle des Bundes 2017) insgesamt acht ausgewählte Lebensbereiche näher be-\n"
-        "trachtet, die für Menschen im alltäglichen Leben zentral sind. Dabei handelt es sich um die Bereiche, zu \n"
-        "denen Antidiskriminierungsberatungsstellen sowie die am Bericht beteiligten Beauftragten regelmäßig \n"
-        "Beratungsanfragen erhalten. Ausführlicher wird im Bericht auch auf alternative Möglichkeiten der Rechts-\n"
-        "durchsetzung wie beispielsweise die Schlichtung im Bereich private Dienstleistungen und Zugang zu \n"
-        "Gütern eingegangen (siehe Kapitel 2.3.2), da Beratungsanfragen immer wieder zeigen, wie schwierig es ist, \n"
-        "gegen Diskriminierungserfahrungen in diesem Kontext vorzugehen. Der Schutz vor Diskriminierung ist in \n"
-        "den einzelnen Bereichen z. T. unterschiedlich ausgestaltet, nicht alle Lebensbereiche fallen in den Schutz-\n"
-        "bereich des AGG, was sich auf die Möglichkeiten Betroffener, gegen Diskriminierung vorzugehen, aus-\n"
-        "wirken kann.2\n"
-        "Der Bericht „Diskriminierung in Deutschland – Erfahrungen, Risiken und Fallkonstellationen“ zeigt, dass \n"
-        "gesellschaftliche Debatten und spezifische Ereignisse das Aufkommen von Beratungsanfragen zu Diskri-\n"
-        "minierungserfahrungen wesentlich mitbestimmen können. Für den Berichtszeitraum ist beispielsweise \n"
-        "die #MeToo-Debatte ab Herbst 2017 zu nennen, die sexuelle Belästigung im Arbeitsleben stärker in die \n"
-        "öffentliche Diskussion brachte und in der Folge auch zu mehr Beratungsanfragen im Bereich sexueller Be-\n"
-        "lästigung bei der Antidiskriminierungsstelle des Bundes und anderen Beratungsstellen führte. Gleiches \n"
-        "gilt für die #MeTwo-Debatte aus dem Sommer 2018, aber auch die „Black Lives Matter“-Bewegung, die \n"
-        "Rassismus sowie rassistische Diskriminierung thematisiert und in deren Folge ein deutlicher Anstieg an \n"
-        "Beratungsanfragen zu beobachten war.\n"
-        "Aber auch Gerichtsurteile oder gesetzliche Veränderungen wie das Urteil des Bundesverfassungsgerichts \n"
-        "(BVerG) zum positiven Geschlechtseintrag für intersexuelle Menschen (Beschl. v. 10. Oktober 2017, Az. 1 \n"
-        "BvR 2019/16) und die im Anschluss Ende 2018 vollzogene Änderung des Personenstandrechts, das nun \n"
-        "auch einen positiven Geschlechtseintrag „divers“ vorsieht, führten zu mehr oder neuen Beratungsan fragen \n"
-        "an Antidiskriminierungsberatungsstellen.\n"
-        "17Einleitung\n"
-        "Darüber hinaus hat auch die Covid-19-Pandemie seit März 2020 das Beratungsaufkommen bei der Antidis-\n"
-        "kriminierungsstelle des Bundes und anderen Antidiskriminierungsberatungsstellen sehr stark beeinflusst \n"
-        "und führte sowohl zu deutlich mehr Beratungsanfragen als auch zu neuen Diskriminierungskonstella-\n"
-        "tionen. So erreichten die Antidiskriminierungsstelle des Bundes seit Beginn der Coronapandemie bis Ende \n"
-        "2020 rund 1.900 Beratungsanfragen mit AGG-Merkmalsbezug, die Diskriminierungserfahrungen in Zu-\n"
-        "sammenhang mit Covid-19 betrafen (siehe Kapitel 2.3.1).\n"
-        "Schließlich gibt es aber auch Konstellationen von Diskriminierung, die sich in den letzten vier Jahren – \n"
-        "aber auch schon in den Jahren davor (siehe Zweiter und Dritter Gemeinsamer Bericht) – wie ein roter \n"
-        "Faden durch die Beratungsanfragen ziehen, die bei den unterschiedlichen Stellen eingehen. Dazu zählen \n"
-        "Diskriminierungserfahrungen auf dem Wohnungsmarkt, die im Kontext der angespannten Wohnungs-\n"
-        "marktsituation insbesondere in größeren Städten weiter an Bedeutung gewonnen haben. Fehlende \n"
-        "Barriere fr eiheit und angemessene Vorkehrungen in unterschiedlichen Lebensbereichen sowie Altersdis-\n"
-        "kriminierung beim Zugang zum Arbeitsleben oder zu Krediten und privaten Versicherungen sind eben-\n"
-        "falls zentrale Themen. Genauso wie die Diskriminierung von kopftuchtragenden muslimischen Frauen \n"
-        "etwa beim Zugang zum Arbeitsleben, zu Fitnessstudios oder anderen Einrichtungen. Neben sexueller Be-\n"
-        "lästigung und anderen Formen von Diskriminierung aufgrund des Geschlechts im Arbeitsleben, beispiels-\n"
-        "weise die Entgeltdiskriminierung und Diskriminierung aufgrund von Schwangerschaft oder Elternschaft, \n"
-        "manifestiert sich auch rassistische Diskriminierung beim Zugang zu Clubs oder durch Sicherheitspersonal \n"
-        "dauerhaft in den Beratungsfällen und Anfragen. Der Bericht fokussiert somit neue, aber auch langjährige, \n"
-        "stabile Problemlagen, die bei der Bekämpfung von Diskriminierung nicht aus dem Blick geraten dürfen.\n"
-        "Insgesamt sind die Beratungsanfragen bzw. Eingaben bei der Antidiskriminierungsstelle des Bundes, bei \n"
-        "den Beauftragten der Bundesregierung, aber auch bei anderen Antidiskriminierungsberatungsstellen in \n"
-        "den Jahren des Berichtszeitraums gestiegen (siehe Kapitel 2.1). Das heißt nicht unbedingt, dass Menschen \n"
-        "in Deutschland mehr Diskriminierungserfahrungen machen, sondern weist darauf hin, dass Diskriminie-\n"
-        "rung stärker in das öffentliche Bewusstsein gerückt ist und mehr Menschen sich bei Diskriminierungser-\n"
-        "fahrungen beraten lassen bzw. dagegen vorgehen wollen. Auch ist es ein Hinweis darauf, dass Betroffenen \n"
-        "ihre Rechte und auch Beratungsstellen besser bekannt sind. Trotzdem ist davon auszugehen, dass bei \n"
-        "weitem nicht alle Menschen, die Diskriminierung erleben, diese auch melden. Das tatsächliche Aufkom-\n"
-        "men von Diskriminierung ist, wie Umfragen zeigen, deutlich höher, als es die Daten zum Beratungsauf-\n"
-        "kommen bei Antidiskriminierungsstellen widerspiegeln (siehe u. a. Antidiskriminierungsstelle des Bundes \n"
-        "2019). Studien zeigen, dass es unterschiedliche Gründe haben kann, warum Diskriminierungen nicht ge-\n"
-        "meldet werden. So gehen viele Betroffene von Diskriminierung beispielsweise davon aus, dass es nichts \n"
-        "bringen würde, gegen Diskriminierung vorzugehen. Eine Auseinandersetzung mit der Diskriminierungs-\n"
-        "erfahrung wird als belastend empfunden oder Betroffene haben Angst vor negativen Folgen einer Reak-\n"
-        "tion auf Diskriminierungserfahrungen (Beigang et al. 2017, S. 273 ff.).\n"
-        "Dieses sogenannte „Underreporting“ von Diskriminierungserfahrung bleibt ein Dunkelfeld. Es verweist \n"
-        "auf die Grenzen der Aussagekraft von Beratungsdaten und Anfragen. Diese sind nicht repräsentativ, sodass \n"
-        "auf ihrer Grundlage auch nicht beschrieben werden kann, wie viel Diskriminierung es in Deutschland gibt \n"
-        "und welche Gruppe wie genau betroffen sind. Zudem sind Diskriminierungserfahrungen, die in erster \n"
-        "Linie von den Betroffenen selbst berichtet werden, in der Regel subjektiv. Es kann also – anders als bei Ge-\n"
-        "richtsurteilen zu Fragen von Diskriminierung – nicht immer gesagt werden, ob es sich um Diskriminierun-\n"
-        "gen im juristischen Sinne (siehe Kapitel 1.2) handelt. Der Bericht zielt daher nicht darauf ab festzustellen, \n"
-        "in welchen Fällen es sich eindeutig um eine Benachteiligung im Sinne des AGG handelt. Vielmehr sollen \n"
-        "einerseits Diskriminierungswahrnehmungen aus der Sicht von Betroffenen dargestellt und andererseits \n"
-        "Diskriminierungsrisiken identifiziert werden.\n"
-        "18 Einleitung\n"
-        "Beratungsanfragen und Beschwerden, welche die Grundlage dieses Berichts bilden, ermöglichen es jedoch, \n"
-        "ein detailliertes Bild von Diskriminierungserfahrungen zu zeichnen und auch Diskriminierungserfahrun-\n"
-        "gen kleinerer Betroffenengruppen zu beleuchten. Zudem kann untersucht werden, in welchen Lebensbe-\n"
-        "reichen Anfragen zu bestimmten Diskriminierungsmerkmalen und -formen besonders häufig vorkom-\n"
-        "men. Daraus lassen sich Rückschlüsse über besondere Gefährdungslagen bestimmter gesellschaftlicher \n"
-        "Teilgruppen ziehen. Die Analyse von Beratungsanfragen und Beschwerden bietet zudem die Möglichkeit \n"
-        "aufzuzeigen, an welchen Stellen Hürden bei der Bearbeitung von Diskriminierungserfahrungen bzw. der \n"
-        "Rechtsdurchsetzung bestehen können. Darüber hinaus wird aber auch deutlich, wo und wie Wege gefun-\n"
-        "den werden können, Diskriminierungserfahrungen erfolgreich im Sinne der Betroffene zu begegnen. \n"
-        "Gleichzeitig liefert die Auswertung und Analyse von Beratungsdaten eine wichtige Grundlage für die Ent-\n"
-        "wicklung von Präventions- und Interventionsmaßnahmen.\n"
-        "Im Anschluss an dieses Kapitel werden im zweiten Abschnitt (Kapitel 2) Beratungsanfragen und Eingaben \n"
-        "sowohl überblicksartig (Kapitel 2.1) als auch vertiefend in acht ausgewählten Lebensbereichen (2.2 bis 2.9) \n"
-        "präsentiert. Dabei werden die Beratungsanfragen, die bei der Antidiskriminierungsstelle des Bundes, dem \n"
-        "Beauftragten der Bundesregierung für die Belange von Menschen mit Behinderungen und der Beauftrag-\n"
-        "ten der Bundesregierung für Migration, Flüchtlinge und Integration eingehen, vorgestellt und durch ein-\n"
-        "zelne Fallbeispiele veranschaulicht. Dies wird durch einen Überblick zu Beratungsanfragen und Beschwer-\n"
-        "den, die bei anderen staatlichen und nichtstaatlichen Antidiskriminierungsberatungsstellen eingehen, \n"
-        "ergänzt, um so ein breites und aktuelles Bild von Diskriminierung in Deutschland zu zeichnen. Relevante \n"
-        "Urteile des Europäischen Gerichtshofs im Bereich des europäischen Antidiskriminierungsrechts sowie \n"
-        "ausgewählte Entscheidungen deutscher Gerichte zum AGG vervollständigen die Darstellungen zu den ein-\n"
-        "zelnen Lebensbereichen. Darüber hinaus wird im Kapitel zu privaten Dienstleistungen und Gütern auf der \n"
-        "Grundlage der im Auftrag der Antidiskriminierungsstelle des Bundes erstellten Studie „Möglichkeiten der \n"
-        "Rechtsdurchsetzung des Diskriminierungsschutzes bei der Begründung, Durchführung und Beendigung \n"
-        "zivilrechtlicher Schuldverhältnisse: Bestandsaufnahme, Alternativen, Weiterentwicklung“ (Beigang et al. \n"
-        "2021) in einem extra Abschnitt (siehe Kapitel 2.3.2) auf die Herausforderungen der Rechtsdurchsetzung in \n"
-        "diesem Bereich vertiefend eingegangen. Dabei werden insbesondere verschiedene Vorgehensweisen der \n"
-        "Rechtsdurchsetzung wie die individuelle, kollektive und behördliche Rechtsdurchsetzung, aber auch alter-\n"
-        "native Ansätze der Rechtsdurchsetzung wie Schlichtungsverfahren anhand konkreter Fallstudien analy-\n"
-        "siert und bewertet. Schließlich werden in Kapitel 2.10 übergreifende Erkenntnisse zu den verschiedenen \n"
-        "Lebensbereichen dargestellt. Dabei werden die Ergebnisse der Unterkapitel im Hinblick auf Besonderhei-\n"
-        "ten in Bezug auf die Diskriminierungsmerkmale, die Diskriminierungsformen sowie die Bearbeitung von \n"
-        "Beratungsanfragen zu Diskriminierung und die Möglichkeiten der Rechtsdurchsetzung analysiert und zu-\n"
-        "sammengeführt. Außerdem wird auf die Bedeutung von Gleichstellungs- und Antidiskriminierungsdaten \n"
-        "eingegangen.\n"
-        "Im abschließenden dritten Abschnitt (Kapitel 3) werden Handlungsempfehlungen an Bund, Länder und \n"
-        "Kommunen, den Bundesgesetzgeber und an weitere Akteure präsentiert.\n"
-        "19Einleitung\n"
-        "1.2  Wie wird Diskriminierung definiert und \n"
-        "verstanden?\n"
-        "Der Bericht analysiert Benachteiligungen, die über Beschwerden und Beratungsanfragen, über Rechtspre-\n"
-        "chung oder Studienergebnisse thematisiert werden. Deshalb soll an dieser Stelle erläutert werden, was aus \n"
-        "rechtlicher und insbesondere menschenrechtlicher Sicht, aber auch aus der Sicht Betroffener und aus Sicht \n"
-        "der Beratungsstellen unter Diskriminierung verstanden wird. Nicht immer stimmt das, was Menschen all-\n"
-        "gemein unter Diskriminierung verstehen und wahrnehmen, überein mit dem, was juristisch – z. B. durch \n"
-        "das AGG – unter Benachteiligung verstanden wird.\n"
-        "In Deutschland ist der Diskriminierungsschutz in verschiedenen Rechtsnormen3 geregelt. Eine wichtige \n"
-        "gesetzliche Grundlage bietet das 2006 in Kraft getretene Allgemeine Gleichbehandlungsgesetz (AGG), das \n"
-        "die geschützten Diskriminierungskategorien benennt und verschiedenen Formen von Diskriminierung \n"
-        "umfänglich definiert. Dabei verwendet das deutsche Recht den Begriff der Benachteiligung4, während die \n"
-        "europäischen Rechtsquellen von Diskriminierung sprechen.\n"
-        "Der folgende Dreischritt bietet die wesentlichen Begriffsbausteine und ein rechtliches Prüfschema glei-\n"
-        "chermaßen: Eine Diskriminierung ist, wenn Menschen (1) in einer vergleichbaren Situation schlechter \n"
-        "behandelt werden, diese Schlechterbehandlung (2) an ein schützenswertes Merkmal anknüpft und (3) kein \n"
-        "sachlicher Rechtfertigungsgrund dafür vorliegt.\n"
-        "Diskriminierungsformen\n"
-        "Jede Form einer weniger günstigen Behandlung ist eine Benachteiligung. Dabei kommt es nicht darauf an, \n"
-        "dass die Benachteiligung vorsätzlich durch eine abwertende Haltung oder böswillige Absicht motiviert ist. \n"
-        "Entscheidend für die Diskriminierung ist der nachteilige Effekt, der den Betroffenen durch die Ungleich-\n"
-        "behandlung entsteht. Dem tragen die Diskriminierungsformen Rechnung, die in §  3 AGG beschrieben \n"
-        "werden.\n"
-        "Eine unmittelbare Benachteiligung liegt vor, wenn die Ungleichbehandlung direkt an einem der Diskrimi-\n"
-        "nierungsmerkmale ansetzt, z. B. bei Stellenausschreibungen mit diskriminierenden Altersgrenzen (Alter), \n"
-        "bei Kündigung wegen Schwangerschaft (Geschlecht) oder einer Verweigerung der Mitgliedschaft im Fit-\n"
-        "nessstudio wegen der ethnischen Herkunft (rassistische Diskriminierung).\n"
-        "Demgegenüber resultieren mittelbare Diskriminierungen aus scheinbar neutralen Kriterien, Praktiken \n"
-        "oder Regelungen, die zunächst für alle gleichermaßen gelten. In ihrem Effekt aber wirken sie sich auf be-\n"
-        "stimmte Gruppen stärker benachteiligend aus als auf andere. Wenn in Teilzeit Beschäftigte nicht in dem \n"
-        "Umfang entlohnt werden, der dem Anteil ihrer Arbeitszeit an der Arbeitszeit vergleichbarer Vollzeitbe-\n"
-        "schäftigter entspricht, sondern schlechter bezahlt werden, kann dies ein Indiz für mittelbare Benachteili-\n"
-        "gung von Frauen wegen des Geschlechts sein, da in Teilzeitbeschäftigungsverhältnissen überproportional \n"
-        "oft Frauen arbeiten.\n"
-        "20 Einleitung\n"
-        "Das AGG beschreibt die Belästigung als weitere Form der Diskriminierung. Belästigungen sind uner-\n"
-        "wünschte Verhaltensweisen, die eine Person wegen eines nach dem AGG geschützten Merkmals ein-\n"
-        "schüchtern, beleidigen oder erniedrigen und ein feindliches Umfeld schaffen oder zu schaffen bezwecken. \n"
-        "Belästigungen können Teil von Mobbingkontexten sein. Mobbing definiert sich dadurch, dass die würde-\n"
-        "verletzenden Handlungen über einen längeren Zeitraum andauern, zielgerichtet und systematisch statt-\n"
-        "finden und auf eine Persönlichkeitsverletzung der gemobbten Person abzielen. Mobbing kann an ein AGG-\n"
-        "Merkmal anknüpfen, in diesen Fällen können Belästigungen und sexuelle Belästigungen Elemente von \n"
-        "Mobbing sein. Mobbing muss allerdings nicht mit AGG-Merkmalen in Zusammenhang stehen, sondern \n"
-        "kann beispielsweise auf Spannung in der Arbeitseinheit, Machtkämpfen oder persönlichen Abneigungen \n"
-        "beruhen (Antidiskriminierungsstelle des Bundes 2014, S. 55 ff.). Im Gegensatz zu Belästigung ist für den \n"
-        "Tatbestand des Mobbings ein Vorsatz erforderlich.\n"
-        "Eine spezifische Form der Belästigung ist die sexuelle Belästigung, die durch ein unerwünschtes sexuell \n"
-        "bestimmtes Verhalten verursacht wird. Diese Verhaltensweisen können z. B. unangemessene sexuelle An-\n"
-        "spielungen, unerwünschte E-Mails mit sexuellem Inhalt, das Verbreiten pornografischen Materials oder \n"
-        "unangemessene körperliche Berührungen sein. Die sexuelle Belästigung verletzt die Würde der betroffe-\n"
-        "nen Person. Dabei geht es nicht darum, ob die Würdeverletzung beabsichtigt ist. Überwiegend sind Frauen \n"
-        "von sexueller Belästigung betroffen. Das Diskriminierungsverbot durch sexuelle Belästigung gilt aber in \n"
-        "gleicher Weise auch für Männer, trans* Personen und inter* geschlechtliche Menschen.\n"
-        "Schließlich gilt auch die Anweisung zur Benachteiligung als Diskriminierung, wenn beispielsweise ein \n"
-        "Geschäftsführer einer Drogeriekette seine Personalverantwortlichen anweist, Bewerbungen von kopf-\n"
-        "tuchtragenden Frauen von vornherein abzulehnen.\n"
-        "Diskriminierungsmerkmale\n"
-        "Im Alltagsverständnis werden viele Abwertungs- und Ungerechtigkeitserfahrungen von Betroffenen als \n"
-        "Diskriminierung benannt. Aber nicht jede Ungleichbehandlung ist auch eine Diskriminierung im recht-\n"
-        "lichen Sinne. Der juristische Diskriminierungsbegriff grenzt Diskriminierung auf diejenigen Benachteili-\n"
-        "gungen ein, die an wesentliche und meist unveränderbare Identitätsmerkmale von Menschen anknüpfen. \n"
-        "Diese Merkmale5 sind im Diskriminierungsschutz nicht willkürlich festgelegt, sondern mit historisch ge-\n"
-        "wachsenen Machtstrukturen verknüpft. So ist z. B. das Merkmal der ethnischen Herkunft bzw. „Rasse“ eine \n"
-        "Kategorie, die nicht ohne Rassismus und Kolonialismus gedacht werden kann.\n"
-        "Statt von Merkmalen spricht das AGG in § 1 von den folgenden sechs „Diskriminierungsgründen“: „Rasse“ \n"
-        "und ethnische Herkunft, Geschlecht, Religion und/oder Weltanschauung, Behinderung, Alter sowie sexu-\n"
-        "elle Identität.\n"
-        "Das Merkmal der ethnischen Herkunft oder „Rasse“6 bezieht sich auf Kategorien wie Hautfarbe, äußere Er-\n"
-        "scheinung, Sprache oder Einwanderungs- und Fluchtgeschichte. Die Staatsangehörigkeit ist nicht durch \n"
-        "das AGG direkt geschützt, kann aber mittelbar als rassistischer Diskriminierungsgrund gewertet werden, \n"
-        "21Einleitung\n"
-        "wenn beispielsweise ein Wohnungsbesitzer pauschal nicht an Syrer*innen vermieten will. Der Schutzum-\n"
-        "fang gegen rassistische Diskriminierungen ist im Vergleich zu den anderen Diskriminierungsgründen aus \n"
-        "§ 1 AGG der umfassendste. Er erstreckt sich auf alle Verträge, die den Zugang zu Gütern und Dienstleistun-\n"
-        "gen regeln, während dies bei den anderen Merkmalen nur in Bezug auf Verträge der Fall ist, die sog. \n"
-        "Massengeschäfte darstellen.\n"
-        "Diskriminierungen wegen des Geschlechts beziehen sich auf Frauen und Männer und umfassen Benach-\n"
-        "teiligungen wegen Schwangerschaft und Mutterschaft. Trans* Geschlechtlichkeit und inter* Geschlecht-\n"
-        "lichkeit als Kategorien von Geschlechtsidentität werden ebenfalls unter den Schutzgrund Geschlecht \n"
-        "erfasst.\n"
-        "Die Diskriminierungsmerkmale Religion und Weltanschauung sind im AGG zusammengefasst, genießen \n"
-        "aber nicht denselben Schutzumfang. Benachteiligungen wegen einer Weltanschauung sind nur im \n"
-        "Arbeitsrecht, nicht aber im zivilrechtlichen Bereich verboten.\n"
-        "Das AGG verbietet weiterhin Benachteiligungen wegen einer Behinderung. Das Verständnis von Behinde-\n"
-        "rung umfasst neben körperlichen Beeinträchtigungen auch chronische Krankheiten und psychische Be-\n"
-        "einträchtigungen, beispielsweise HIV-Erkrankungen, Depression oder schweres Rheuma. Da das AGG den \n"
-        "Begriff der Behinderung nicht näher definiert, ist dabei neben der Definition aus dem Sozialgesetzbuch \n"
-        "auch die Begriffsbestimmung der UN-Behindertenrechtskonvention (UN-BRK) heranzuziehen. Danach \n"
-        "zählen zu „den Menschen mit Behinderungen (…) Menschen, die langfristige körperliche, seelische, geistige \n"
-        "oder Sinnesbeeinträchtigungen haben, welche sie in Wechselwirkungen mit verschiedenen Barrieren an \n"
-        "der vollen, wirksamen und gleichberechtigten Teilhabe an der Gesellschaft hindern können“. An dieser \n"
-        "Definition orientiert sich auch das Behindertengleichstellungsgesetz (BGG) aus dem Jahr 2002. Ziel des \n"
-        "BGG ist es u. a., „die Benachteiligung von Menschen mit Behinderungen zu beseitigen und zu verhindern \n"
-        "(…).“ Die UN-BRK betont, dass Behinderungen durch Barrieren verursacht werden sowie Teilhabe und \n"
-        "Nichtdiskriminierung durch den Abbau dieser baulichen, organisationalen und einstellungsbedingten \n"
-        "Barrieren befördert wird.\n"
-        "Mit dem Diskriminierungsmerkmal Alter ist jedes Lebensalter gemeint, es bezieht also jüngere Menschen \n"
-        "wie auch ein hohes Lebensalter mit ein.\n"
-        "Schließlich gilt der Schutz vor Diskriminierung auch in Bezug auf die sexuelle Identität, was Benachteili-\n"
-        "gungen aufgrund von homosexuellen, bisexuellen oder heterosexuellen Lebensweisen umfasst.\n"
-        "Ob eines oder mehrere dieser Merkmale tatsächlich vorliegen oder nur zugeschrieben werden, ist für das \n"
-        "Vorliegen einer Diskriminierung nicht wichtig. Zentral für die Beurteilung als Diskriminierung ist es viel-\n"
-        "mehr, dass die Betroffenen bestimmten Gruppen zugeordnet werden – unabhängig davon, ob sich diejeni-\n"
-        "gen selbst dieser Kategorie zugehörig fühlen.\n"
-        "Manche internationale Menschenrechtskonventionen beschränken sich nicht auf die im AGG aufgeführ-\n"
-        "ten sechs Diskriminierungsmerkmale. So wird in der Europäischen Grundrechtecharta explizit auch das \n"
-        "Merkmal der „sozialen Herkunft“ (Art.  21 GRC) genannt. Die Europäische Menschenrechtskonvention \n"
-        "(EMRK) bezieht das Diskriminierungsverbot z. B. auf die politische und sonstige Anschauung, auf das Ver-\n"
-        "mögen, auf Geburt oder sonstigen Status (§ 14 EMRK). Die Aufzählung der EMRK ist beispielhaft und offen \n"
-        "für weitere Kategorien. Diese Strukturoffenheit spiegelt sich in der Auswahl an Diskriminierungsmerk-\n"
-        "malen wider, die die europäischen Mitgliedsstaaten in ihren jeweiligen Antidiskriminierungsgesetzgebun-\n"
-        "22 Einleitung\n"
-        "gen getroffen haben.7 So ist beispielsweise der soziale Status ein Schutzgrund in einigen Staaten (z. B. Kroa-\n"
-        "tien, Spanien, Schweiz), ebenso wie der Personenstand / die Familiensituation (Belgien, Frankreich, Estland) \n"
-        "oder die politische Einstellung (z. B. Dänemark, Bulgarien, Italien, Norwegen). Auch im bundesdeutschen \n"
-        "Kontext werden die Weiterentwicklungsmöglichkeiten des gesetzlichen Merkmalskatalogs in § 1 AGG dis-\n"
-        "kutiert. Dabei stehen insbesondere die Aufnahme der Schutzgründe familiärer Status, sozioökonomischer \n"
-        "Status sowie Staatsangehörigkeit in der Diskussion (vgl. Ernst & Young Law GmbH 2019). Dem Landes-\n"
-        "Antidiskriminierungsgesetz (LADG) von Berlin liegt beispielsweise ein erweiterter Katalog zu schützender \n"
-        "Diskriminierungsmerkmale8 zugrunde, in dem z. B. der soziale Status und chronische Erkrankungen \n"
-        "einbezogen werden.\n"
-        "Mehrdimensionale und intersektionale Diskriminierung\n"
-        "Diskriminierung kann nicht nur an einzelne Merkmale anknüpfen, sondern verschiedene Merkmale kön-\n"
-        "nen auch gleichzeitig Anknüpfungspunkte für Diskriminierung sein. Deshalb berücksichtigt der Gesetz-\n"
-        "geber mit § 4 AGG auch, dass mehrere der in § 1 genannten Gründe zu Diskriminierung führen können \n"
-        "und jeder einzelne Grund einer gesonderten Rechtfertigung bedarf. Man spricht in diesem Fall von Mehr-\n"
-        "fachdiskriminierung, mehrdimensionaler oder intersektionaler Diskriminierung, die aber im AGG nicht \n"
-        "näher – auch im Hinblick auf die Rechtsfolgen – definiert wird.\n"
-        "Einerseits kann eine Person aufgrund unterschiedlicher Zuschreibungen bzw. Merkmale in unterschied-\n"
-        "lichen Situationen Diskriminierung erleben. So kann beispielsweise eine behinderte Frau bei der Bewer-\n"
-        "bung um eine neue Anstellung wegen ihrer Behinderung schlechtere Zugangschancen am Arbeitsmarkt \n"
-        "haben und im Arbeitsverhältnis als Frau schlechter bezahlt werden als Männer im gleichen Arbeitsverhält-\n"
-        "nis (Gender Pay Gap). Beide Formen der Diskriminierung sind hierbei getrennt voneinander benenn- und \n"
-        "analysierbar, betreffen aber dieselbe Person. Das erste Diskriminierungsrisiko kann alle Menschen mit Be-\n"
-        "hinderung unabhängig vom Geschlecht treffen, die zweite Diskriminierungsform stellt ein Risiko für alle \n"
-        "Frauen dar, unabhängig von einer etwaigen Behinderung. Hier kann von einer additiven mehrdimen-\n"
-        "sionalen Diskriminierung gesprochen werden.\n"
-        "Daneben gibt es die intersektionale Diskriminierung. Eine Diskriminierungserfahrung verläuft demnach \n"
-        "intersektional, wenn sich verschiedene Merkmale in der Situation überschneiden und qualitativ eine neue \n"
-        "Diskriminierungserfahrung hervorbringen (Fredman 2016, S. 7). Wird beispielsweise eine Frau mit Behin-\n"
-        "derungen bei der Bewerbung um einen Arbeitsplatz diskriminiert, weil sie behindert ist und man ihr die \n"
-        "Arbeit nicht zutraut und gleichzeitig weil sie eine Frau ist und vermutet wird, dass sie bald schwanger wird, \n"
-        "handelt es sich um eine intersektionale Diskriminierung. Dabei wirken Geschlecht und Behinderung der-\n"
-        "art spezifisch zusammen, dass sie nicht mehr getrennt voneinander zu betrachten sind. Durch diese Be-\n"
-        "trachtungsweise kann Spezifisches der Diskriminierungserfahrung herausgestellt (Walgenbach 2012, S. 11) \n"
-        "und das Ineinandergreifen verschiedener Machtverhältnisse aufgezeigt werden. Die verschiedenen For-\n"
-        "men mehrdimensionaler Diskriminierung sind nicht immer trennscharf voneinander abzugrenzen, bei \n"
-        "allen aber geht es um die Komplexität von Diskriminierung (vgl. Baer et al. 2010).\n"
-        "23Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen",
-        toc[2].text,
-    )
+
     # 1.1
     tc.assertEqual("Zielsetzung und Grundlage des Berichts", toc[2].sections[0].name)
     tc.assertEqual("15", toc[2].sections[0].start_page)
-    tc.assertEqual(
+    expected_objectives = (
         "1.1 Zielsetzung und Grundlage des Berichts\n"
         "Der Schutz vor Diskriminierung, Chancengerechtigkeit und Maßnahmen der Antidiskriminierung sind \n"
         "zentrale Bausteine für den gesellschaftlichen und wirtschaftlichen Zusammenhalt in Deutschland. Sie tra-\n"
@@ -711,9 +409,9 @@ def test_pdf__3_table_of_contents() -> None:
         "eingegangen.\n"
         "Im abschließenden dritten Abschnitt (Kapitel 3) werden Handlungsempfehlungen an Bund, Länder und \n"
         "Kommunen, den Bundesgesetzgeber und an weitere Akteure präsentiert.\n"
-        "19Einleitung",
-        toc[2].sections[0].text,
+        "19Einleitung"
     )
+    tc.assertEqual(expected_objectives, toc[2].sections[0].text)
     tc.assertEqual(
         [
             "1 Di es umfasst auch Diskriminierungserfahrungen aufgrund der Geschlechtsidentität.",
@@ -724,12 +422,13 @@ def test_pdf__3_table_of_contents() -> None:
         ],
         toc[2].sections[0].footnote,
     )
+
     # 1.2
     tc.assertEqual(
         "Wie wird Diskriminierung definiert und verstanden?", toc[2].sections[1].name
     )
     tc.assertEqual("19", toc[2].sections[1].start_page)
-    tc.assertEqual(
+    expected_definition = (
         "1.2  Wie wird Diskriminierung definiert und \n"
         "verstanden?\n"
         "Der Bericht analysiert Benachteiligungen, die über Beschwerden und Beratungsanfragen, über Rechtspre-\n"
@@ -878,9 +577,9 @@ def test_pdf__3_table_of_contents() -> None:
         "und das Ineinandergreifen verschiedener Machtverhältnisse aufgezeigt werden. Die verschiedenen For-\n"
         "men mehrdimensionaler Diskriminierung sind nicht immer trennscharf voneinander abzugrenzen, bei \n"
         "allen aber geht es um die Komplexität von Diskriminierung (vgl. Baer et al. 2010).\n"
-        "23Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen",
-        toc[2].sections[1].text,
+        "23Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen"
     )
+    tc.assertEqual(expected_definition, toc[2].sections[1].text)
     tc.assertEqual(
         [
             "3  Di ese Rechtsnormen sind z. B. Art. 3 Abs. 2 und 3 GG, § 33c SGB I, § 7 Abs. 1 BGG, Menschenrechtliche Übereinkommen.",
@@ -901,12 +600,16 @@ def test_pdf__3_table_of_contents() -> None:
         ],
         toc[2].sections[1].footnote,
     )
+
+    tc.assertEqual(
+        f"1. Einleitung\n{expected_objectives}\n{expected_definition}",
+        toc[2].text,
+    )
     tc.assertEqual(
         toc[2].sections[0].footnote + toc[2].sections[1].footnote,
         toc[2].footnote,
     )
 
-    #
     tc.assertEqual(
         "Beratungsanfragen und Problemlagen in unterschiedlichen Lebensbereichen",
         toc[3].name,
@@ -1564,7 +1267,15 @@ def test_pdf_table_extraction_3() -> None:
                 "Walmsley",
             ],
             [
-                "Board Diversity Representation of gender, ethnic, or other perspectives that expand the Board’s understanding of the needs and viewpoint of our customers, partners, employees, governments, and other stakeholders worldwide.",
+                normalize_text(
+                    """
+                    Board Diversity
+                    Representation of gender, ethnic, or other perspectives that expand
+                    the Board’s understanding of the needs and viewpoint of our
+                    customers, partners, employees, governments, and other stakeholders
+                    worldwide.
+                    """
+                ),
                 None,
                 None,
                 "✓",
@@ -1579,7 +1290,14 @@ def test_pdf_table_extraction_3() -> None:
                 "✓",
             ],
             [
-                "Financial Leadership of a financial firm or management of the finance function of an enterprise, resulting in proficiency in complex financial management, capital allocation, and financial reporting processes.",
+                normalize_text(
+                    """
+                    Financial
+                    Leadership of a financial firm or management of the finance function
+                    of an enterprise, resulting in proficiency in complex financial
+                    management, capital allocation, and financial reporting processes.
+                    """
+                ),
                 None,
                 "✓",
                 "✓",
@@ -1594,7 +1312,15 @@ def test_pdf_table_extraction_3() -> None:
                 None,
             ],
             [
-                "Global Business Experience driving business success in markets around the world, with an understanding of diverse business environments, economic conditions, cultures, and regulatory frameworks, and a broad perspective on global market opportunities.",
+                normalize_text(
+                    """
+                    Global Business
+                    Experience driving business success in markets around the world,
+                    with an understanding of diverse business environments, economic
+                    conditions, cultures, and regulatory frameworks, and a broad
+                    perspective on global market opportunities.
+                    """
+                ),
                 None,
                 "✓",
                 "✓",
@@ -1609,7 +1335,16 @@ def test_pdf_table_extraction_3() -> None:
                 "✓",
             ],
             [
-                "Leadership Extended leadership experience for a significant enterprise, resulting in a practical understanding of organizations, processes, strategic planning, and risk management. Demonstrated strengths in developing talent, planning succession, and driving change and long-term growth.",
+                normalize_text(
+                    """
+                    Leadership
+                    Extended leadership experience for a significant enterprise,
+                    resulting in a practical understanding of organizations, processes,
+                    strategic planning, and risk management. Demonstrated strengths in
+                    developing talent, planning succession, and driving change and
+                    long-term growth.
+                    """
+                ),
                 "✓",
                 "✓",
                 "✓",
@@ -1624,7 +1359,16 @@ def test_pdf_table_extraction_3() -> None:
                 "✓",
             ],
             [
-                "Mergers and Acquisitions A history of leading growth through acquisitions and other business combinations, with the ability to assess “build or buy” decisions, analyze the fit of a target with a company’s strategy and culture, accurately value transactions, and evaluate operational integration plans.",
+                normalize_text(
+                    """
+                    Mergers and Acquisitions
+                    A history of leading growth through acquisitions and other business
+                    combinations, with the ability to assess “build or buy” decisions,
+                    analyze the fit of a target with a company’s strategy and culture,
+                    accurately value transactions, and evaluate operational integration
+                    plans.
+                    """
+                ),
                 "✓",
                 "✓",
                 "✓",
@@ -1639,7 +1383,13 @@ def test_pdf_table_extraction_3() -> None:
                 "✓",
             ],
             [
-                "Sales and Marketing Experience developing strategies to grow sales and market share, build brand awareness and equity, and enhance enterprise reputation.",
+                normalize_text(
+                    """
+                    Sales and Marketing
+                    Experience developing strategies to grow sales and market share,
+                    build brand awareness and equity, and enhance enterprise reputation.
+                    """
+                ),
                 None,
                 None,
                 "✓",
@@ -1654,7 +1404,16 @@ def test_pdf_table_extraction_3() -> None:
                 "✓",
             ],
             [
-                "Technology A significant background working in technology, resulting in knowledge of how to anticipate technological trends, innovate through disruptive technologies like artificial intelligence, extend or create new business models, or oversee complex risks like cybersecurity.",
+                normalize_text(
+                    """
+                    Technology
+                    A significant background working in technology, resulting in
+                    knowledge of how to anticipate technological trends, innovate
+                    through disruptive technologies like artificial intelligence, extend
+                    or create new business models, or oversee complex risks like
+                    cybersecurity.
+                    """
+                ),
                 "✓",
                 None,
                 None,
@@ -1683,8 +1442,18 @@ def test_pdf_table_extraction_3() -> None:
                 "Award Date",
                 "Number of Shares or Units of Stock That Have Not Vested1 (#)",
                 "Market Value of Shares or Units of Stock That Have Not Vested2 ($)",
-                "Equity Incentive Plan Awards: Number of Unearned Shares, Units or Other Rights That Have Not Vested3 (#)",
-                "Equity Incentive Plan Awards: Market or Payout Value of Unearned Shares, Units, or Other Rights That Have Not Vested2 ($)",
+                normalize_text(
+                    """
+                    Equity Incentive Plan Awards: Number of Unearned Shares, Units or
+                    Other Rights That Have Not Vested3 (#)
+                    """
+                ),
+                normalize_text(
+                    """
+                    Equity Incentive Plan Awards: Market or Payout Value of Unearned
+                    Shares, Units, or Other Rights That Have Not Vested2 ($)
+                    """
+                ),
             ],
             ["Satya Nadella", "9/19/2022", "308,8704", "153,635,027", None, None],
             [None, "9/19/2023", None, None, "305,100", "151,759,791"],
@@ -1735,10 +1504,15 @@ def test_pdf_table_extraction_4() -> None:
     table = pdf.units[0].tables[0]
     tc.assertIsNone(table.name)
     tc.assertEqual(
-        "Table 1: (RQ1) Effectiveness of different methods in detecting bugs in plausible programs. "
-        "k denotes the number of generated program variants. R, P, and F denote recall, precision, "
-        "and F1 score. Bold numbers indicate the best F1 scores. Overall, TrickCatcher shows the "
-        "best effectiveness in detecting bugs in both human-written and AI-generated plausible programs.",
+        normalize_text(
+            """
+            Table 1: (RQ1) Effectiveness of different methods in detecting bugs in
+            plausible programs. k denotes the number of generated program variants. R,
+            P, and F denote recall, precision, and F1 score. Bold numbers indicate the
+            best F1 scores. Overall, TrickCatcher shows the best effectiveness in
+            detecting bugs in both human-written and AI-generated plausible programs.
+            """
+        ),
         table.caption,
     )
     tc.assertEqual((17, 11), table.dimensions)
@@ -1769,9 +1543,14 @@ def test_pdf_table_extraction_4() -> None:
     ablation = pdf.units[1].tables[0]
     tc.assertIsNone(ablation.name)
     tc.assertEqual(
-        "Table 2: (RQ3) Results of ablation study. “PG”, “IG”, and “DT” represent different ways "
-        "to perform program variant generation, input generation, and differential testing, "
-        "respectively. “R”, “P”, and “F” represent recall, precision, and F1 score, respectively.",
+        normalize_text(
+            """
+            Table 2: (RQ3) Results of ablation study. “PG”, “IG”, and “DT” represent
+            different ways to perform program variant generation, input generation, and
+            differential testing, respectively. “R”, “P”, and “F” represent recall,
+            precision, and F1 score, respectively.
+            """
+        ),
         ablation.caption,
     )
     tc.assertEqual((8, 19), ablation.dimensions)
