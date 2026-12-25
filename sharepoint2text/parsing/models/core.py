@@ -450,7 +450,8 @@ class ExtractedDocument(_AnnotationAccess):
         """Yield attachment records in source order, optionally visiting children.
 
         Args:
-            recursive: If true, parse supported payloads lazily to find nested records.
+            recursive: Set to True to visit nested records. Defaults to direct
+                attachments only.
             max_depth: Maximum attachment levels, with direct records at level one.
 
         Yields:
@@ -469,12 +470,13 @@ class ExtractedDocument(_AnnotationAccess):
                 yield item
 
     def iter_attachment_documents(
-        self, *, recursive: bool = True, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH
+        self, *, recursive: bool = False, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH
     ) -> Iterator[ExtractedDocument]:
         """Extract attached documents lazily in depth-first order without caching them.
 
         Args:
-            recursive: If true, visit nested attachments after each parent document.
+            recursive: Set to True to visit nested attachments after each parent
+                document. Defaults to direct attachments only.
             max_depth: Maximum attachment levels, with direct records at level one.
 
         Yields:

@@ -31,8 +31,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   overrides the filename suffix. An unknown suffix falls back to `mime_type`.
 - Traverse [nested attachments](README.md#recursively-read-mail-attachments) with
   `iter_attachments(recursive=True)` or lazily extract supported documents
-  with `iter_attachment_documents()`, which recurses by default. Both
-  iterators accept `max_depth` and default to a limit of five levels.
+  with `iter_attachment_documents(recursive=True)`. Both iterators default
+  to direct attachments and accept `max_depth` to limit recursive traversal
+  to five levels by default.
 - [Navigate by chapter and section](README.md#navigate-by-table-of-contents)
   through `ExtractedDocument.tables_of_contents`. Read generated tables of
   contents in DOCX and ODT, PDF bookmarks, and EPUB 3 navigation or EPUB 2

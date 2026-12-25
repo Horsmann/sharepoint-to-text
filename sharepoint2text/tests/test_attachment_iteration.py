@@ -31,6 +31,21 @@ def _message() -> sp.ExtractedDocument:
     )
 
 
+def test_attachment_iterators_default_to_direct_children() -> None:
+    """Keep nested attachments opt-in even when the depth limit allows them."""
+    mail = _message()
+
+    tc.assertEqual(mail.attachments, list(mail.iter_attachments()))
+    tc.assertEqual(
+        ["Child.EML", "Readme"],
+        [doc.source.filename for doc in mail.iter_attachment_documents()],
+    )
+    tc.assertEqual(
+        ["Child.EML", "Readme"],
+        [doc.source.filename for doc in mail.iter_attachment_documents(max_depth=2)],
+    )
+
+
 def test_attachment_order_and_depth() -> None:
     """Preserve direct records, traverse supported children and skip absent payloads."""
     mail = _message()

@@ -716,22 +716,22 @@ assert not document_without_attachments.attachments
 
 ### Recursively read mail attachments
 
-Use `iter_attachments()` for direct records or pass `recursive=True` to
-visit nested records depth first. To read the content of each supported
-attachment, including every document in a mailbox or archive, use
-`iter_attachment_documents()`.
+Both iterators default to direct attachments. Use `iter_attachments()` for
+attachment records and `iter_attachment_documents()` for extracted content,
+including every document in an attached mailbox or archive. Pass
+`recursive=True` to either iterator to visit nested attachments depth first.
 
 ```python
 import sharepoint2text
 
 for message in sharepoint2text.read_file("mailbox.mbox"):
-    for child in message.iter_attachment_documents(max_depth=3):
+    for child in message.iter_attachment_documents(recursive=True, max_depth=3):
         print(child.source.path, child.full_text)
 ```
 
-The document iterator is recursive by default. Pass `recursive=False` for
-direct children only. Both iterators count direct attachments as level one
-and limit traversal to five levels by default. They reuse any existing
+Both iterators count direct attachments as level one and limit traversal
+to five levels by default. Setting `max_depth` alone does not enable recursion.
+They reuse any existing
 `extracted_document` and otherwise parse bytes lazily using the default
 `read_bytes` limits. They leave the source records unchanged. Missing
 payloads and unsupported types produce no child documents. Other extraction
