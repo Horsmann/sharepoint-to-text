@@ -14,6 +14,27 @@ tc = TestCase()
 tc.maxDiff = None
 
 _CAPTUM = "sharepoint2text/tests/resources/osx_formats/Captum_NeurIPS_2019_final.key"
+_WORKSHOP = "sharepoint2text/tests/resources/osx_formats/Microservices Workshop.key"
+_NETFLIX_NOTES = (
+    "I started giving talks on what Netflix was doing in cloud in 2009. The first "
+    "few times I presented the reaction was incredulous. People didn’t believe "
+    "we would be attempting something so crazy.\n\n"
+    "By 2010 as the migration continued the reaction shifted to accepting that "
+    "we really were doing cloud, but that it wouldn’t work. We would be back "
+    "building datacenters soon enough.\n\n"
+    "In 2011 we had finished migrating Netflix to cloud and it was working well "
+    "enough that people could see that it was an interesting thing to have done, "
+    "but the consensus was that this was not relevant to anyone else in the "
+    "industry. Netflix was a unique Unicorn case.\n\n"
+    "The agility and speed of deployment started to win converts, and in 2012 "
+    "the most common comment was that people would like to be doing what Netflix "
+    "was doing in cloud, but there was no way to bridge the gap from where they "
+    "were now, to where they needed to be.\n\n"
+    "Netflix agressively open sourced it’s Cloud Native platform in 2012 and "
+    "2013, ending the year with 39 projects on Github. When I met with companies "
+    "in 2013 it became common to find that they were already using some parts "
+    "of NetflixOSS and were working on how to use more.\n"
+)
 _DEFINITION = (
     "What is Model Interpretability ?\n"
     "The definition of interpretability is rather elusive but let’s define it as\n\n\n"
@@ -54,10 +75,8 @@ def test_osx_keynote__1() -> None:
 
 
 def test_osx_keynote__2() -> None:
-    """Verify the Microservices Workshop metadata and all four slides."""
-    (deck,) = sp.read_file(
-        "sharepoint2text/tests/resources/osx_formats/Microservices Workshop.key"
-    )
+    """Verify the Workshop metadata, visible slides and separate speaker notes."""
+    (deck,) = sp.read_file(_WORKSHOP)
     tc.assertEqual(4, len(deck.units))
     tc.assertDictEqual(
         {
@@ -105,6 +124,7 @@ def test_osx_keynote__2() -> None:
         normalize_text(deck.units[0].text),
     )
     tc.assertEqual("Setting the Scene", deck.units[1].text)
+    tc.assertIsNone(deck.units[1].annotation_text(kind="note", unit_kind="slide"))
 
     # Unit 2
     tc.assertEqual(
@@ -115,6 +135,10 @@ def test_osx_keynote__2() -> None:
         normalize_text(deck.units[2].text),
     )
     tc.assertEqual(4, len(deck.units[2].images))
+    tc.assertEqual(
+        "Analytics and Back Office are the current hot investments",
+        deck.units[2].annotation_text(kind="note", unit_kind="slide"),
+    )
 
     # Unit 3
     tc.assertEqual(
@@ -125,6 +149,36 @@ def test_osx_keynote__2() -> None:
         "“We’d like to do that but can’t” – 2012 "
         "“We’re on our way using Netflix OSS code” – 2013",
         normalize_text(deck.units[3].text),
+    )
+    tc.assertEqual(
+        _NETFLIX_NOTES, deck.units[3].annotation_text(kind="note", unit_kind="slide")
+    )
+    tc.assertEqual(
+        [sp.Annotation(kind="note", text=_NETFLIX_NOTES)], deck.units[3].annotations
+    )
+
+
+def test_keynote_workshop_notes_in_text() -> None:
+    """Append the commentary once when requested and keep it available separately."""
+    (deck,) = sp.read_file(_WORKSHOP, extract_annotations=True, ignore_images=True)
+    slide = deck.units[3]
+    tc.assertEqual(
+        "Typical reactions to my Netflix talks…\n"
+        "“You guys are crazy! Can’t believe it”\n– 2009\n\n"
+        "“What Netflix is doing won’t work”\n– 2010\n\n"
+        "It only works for ‘Unicorns’ like Netflix”\n– 2011\n\n"
+        "“We’d like to do \nthat but can’t”\n– 2012\n\n"
+        "“We’re on our way using Netflix OSS code”\n– 2013\n"
+        f"[Note: {_NETFLIX_NOTES}]",
+        slide.text,
+    )
+    tc.assertEqual(
+        _NETFLIX_NOTES, slide.annotation_text(kind="note", unit_kind="slide")
+    )
+    restored = sp.document_from_json(sp.document_to_json(deck))
+    tc.assertEqual(
+        _NETFLIX_NOTES,
+        restored.units[3].annotation_text(kind="note", unit_kind="slide"),
     )
 
 

@@ -37,6 +37,11 @@ All images, tables, and annotations belong to units. Use the iterator methods
 `document.iter_images()`, `document.iter_tables()`, and `document.iter_annotations()`
 to traverse all records across all units in document order.
 
+Use [annotation queries](../README.md#annotations-speaker-notes-and-comments)
+on a unit or document. `annotations_by_kind()` groups records,
+`iter_annotations(kind="comment")` yields individual comments, and
+`annotation_text(kind="note", unit_kind="slide")` joins presenter notes.
+
 ## Tables of Contents
 
 DOCX and ODT expose generated tables of contents, PDF exposes its bookmark

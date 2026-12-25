@@ -274,14 +274,53 @@ for XLSX and XLSM, `"xlsb.hidden"` for XLSB, or `"xls.hidden"` for XLS.
 The workbook subject is in `metadata.subject`. A separate description, when
 present, is in `metadata.properties["xlsx.description"]` or `"xlsb.description"`.
 
-PPTX, PPTM and Keynote speaker notes appear as `kind="note"` in slide annotations.
+### Annotations, speaker notes and comments
+
+`unit.annotations` stores the original ordered list of `Annotation` records.
+Both `ContentUnit` and `ExtractedDocument` support the same three methods.
+
+| Method | Result |
+|---|---|
+| `iter_annotations(kind="comment")` | Original matching records in order, including author, target and properties when present |
+| `annotations_by_kind()` | A fresh `dict[str, list[Annotation]]` keyed by kind in first-seen order, or `{}` when empty |
+| `annotation_text(kind="note")` | Nonblank texts joined with newlines in order, or `None` if none match |
+
+Omit `kind` from the iterator or text method to include all kinds. Matching
+is exact. All three methods accept `unit_kind` to restrict the owning units.
+Document queries visit units in order. Grouping keeps the original records
+in fresh lists, so reordering a group leaves the source list intact. Text
+queries preserve whitespace in each nonblank record and keep duplicates.
+
+```python
+import sharepoint2text as sp
+
+deck = next(sp.read_file("presentation.odp"))
+groups = deck.annotations_by_kind()
+for comment in groups.get("comment", []):
+    print(comment.author, comment.text)
+
+for slide in deck.units:
+    print(slide.number, slide.annotation_text(kind="note"))
+
+presenter_text = deck.annotation_text(kind="note", unit_kind="slide")
+```
+
+**Migrating from the preview API.** Replace `slide.speaker_notes` or
+`sp.speaker_notes(slide)` with `slide.annotation_text(kind="note")`. When
+the unit might be a page, sheet or other non-slide, use
+`unit.annotation_text(kind="note", unit_kind="slide")` to retain the old
+slide-only behavior. Existing annotation lists, unfiltered iterators and
+saved JSON need no changes.
+
+PPT, PPTX, PPTM, ODP and Keynote store presenter notes as `kind="note"` on slides.
 XLS, XLSX, XLSM, XLSB and ODS expose cell comments on the owning sheet
 with `kind="comment"` and the A1 address in `target`. Excel support covers
 traditional notes. Threaded discussions are outside this model.
 
-Set `extract_annotations=True` to include these comments and notes in
-extracted text alongside supported Word and PowerPoint comments. This
-also works inside archives. Spreadsheet table values stay separate.
+Set `extract_annotations=True` to include speaker notes in PPTX, PPTM
+and Keynote text. The same option includes supported Word, PowerPoint
+and spreadsheet comments. This also works inside archives. Spreadsheet table
+values stay separate. Legacy PPT notes are available as annotations only.
 
 ### Extracted tables
 
@@ -653,8 +692,9 @@ files can also supply a title, author, subject and keywords. The extractor
 leaves missing fields empty and keeps metadata when images are skipped.
 
 Each slide contains visible text in stored object order, including grouped
-shapes. Speaker notes are available in `unit.annotations`. Set
-`extract_annotations=True` to append them to the text. Images inherited
+shapes. Read `slide.annotation_text(kind="note")` for the presenter commentary
+or `None` when the slide has no notes. Set `extract_annotations=True` to append the
+notes to `slide.text` and include them in `document.full_text`. Images inherited
 from the layout have `image.properties["key.layout"]` set to `True`.
 Use `ignore_images=True` to skip both slide and layout images. Keynote
 tables and charts are outside the current extraction scope.

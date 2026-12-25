@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
+from unittest import TestCase
 
 import pytest
 
@@ -93,6 +94,24 @@ def test_core_invariants_and_canonical_iteration() -> None:
         ContentUnit(number=0, kind="page")
     with pytest.raises(ValueError, match="Image numbers"):
         ImageAsset(number=0)
+
+
+def test_speaker_notes_only_join_slide_notes() -> None:
+    """Keep note order and whitespace while excluding comments and page notes."""
+    tc = TestCase()
+    annotations = [
+        Annotation(kind="note", text="First paragraph."),
+        Annotation(kind="comment", text="Reviewer feedback"),
+        Annotation(kind="note", text=" \n"),
+        Annotation(kind="note", text="Second paragraph.\n"),
+    ]
+    slide = ContentUnit(number=1, kind="slide", annotations=annotations)
+    tc.assertEqual(
+        "First paragraph.\nSecond paragraph.\n",
+        slide.annotation_text(kind="note", unit_kind="slide"),
+    )
+    page = ContentUnit(number=1, kind="page", annotations=annotations)
+    tc.assertIsNone(page.annotation_text(kind="note", unit_kind="slide"))
 
 
 def test_document_iterators_yield_unit_records_in_order() -> None:

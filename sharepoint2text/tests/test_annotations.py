@@ -1,0 +1,199 @@
+"""Verify annotation access across units and Office formats."""
+
+from pathlib import Path
+from unittest import TestCase
+
+import sharepoint2text as sp
+
+tc = TestCase()
+_RESOURCES = Path(__file__).parent / "resources"
+_SAMPLE = _RESOURCES / "open_office/sample_presentation.odp"
+_PRESENTATION_NOTES = (
+    (
+        "legacy_ms/slide_with_notes.ppt",
+        0,
+        "This is an example text in the notes section",
+    ),
+    (
+        "modern_ms/Scope Ratings_Italy_update_October_2022.pptx",
+        0,
+        "Cover_Company_Presentation",
+    ),
+    (
+        "open_office/slide_with_notes.odp",
+        0,
+        "This is an example text in the notes section",
+    ),
+    (
+        "osx_formats/Captum_NeurIPS_2019_final.key",
+        2,
+        "What is model interpretability ?",
+    ),
+)
+
+
+def test_unit_groups_are_fresh_and_keep_original_annotations() -> None:
+    """Keep record identity and first-seen order without caching mutable groups."""
+    first = sp.Annotation("comment", "Check", author="Jo", target="A2")
+    bookmark = sp.Annotation("bookmark", target="start")
+    last = sp.Annotation("comment", "Done", author="Sam")
+    unit = sp.ContentUnit(number=1, kind="sheet", annotations=[first, bookmark, last])
+
+    groups = unit.annotations_by_kind()
+    tc.assertEqual(["comment", "bookmark"], list(groups))
+    tc.assertEqual([first, last], groups["comment"])
+    tc.assertIs(first, groups["comment"][0])
+    tc.assertEqual([bookmark], groups["bookmark"])
+    groups["comment"].clear()
+    groups.pop("bookmark")
+    tc.assertEqual([first, bookmark, last], unit.annotations)
+
+    extra = sp.Annotation("custom", "More")
+    unit.annotations.append(extra)
+    tc.assertEqual(
+        {"comment": [first, last], "bookmark": [bookmark], "custom": [extra]},
+        unit.annotations_by_kind(),
+    )
+
+
+def test_document_grouping_preserves_unit_order_and_json() -> None:
+    """Combine kinds across units without adding derived data to the wire format."""
+    (deck,) = sp.read_file(_SAMPLE, ignore_images=True)
+    payload = sp.document_to_json(deck)
+    first, second, third = deck.units
+    groups = deck.annotations_by_kind()
+    tc.assertEqual(["note", "comment"], list(groups))
+    tc.assertEqual(3, len(groups["note"]))
+    tc.assertIs(first.annotations[0], groups["note"][0])
+    tc.assertIs(second.annotations[1], groups["note"][1])
+    tc.assertIs(third.annotations[0], groups["note"][2])
+    tc.assertEqual([second.annotations[0]], groups["comment"])
+    tc.assertEqual(payload, sp.document_to_json(deck))
+    restored = sp.document_from_json(payload)
+    tc.assertEqual(groups, restored.annotations_by_kind())
+
+
+def test_annotation_text_preserves_order_across_kinds_and_units() -> None:
+    """Skip blank texts while preserving duplicates, line breaks and exact kinds."""
+    first = sp.ContentUnit(
+        number=1,
+        kind="section",
+        annotations=[
+            sp.Annotation("comment", " One "),
+            sp.Annotation("bookmark", target="here"),
+            sp.Annotation("footnote", "Source\n"),
+            sp.Annotation("comment", " \t"),
+            sp.Annotation("comment", "Two"),
+        ],
+    )
+    second = sp.ContentUnit(
+        number=2, kind="section", annotations=[sp.Annotation("comment", "Two")]
+    )
+    document = sp.ExtractedDocument(format="docx", units=[first, second])
+
+    tc.assertEqual(" One \nSource\n\nTwo", first.annotation_text())
+    tc.assertEqual(" One \nTwo", first.annotation_text(kind="comment"))
+    tc.assertIsNone(first.annotation_text(kind="Comment"))
+    tc.assertIsNone(first.annotation_text(kind="bookmark"))
+    tc.assertEqual(" One \nSource\n\nTwo\nTwo", document.annotation_text(kind=None))
+    tc.assertEqual(" One \nTwo\nTwo", document.annotation_text(kind="comment"))
+    tc.assertIsNone(document.annotation_text(kind="endnote"))
+
+
+def test_annotation_access_on_empty_document() -> None:
+    """Return no groups or text when no records exist."""
+    document = sp.ExtractedDocument(format="txt")
+    tc.assertEqual({}, document.annotations_by_kind())
+    tc.assertIsNone(document.annotation_text())
+    tc.assertEqual({}, document.units[0].annotations_by_kind())
+    tc.assertIsNone(document.units[0].annotation_text(kind=""))
+
+
+def test_annotation_unit_filter_keeps_generic_notes_distinct() -> None:
+    """Select presenter notes by unit kind without hiding notes on pages."""
+    note = sp.Annotation("note", "Present")
+    page = sp.ContentUnit(
+        number=1, kind="page", annotations=[sp.Annotation("note", "Page note")]
+    )
+    slide = sp.ContentUnit(number=2, kind="slide", annotations=[note])
+    document = sp.ExtractedDocument(format="example", units=[page, slide])
+
+    tc.assertEqual("Page note", page.annotation_text(kind="note"))
+    tc.assertEqual("Page note\nPresent", document.annotation_text(kind="note"))
+    tc.assertEqual("Present", document.annotation_text(kind="note", unit_kind="slide"))
+    tc.assertEqual([note], list(document.iter_annotations(unit_kind="slide")))
+    tc.assertEqual({"note": [note]}, document.annotations_by_kind(unit_kind="slide"))
+    tc.assertEqual({}, page.annotations_by_kind(unit_kind="slide"))
+
+
+def test_speaker_notes_require_a_slide_with_nonblank_notes() -> None:
+    """Keep note whitespace and order without folding feedback into speaker text."""
+    slide = sp.ContentUnit(number=1, kind="slide")
+    tc.assertIsNone(slide.annotation_text(kind="note", unit_kind="slide"))
+    slide.annotations.extend(
+        [
+            sp.Annotation("note", ""),
+            sp.Annotation("note", " \n"),
+            sp.Annotation("comment", "Check"),
+        ]
+    )
+    tc.assertIsNone(slide.annotation_text(kind="note", unit_kind="slide"))
+    slide.annotations.extend(
+        [sp.Annotation("note", " First "), sp.Annotation("note", "Next.\n")]
+    )
+    tc.assertEqual(
+        " First \nNext.\n", slide.annotation_text(kind="note", unit_kind="slide")
+    )
+    page = sp.ContentUnit(number=1, kind="page", annotations=slide.annotations)
+    tc.assertIsNone(page.annotation_text(kind="note", unit_kind="slide"))
+
+
+def test_speaker_notes_across_presentation_formats() -> None:
+    """Read presenter text from existing slide records before and after JSON export."""
+    for path, index, expected in _PRESENTATION_NOTES:
+        with tc.subTest(path=path):
+            (deck,) = sp.read_file(_RESOURCES / path, ignore_images=True)
+            tc.assertEqual(
+                expected,
+                deck.units[index].annotation_text(kind="note", unit_kind="slide"),
+            )
+            restored = sp.document_from_json(sp.document_to_json(deck))
+            tc.assertEqual(
+                expected,
+                restored.units[index].annotation_text(kind="note", unit_kind="slide"),
+            )
+
+
+def test_unit_annotation_filter_preserves_original_records() -> None:
+    """Select exact kinds without losing empty text, metadata, or record identity."""
+    note = sp.Annotation("note", "Present")
+    comment = sp.Annotation("comment", "", author="Jo", target="A2")
+    unit = sp.ContentUnit(number=1, kind="sheet", annotations=[note, comment])
+
+    tc.assertEqual([note, comment], list(unit.iter_annotations()))
+    tc.assertEqual([comment], list(unit.iter_annotations(kind="comment")))
+    tc.assertIs(comment, next(unit.iter_annotations(kind="comment")))
+    tc.assertEqual([], list(unit.iter_annotations(kind="Comment")))
+    tc.assertEqual([], list(unit.iter_annotations(kind="")))
+
+
+def test_document_annotation_filter_preserves_order_across_units() -> None:
+    """Yield matching records in unit order and keep the unfiltered iterator intact."""
+    first = sp.Annotation("comment", "Check", author="Jo")
+    note = sp.Annotation("note", "Present")
+    last = sp.Annotation("comment", "Done", author="Sam")
+    deck = sp.ExtractedDocument(
+        format="pptx",
+        units=[
+            sp.ContentUnit(number=1, kind="slide", annotations=[first, note]),
+            sp.ContentUnit(number=2, kind="slide"),
+            sp.ContentUnit(number=3, kind="slide", annotations=[last]),
+        ],
+    )
+
+    tc.assertEqual([first, note, last], list(deck.iter_annotations(kind=None)))
+    comments = list(deck.iter_annotations(kind="comment"))
+    tc.assertEqual(2, len(comments))
+    tc.assertIs(first, comments[0])
+    tc.assertIs(last, comments[1])
+    tc.assertEqual([], list(deck.iter_annotations(kind="footnote")))
