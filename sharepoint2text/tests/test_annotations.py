@@ -34,6 +34,54 @@ _PRESENTATION_NOTES = (
 )
 
 
+def test_docx_annotations_preserve_headings_without_comments() -> None:
+    """Keep the title and every heading when there are no comments to add."""
+    path = _RESOURCES / "modern_ms/word/word_structure.docx"
+    expected = (
+        "The document title\nblabla\nChapter 1\nThis is chapter 1\n"
+        "Section 1.1\nA subsection\nChapter 2\nThis is chapter 2\n"
+        "Chapter 3\nThis is chapter 3"
+    )
+
+    (original,) = sp.read_file(path)
+    (annotated,) = sp.read_file(path, extract_annotations=True)
+
+    tc.assertEqual(expected, original.full_text)
+    tc.assertEqual(expected, annotated.full_text)
+    tc.assertEqual(original.units, annotated.units)
+
+
+def test_docx_annotations_append_comments_after_complete_body() -> None:
+    """Preserve introductory text and headings while adding a comment once."""
+    namespace = "http://schemas.openxmlformats.org/wordprocessingml/2006/main"
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{namespace}"><w:body>'
+            "<w:p><w:r><w:t>Intro</w:t></w:r></w:p>"
+            '<w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr>'
+            "<w:r><w:t>Results</w:t></w:r></w:p>"
+            "<w:p><w:r><w:t>Body</w:t></w:r></w:p>"
+            "</w:body></w:document>",
+        )
+        archive.writestr(
+            "word/comments.xml",
+            f'<w:comments xmlns:w="{namespace}">'
+            '<w:comment w:id="0" w:author="Jo" w:date="2025-01-01T00:00:00Z">'
+            "<w:p><w:r><w:t>Check</w:t></w:r></w:p></w:comment></w:comments>",
+        )
+
+    (original,) = sp.read_bytes(data, extension="docx")
+    (annotated,) = sp.read_bytes(data, extension="docx", extract_annotations=True)
+    comment = "[Comment: Jo@2025-01-01T00:00:00Z: Check]"
+    tc.assertEqual("Intro\nResults\nBody", original.full_text)
+    tc.assertEqual(f"Intro\nResults\nBody\n{comment}", annotated.full_text)
+    tc.assertEqual(1, len(annotated.units))
+    tc.assertEqual("Results", annotated.units[0].title)
+    tc.assertEqual(f"Body\n{comment}", annotated.units[0].text)
+
+
 def test_unit_groups_are_fresh_and_keep_original_annotations() -> None:
     """Keep record identity and first-seen order without caching mutable groups."""
     first = sp.Annotation("comment", "Check", author="Jo", target="A2")

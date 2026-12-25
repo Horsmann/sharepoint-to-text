@@ -267,8 +267,6 @@ The normalized document records are:
 Fields are accessed directly. For example, use `unit.text`, `unit.images`, and
 `document.metadata.author`. Binary payloads are immutable `bytes`.
 
-`document.full_text` uses `properties["document.full_text"]` when the extractor
-supplies it. Otherwise it joins non-empty unit text in source order.
 `document.iter_images()`, `document.iter_tables()`, and `document.iter_annotations()`
 iterate over all records across all units in document order. A document without a
 structural unit receives one default unit with `kind="document"`.
@@ -279,6 +277,44 @@ and very hidden sheets remain in the output. Check `unit.properties["xlsx.hidden
 for XLSX and XLSM, `"xlsb.hidden"` for XLSB, or `"xls.hidden"` for XLS.
 The workbook subject is in `metadata.subject`. A separate description, when
 present, is in `metadata.properties["xlsx.description"]` or `"xlsb.description"`.
+
+### Choosing between `document.full_text` and `unit.text`
+
+Use `document.full_text` to read the document as a whole. Use `document.units`
+to process individual sections, pages, slides, or sheets. For example, a DOCX
+section can store its heading in `unit.title` and its body in `unit.text`.
+Joining the bodies alone can lose headings and text before the first section.
+
+How edits affect `full_text` depends on what the extractor stored.
+
+- **Stored text.** If `document.properties["document.full_text"]` is a string,
+  even an empty one, `full_text` returns it unchanged. Editing or reordering
+  units leaves this text intact. DOCX uses this approach.
+- **Text from units.** Otherwise, each access joins the current non-empty
+  `unit.text` values in list order with newlines and strips whitespace from
+  the two ends of the result. It does not insert titles or heading paths.
+
+This example shows how an edit affects a document with stored text.
+
+```python
+from sharepoint2text import ContentUnit, ExtractedDocument
+
+section = ContentUnit(number=1, kind="section", title="Results", text="Draft")
+document = ExtractedDocument(
+    format="docx",
+    units=[section],
+    properties={"document.full_text": "Results\nDraft"},
+)
+
+section.text = "Final"
+assert document.full_text == "Results\nDraft"
+edited_body = "\n".join(unit.text for unit in document.units if unit.text).strip()
+assert edited_body == "Final"
+```
+
+Keep the stored text if you need the original extraction. Removing
+`"document.full_text"` from `document.properties` switches subsequent reads
+to the unit-based result and can discard text that only the stored version contains.
 
 ### Annotations, speaker notes and comments
 
@@ -680,22 +716,22 @@ assert not document_without_attachments.attachments
 
 ### Recursively read mail attachments
 
-Use `iter_attachments()` for direct records or pass `recursive=True` to
-visit nested records depth first. To read the content of each supported
-attachment, including every document in a mailbox or archive, use
-`iter_attachment_documents()`.
+Both iterators default to direct attachments. Use `iter_attachments()` for
+attachment records and `iter_attachment_documents()` for extracted content,
+including every document in an attached mailbox or archive. Pass
+`recursive=True` to either iterator to visit nested attachments depth first.
 
 ```python
 import sharepoint2text
 
 for message in sharepoint2text.read_file("mailbox.mbox"):
-    for child in message.iter_attachment_documents(max_depth=3):
+    for child in message.iter_attachment_documents(recursive=True, max_depth=3):
         print(child.source.path, child.full_text)
 ```
 
-The document iterator is recursive by default. Pass `recursive=False` for
-direct children only. Both iterators count direct attachments as level one
-and limit traversal to five levels by default. They reuse any existing
+Both iterators count direct attachments as level one and limit traversal
+to five levels by default. Setting `max_depth` alone does not enable recursion.
+They reuse any existing
 `extracted_document` and otherwise parse bytes lazily using the default
 `read_bytes` limits. They leave the source records unchanged. Missing
 payloads and unsupported types produce no child documents. Other extraction

@@ -242,6 +242,15 @@ def _iterate_with_pypdf_limits(
                 close()
 
 
+def _validate_input_limits(
+    max_file_size: int, zip_bomb_limits: ZipBombLimits | None
+) -> None:
+    """Validate extraction limits before accessing inputs or returning an iterator."""
+    _validate_zip_bomb_limits(zip_bomb_limits)
+    if max_file_size < 0:
+        raise ValueError("max_file_size must be non-negative")
+
+
 def read_many(
     folder_path: str | Path,
     suffixes: list[str] | None = None,
@@ -279,8 +288,8 @@ def read_many(
             files with unknown extensions in ``extract_all_supported`` mode.
         include_attachments: If False, skip email attachment extraction.
         extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. When enabled,
-            ``full_text`` equals the concatenated unit texts.
+            speaker notes and cell comments in text, including in archives. DOCX
+            comments follow the complete document text, including headings.
         recursive: If True, traverse subdirectories recursively. Default is True.
         on_file_result: Optional callback invoked once after each selected file
             completes or encounters a recoverable extraction/I/O error. The
@@ -295,7 +304,8 @@ def read_many(
     Raises:
         InvalidConfigurationError: If both suffixes are provided and
             extract_all_supported is True.
-        ValueError: If neither suffixes nor extract_all_supported is specified.
+        ValueError: If ``max_file_size`` is negative or neither suffixes nor
+            extract_all_supported is specified.
         NotADirectoryError: If folder_path is not a directory.
         FileNotFoundError: If folder_path does not exist.
         TypeError: If ``on_file_result`` is not callable, or if
@@ -310,7 +320,7 @@ def read_many(
         >>> for result in sharepoint2text.read_many("/path/to/folder", extract_all_supported=True):
         ...     print(result.full_text)
     """
-    _validate_zip_bomb_limits(zip_bomb_limits)
+    _validate_input_limits(max_file_size, zip_bomb_limits)
     if on_file_result is not None and not callable(on_file_result):
         raise TypeError("on_file_result must be callable or None")
     folder = Path(folder_path)
@@ -589,8 +599,8 @@ def read_file(
         include_attachments: If False, skip extracting/storing email attachment
                       payloads for email file formats.
         extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. When enabled,
-            ``full_text`` equals the concatenated unit texts.
+            speaker notes and cell comments in text, including in archives. DOCX
+            comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
 
@@ -609,6 +619,7 @@ def read_file(
         sharepoint2text.parsing.exceptions.ExtractionFileTooLargeError:
             If the file exceeds the maximum allowed size.
         FileNotFoundError: If the file does not exist.
+        ValueError: If ``max_file_size`` is negative.
         TypeError: If ``zip_bomb_limits`` is not ``None`` or ``ZipBombLimits``.
 
     Example:
@@ -619,7 +630,7 @@ def read_file(
         >>> for result in sharepoint2text.read_file("document.docx", ignore_images=True):
         ...     print(result.full_text)
     """
-    _validate_zip_bomb_limits(zip_bomb_limits)
+    _validate_input_limits(max_file_size, zip_bomb_limits)
     source_path = Path(path)
     if _skip_symbolic_link(source_path):
         return iter(())
@@ -783,8 +794,8 @@ def read_bytes(
         include_attachments: If False, skip extracting/storing email attachment
             payloads for email file formats.
         extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. When enabled,
-            ``full_text`` equals the concatenated unit texts.
+            speaker notes and cell comments in text, including in archives. DOCX
+            comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
 
@@ -792,8 +803,8 @@ def read_bytes(
         A lazy iterator of normalized documents from the in-memory source.
 
     Raises:
-        ValueError: If the filename is invalid or no routing hint is available
-            without ``force_plain_text=True``.
+        ValueError: If ``max_file_size`` is negative, the filename is invalid,
+            or no routing hint is available without ``force_plain_text=True``.
         TypeError: If ``data`` has the wrong type or ``zip_bomb_limits`` is not
             ``None`` or ``ZipBombLimits``.
         sharepoint2text.parsing.exceptions.ExtractionFileFormatNotSupportedError:
@@ -813,7 +824,7 @@ def read_bytes(
         >>> document.full_text
         'hello'
     """
-    _validate_zip_bomb_limits(zip_bomb_limits)
+    _validate_input_limits(max_file_size, zip_bomb_limits)
     if not isinstance(data, (bytes, io.BytesIO)):
         raise TypeError("data must be bytes or io.BytesIO")
 

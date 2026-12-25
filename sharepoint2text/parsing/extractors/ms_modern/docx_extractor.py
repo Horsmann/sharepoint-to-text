@@ -1093,6 +1093,11 @@ def _build_content_units(
     return units
 
 
+def _append_comments(text: str, comment_text: str) -> str:
+    """Append rendered comments without a leading newline on empty content."""
+    return f"{text}\n{comment_text}" if text else comment_text
+
+
 # =============================================================================
 # Main entry point
 # =============================================================================
@@ -1163,39 +1168,15 @@ def read_docx(
             ]
             units = _build_content_units(body_analysis, images, metadata.title)
 
-            # When extract_annotations=True, append comments to the last unit's text
-            # and let full_text be computed from unit texts for consistency
+            full_text = body_analysis.full_text
             if extract_annotations and comments:
-                comment_lines = [
-                    f"[Comment: {c.author}@{c.properties.get('docx.date', '')}: {c.text}]"
-                    for c in comments
-                ]
+                comment_text = "\n".join(
+                    f"[Comment: {comment.author}@{comment.properties.get('docx.date', '')}: {comment.text}]"
+                    for comment in comments
+                )
+                full_text = _append_comments(full_text, comment_text)
                 if units:
-                    last_unit = units[-1]
-                    if last_unit.text:
-                        units[-1] = ContentUnit(
-                            number=last_unit.number,
-                            kind=last_unit.kind,
-                            text=last_unit.text + "\n" + "\n".join(comment_lines),
-                            title=last_unit.title,
-                            heading_path=list(last_unit.heading_path),
-                            images=list(last_unit.images),
-                            tables=list(last_unit.tables),
-                            annotations=list(last_unit.annotations),
-                            properties=dict(last_unit.properties),
-                        )
-                    else:
-                        units[-1] = ContentUnit(
-                            number=last_unit.number,
-                            kind=last_unit.kind,
-                            text="\n".join(comment_lines),
-                            title=last_unit.title,
-                            heading_path=list(last_unit.heading_path),
-                            images=list(last_unit.images),
-                            tables=list(last_unit.tables),
-                            annotations=list(last_unit.annotations),
-                            properties=dict(last_unit.properties),
-                        )
+                    units[-1].text = _append_comments(units[-1].text, comment_text)
 
             owned_image_ids = {id(image) for unit in units for image in unit.images}
             owned_table_ids = {id(table) for unit in units for table in unit.tables}
@@ -1212,14 +1193,11 @@ def read_docx(
                 units[0].tables.extend(unowned_tables)
                 units[0].annotations.extend(annotations)
 
-            # When extract_annotations=True, don't set document.full_text so
-            # full_text is computed from unit texts, ensuring consistency
             properties: dict[str, JsonValue] = {
                 "docx.paragraph_count": len(paragraphs),
                 "docx.sections": cast(JsonValue, body_analysis.sections),
+                "document.full_text": full_text,
             }
-            if not extract_annotations:
-                properties["document.full_text"] = body_analysis.full_text
 
             yield ExtractedDocument(
                 format=(
