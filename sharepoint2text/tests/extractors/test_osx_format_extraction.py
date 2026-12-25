@@ -6,6 +6,7 @@ from unittest import TestCase
 from zipfile import ZipFile
 
 import sharepoint2text as sp
+from sharepoint2text.tests.extractors.utils import normalize_text
 
 tc = TestCase()
 tc.maxDiff = None
@@ -47,6 +48,28 @@ def test_osx_keynote__1() -> None:
         "Our Team\nVivek Miglani\nEdward Wang\nCarlos Araya\nTony Chu\n"
         "Bilal Alsallakh\nJonathan Reynolds\nMiguel Martin",
         deck.units[-1].text,
+    )
+
+
+def test_osx_keynote__2() -> None:
+    """Verify the Microservices Workshop slide count and first three slides."""
+    (deck,) = sp.read_file(
+        "sharepoint2text/tests/resources/osx_formats/Microservices Workshop.key"
+    )
+    tc.assertEqual(4, len(deck.units))
+    tc.assertEqual(
+        "Microservices Workshop: Why, what, and how to get there "
+        "Adrian Cockcroft @adrianco Technology Fellow - Battery Ventures "
+        "October 2016 CC BY 4.0 https://creativecommons.org/licenses/by/4.0/legalcode",
+        normalize_text(deck.units[0].text),
+    )
+    tc.assertEqual("Setting the Scene", deck.units[1].text)
+    tc.assertEqual(
+        "Why am I here? @adrianco’s job at the intersection of cloud and "
+        "Enterprise IT, looking for disruption and opportunities. "
+        "%*&!” By Simon Wardley http://enterpriseitadoption.com/ 2014 2009 "
+        "Disruptions in 2016 coming from server-less computing and teraservices.",
+        normalize_text(deck.units[2].text),
     )
 
 
