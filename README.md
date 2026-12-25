@@ -932,6 +932,9 @@ sharepoint2text --folder ./docs --jsonl --strict --output documents.jsonl
 # Include image and attachment payloads as base64
 sharepoint2text --file report.pdf --json --include-binary
 
+# Keep attachment bytes while skipping image extraction
+sharepoint2text --folder ./docs --jsonl --include-binary --no-images
+
 # Folder extraction
 sharepoint2text --folder ./docs --suffixes .docx,.pdf --output ./extracted/
 ```

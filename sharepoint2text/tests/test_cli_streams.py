@@ -1,6 +1,7 @@
 """Verify Markdown, newline-delimited envelopes and partial batch failures."""
 
 import json
+from email.message import EmailMessage
 from pathlib import Path
 from unittest import TestCase
 
@@ -67,6 +68,46 @@ def test_jsonl_binary(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
     (line,) = capsys.readouterr().out.splitlines()
     doc = sp.document_from_json(line)
     tc.assertEqual([249095, 1566612], [len(a.data or b"") for a in doc.attachments])
+
+
+@pytest.mark.parametrize("flag", ["--json", "--json-unit", "--jsonl", "--jsonl-unit"])
+def test_binary_attachments_without_extracted_images(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
+) -> None:
+    """Keep attachment bytes while suppressing extracted images in the same batch.
+
+    Args:
+        tmp_path: Folder containing a message and an image-bearing document.
+        capsys: Captured CLI output.
+        flag: Document or unit JSON output mode.
+    """
+    message = EmailMessage()
+    message.set_content("Body")
+    message.add_attachment(
+        b"\x00\xff", maintype="application", subtype="octet-stream", filename="data.bin"
+    )
+    (tmp_path / "mail.eml").write_bytes(message.as_bytes())
+    source = RESOURCES / "modern_ms/word/document_with_image.docx"
+    (tmp_path / "report.docx").write_bytes(source.read_bytes())
+
+    args = ["--folder", str(tmp_path), flag, "--include-binary", "--no-images"]
+    tc.assertEqual(0, main(args))
+    output = capsys.readouterr()
+    tc.assertEqual("", output.err)
+    if flag in ("--jsonl", "--jsonl-unit"):
+        records = [json.loads(line) for line in output.out.splitlines()]
+    else:
+        records = json.loads(output.out)
+    tc.assertEqual(2, len(records))
+    documents = {
+        record["document"]["format"]: sp.document_from_dict(record)
+        for record in records
+    }
+    mail = documents["eml"]
+    tc.assertEqual(1, len(mail.attachments))
+    tc.assertEqual("data.bin", mail.attachments[0].filename)
+    tc.assertEqual(b"\x00\xff", mail.attachments[0].data)
+    tc.assertEqual([], list(documents["docx"].iter_images()))
 
 
 @pytest.mark.parametrize(
