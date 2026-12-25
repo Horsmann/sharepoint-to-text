@@ -8,6 +8,14 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Iterator, Literal
 
+from sharepoint2text.parsing.extractors.util.zip_bomb import ZipBombLimits
+from sharepoint2text.parsing.options import (
+    _UNSET,
+    ExtractionOptions,
+    _resolve_options,
+    _Unset,
+)
+
 _DEFAULT_ATTACHMENT_DEPTH = 5  # Bound automatic extraction of nested messages.
 
 JsonScalar = str | int | float | bool | None
@@ -445,7 +453,17 @@ class ExtractedDocument(_AnnotationAccess):
         return self.units
 
     def iter_attachments(
-        self, *, recursive: bool = False, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH
+        self,
+        *,
+        recursive: bool = False,
+        max_depth: int = _DEFAULT_ATTACHMENT_DEPTH,
+        options: ExtractionOptions | None = None,
+        max_file_size: int | _Unset = _UNSET,
+        ignore_images: bool | _Unset = _UNSET,
+        force_plain_text: bool | _Unset = _UNSET,
+        include_attachments: bool | _Unset = _UNSET,
+        extract_annotations: bool | _Unset = _UNSET,
+        zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     ) -> Iterator[Attachment]:
         """Yield attachment records in source order, optionally visiting children.
 
@@ -453,24 +471,52 @@ class ExtractedDocument(_AnnotationAccess):
             recursive: Set to True to visit nested records. Defaults to direct
                 attachments only.
             max_depth: Maximum attachment levels, with direct records at level one.
+            options: Settings for parsing raw attachments at every depth. Explicit
+                keywords override individual settings. Defaults match read_bytes.
+            max_file_size: Per-attachment byte limit. Zero disables it.
+            ignore_images: Skip image extraction.
+            force_plain_text: Treat payloads as plain text regardless of format.
+            include_attachments: Keep nested attachments when parsing messages.
+            extract_annotations: Include supported annotations in text.
+            zip_bomb_limits: ZIP limits for each payload, or None for defaults.
 
         Yields:
             Original attachment records, including unsupported or missing payloads.
 
         Raises:
-            ValueError: If max_depth is negative.
+            ValueError: If max_depth or max_file_size is negative.
+            TypeError: If options or zip_bomb_limits has an invalid type.
             ExtractionError: If a supported payload cannot be extracted.
 
         Example:
             >>> list(ExtractedDocument(format="eml").iter_attachments(recursive=True))
             []
         """
-        for item in _walk_attachments(self, max_depth, recursive, False):
+        options = _resolve_options(
+            options,
+            max_file_size=max_file_size,
+            ignore_images=ignore_images,
+            force_plain_text=force_plain_text,
+            include_attachments=include_attachments,
+            extract_annotations=extract_annotations,
+            zip_bomb_limits=zip_bomb_limits,
+        )
+        for item in _walk_attachments(self, max_depth, recursive, False, options):
             if isinstance(item, Attachment):
                 yield item
 
     def iter_attachment_documents(
-        self, *, recursive: bool = False, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH
+        self,
+        *,
+        recursive: bool = False,
+        max_depth: int = _DEFAULT_ATTACHMENT_DEPTH,
+        options: ExtractionOptions | None = None,
+        max_file_size: int | _Unset = _UNSET,
+        ignore_images: bool | _Unset = _UNSET,
+        force_plain_text: bool | _Unset = _UNSET,
+        include_attachments: bool | _Unset = _UNSET,
+        extract_annotations: bool | _Unset = _UNSET,
+        zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     ) -> Iterator[ExtractedDocument]:
         """Extract attached documents lazily in depth-first order without caching them.
 
@@ -478,13 +524,22 @@ class ExtractedDocument(_AnnotationAccess):
             recursive: Set to True to visit nested attachments after each parent
                 document. Defaults to direct attachments only.
             max_depth: Maximum attachment levels, with direct records at level one.
+            options: Settings for parsing raw attachments at every depth. Explicit
+                keywords override individual settings. Defaults match read_bytes.
+            max_file_size: Per-attachment byte limit. Zero disables it.
+            ignore_images: Skip image extraction.
+            force_plain_text: Treat payloads as plain text regardless of format.
+            include_attachments: Keep nested attachments when parsing messages.
+            extract_annotations: Include supported annotations in text.
+            zip_bomb_limits: ZIP limits for each payload, or None for defaults.
 
         Yields:
             Already extracted documents or all documents from each supported payload.
             Missing data and unsupported types are skipped.
 
         Raises:
-            ValueError: If max_depth is negative.
+            ValueError: If max_depth or max_file_size is negative.
+            TypeError: If options or zip_bomb_limits has an invalid type.
             ExtractionError: If a supported payload cannot be extracted.
 
         Example:
@@ -492,12 +547,23 @@ class ExtractedDocument(_AnnotationAccess):
             >>> [child.full_text for child in mail.iter_attachment_documents()]
             ['Hello']
         """
-        for item in _walk_attachments(self, max_depth, recursive, True):
+        options = _resolve_options(
+            options,
+            max_file_size=max_file_size,
+            ignore_images=ignore_images,
+            force_plain_text=force_plain_text,
+            include_attachments=include_attachments,
+            extract_annotations=extract_annotations,
+            zip_bomb_limits=zip_bomb_limits,
+        )
+        for item in _walk_attachments(self, max_depth, recursive, True, options):
             if isinstance(item, ExtractedDocument):
                 yield item
 
 
-def _attachment_children(attachment: Attachment) -> Iterator[ExtractedDocument]:
+def _attachment_children(
+    attachment: Attachment, options: ExtractionOptions
+) -> Iterator[ExtractedDocument]:
     """Reuse decoded content or route one attachment through normal byte extraction."""
     from sharepoint2text._api import is_supported_file, read_bytes
     from sharepoint2text.parsing.exceptions import ExtractionFileFormatNotSupportedError
@@ -506,11 +572,18 @@ def _attachment_children(attachment: Attachment) -> Iterator[ExtractedDocument]:
         yield attachment.extracted_document
     elif attachment.data is not None:
         name = attachment.filename or "attachment"
-        if not (attachment.media_type or "").strip() and not is_supported_file(name):
+        if (
+            not options.force_plain_text
+            and not (attachment.media_type or "").strip()
+            and not is_supported_file(name)
+        ):
             return
         try:
             children = read_bytes(
-                attachment.data, filename=name, mime_type=attachment.media_type
+                attachment.data,
+                filename=name,
+                mime_type=attachment.media_type,
+                options=options,
             )
         except ExtractionFileFormatNotSupportedError:
             return
@@ -522,6 +595,7 @@ def _walk_attachments(
     depth: int,
     recursive: bool,
     extract: bool,
+    options: ExtractionOptions,
     ancestors: frozenset[int] = frozenset(),
 ) -> Iterator[Attachment | ExtractedDocument]:
     """Walk only the active ancestry, allowing a shared child in separate branches."""
@@ -536,12 +610,12 @@ def _walk_attachments(
             yield attachment
             if not descend:
                 continue
-        for child in _attachment_children(attachment):
+        for child in _attachment_children(attachment, options):
             if id(child) in ancestors:
                 continue
             if extract:
                 yield child
             if descend:
                 yield from _walk_attachments(
-                    child, depth - 1, recursive, extract, ancestors
+                    child, depth - 1, recursive, extract, options, ancestors
                 )

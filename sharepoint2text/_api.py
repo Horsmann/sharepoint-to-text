@@ -27,11 +27,16 @@ from sharepoint2text.parsing.exceptions import (
 )
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     ZipBombLimits,
-    _validate_zip_bomb_limits,
     _zip_bomb_limits_scope,
 )
 from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
+from sharepoint2text.parsing.options import (
+    _UNSET,
+    ExtractionOptions,
+    _resolve_options,
+    _Unset,
+)
 from sharepoint2text.parsing.router import (
     _COMPOUND_EXTENSIONS,
     ExtractorFunction,
@@ -242,28 +247,20 @@ def _iterate_with_pypdf_limits(
                 close()
 
 
-def _validate_input_limits(
-    max_file_size: int, zip_bomb_limits: ZipBombLimits | None
-) -> None:
-    """Validate extraction limits before accessing inputs or returning an iterator."""
-    _validate_zip_bomb_limits(zip_bomb_limits)
-    if max_file_size < 0:
-        raise ValueError("max_file_size must be non-negative")
-
-
 def read_many(
     folder_path: str | Path,
     suffixes: list[str] | None = None,
     *,
     extract_all_supported: bool = False,
-    max_file_size: int = 100 * 1024 * 1024,  # 100MB default
-    ignore_images: bool = False,
-    force_plain_text: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
+    max_file_size: int | _Unset = _UNSET,
+    ignore_images: bool | _Unset = _UNSET,
+    force_plain_text: bool | _Unset = _UNSET,
+    include_attachments: bool | _Unset = _UNSET,
+    extract_annotations: bool | _Unset = _UNSET,
     recursive: bool = True,
     on_file_result: Callable[[BatchFileResult], None] | None = None,
-    zip_bomb_limits: ZipBombLimits | None = None,
+    zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
+    options: ExtractionOptions | None = None,
 ) -> Iterator[ExtractedDocument]:
     """
     Extract content from multiple files in a folder.
@@ -297,6 +294,8 @@ def read_many(
             exceptions stop iteration.
         zip_bomb_limits: ZIP-bomb limits for each selected file. When ``None``,
             enforce the library defaults independently for every file.
+        options: Shared extraction settings. Explicit arguments override individual
+            settings. Omit both to use the library defaults.
 
     Returns:
         A lazy iterator of normalized documents from successfully extracted files.
@@ -308,8 +307,8 @@ def read_many(
             extract_all_supported is specified.
         NotADirectoryError: If folder_path is not a directory.
         FileNotFoundError: If folder_path does not exist.
-        TypeError: If ``on_file_result`` is not callable, or if
-            ``zip_bomb_limits`` is not ``None`` or ``ZipBombLimits``.
+        TypeError: If a supplied callback is not callable or ``options`` or
+            ``zip_bomb_limits`` has an invalid type.
 
     Example:
         >>> import sharepoint2text
@@ -320,7 +319,15 @@ def read_many(
         >>> for result in sharepoint2text.read_many("/path/to/folder", extract_all_supported=True):
         ...     print(result.full_text)
     """
-    _validate_input_limits(max_file_size, zip_bomb_limits)
+    options = _resolve_options(
+        options,
+        max_file_size=max_file_size,
+        ignore_images=ignore_images,
+        force_plain_text=force_plain_text,
+        include_attachments=include_attachments,
+        extract_annotations=extract_annotations,
+        zip_bomb_limits=zip_bomb_limits,
+    )
     if on_file_result is not None and not callable(on_file_result):
         raise TypeError("on_file_result must be callable or None")
     folder = Path(folder_path)
@@ -350,14 +357,9 @@ def read_many(
         folder,
         normalized_suffixes,
         extract_all_supported=extract_all_supported,
-        max_file_size=max_file_size,
-        ignore_images=ignore_images,
-        force_plain_text=force_plain_text,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
+        options=options,
         recursive=recursive,
         on_file_result=on_file_result,
-        zip_bomb_limits=zip_bomb_limits,
     )
 
 
@@ -384,14 +386,9 @@ def _iter_many(
     normalized_suffixes: set[str],
     *,
     extract_all_supported: bool,
-    max_file_size: int,
-    ignore_images: bool,
-    force_plain_text: bool,
-    include_attachments: bool,
-    extract_annotations: bool,
     recursive: bool,
     on_file_result: Callable[[BatchFileResult], None] | None,
-    zip_bomb_limits: ZipBombLimits | None,
+    options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
     """Yield documents from a validated folder extraction request."""
     statistics = _BatchStatistics()
@@ -408,20 +405,15 @@ def _iter_many(
             file_path,
             normalized_suffixes,
             extract_all_supported=extract_all_supported,
-            force_plain_text=force_plain_text,
+            force_plain_text=options.force_plain_text,
         ):
             statistics.files_skipped += 1
             continue
         yield from _iter_batch_file(
             file_path,
             statistics,
-            max_file_size=max_file_size,
-            ignore_images=ignore_images,
-            force_plain_text=force_plain_text,
-            include_attachments=include_attachments,
-            extract_annotations=extract_annotations,
+            options=options,
             on_file_result=on_file_result,
-            zip_bomb_limits=zip_bomb_limits,
         )
     logger.info(
         "Batch extraction complete",
@@ -485,13 +477,8 @@ def _iter_batch_file(
     file_path: Path,
     statistics: _BatchStatistics,
     *,
-    max_file_size: int,
-    ignore_images: bool,
-    force_plain_text: bool,
-    include_attachments: bool,
-    extract_annotations: bool,
     on_file_result: Callable[[BatchFileResult], None] | None,
-    zip_bomb_limits: ZipBombLimits | None,
+    options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
     """Yield one selected file's documents while recording recoverable failures."""
     logger.debug("Selected batch file", extra={"file_index": statistics.files_found})
@@ -499,12 +486,12 @@ def _iter_batch_file(
     try:
         for result in read_file(
             file_path,
-            max_file_size=max_file_size,
-            ignore_images=ignore_images,
-            force_plain_text=force_plain_text,
-            include_attachments=include_attachments,
-            extract_annotations=extract_annotations,
-            zip_bomb_limits=zip_bomb_limits,
+            max_file_size=options.max_file_size,
+            ignore_images=options.ignore_images,
+            force_plain_text=options.force_plain_text,
+            include_attachments=options.include_attachments,
+            extract_annotations=options.extract_annotations,
+            zip_bomb_limits=options.zip_bomb_limits,
         ):
             documents_extracted += 1
             statistics.documents_extracted += 1
@@ -572,13 +559,14 @@ def _notify_file_result(
 
 def read_file(
     path: str | Path,
-    max_file_size: int = 100 * 1024 * 1024,  # 100MB default
+    max_file_size: int | _Unset = _UNSET,
     *,
-    ignore_images: bool = False,
-    force_plain_text: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-    zip_bomb_limits: ZipBombLimits | None = None,
+    ignore_images: bool | _Unset = _UNSET,
+    force_plain_text: bool | _Unset = _UNSET,
+    include_attachments: bool | _Unset = _UNSET,
+    extract_annotations: bool | _Unset = _UNSET,
+    zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
+    options: ExtractionOptions | None = None,
 ) -> Iterator[ExtractedDocument]:
     """
     Read and extract content from a file.
@@ -603,6 +591,8 @@ def read_file(
             comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
+        options: Shared extraction settings. Explicit arguments override individual
+            settings. Omit both to use the library defaults.
 
     Returns:
         A lazy iterator of normalized documents from the source file.
@@ -620,7 +610,7 @@ def read_file(
             If the file exceeds the maximum allowed size.
         FileNotFoundError: If the file does not exist.
         ValueError: If ``max_file_size`` is negative.
-        TypeError: If ``zip_bomb_limits`` is not ``None`` or ``ZipBombLimits``.
+        TypeError: If ``options`` or ``zip_bomb_limits`` has an invalid type.
 
     Example:
         >>> import sharepoint2text
@@ -630,28 +620,36 @@ def read_file(
         >>> for result in sharepoint2text.read_file("document.docx", ignore_images=True):
         ...     print(result.full_text)
     """
-    _validate_input_limits(max_file_size, zip_bomb_limits)
-    source_path = Path(path)
-    if _skip_symbolic_link(source_path):
-        return iter(())
-    _validate_file_size(source_path.stat().st_size, max_file_size)
-    extractor = _get_extractor(
-        str(source_path),
+    options = _resolve_options(
+        options,
+        max_file_size=max_file_size,
         ignore_images=ignore_images,
         force_plain_text=force_plain_text,
         include_attachments=include_attachments,
         extract_annotations=extract_annotations,
+        zip_bomb_limits=zip_bomb_limits,
+    )
+    source_path = Path(path)
+    if _skip_symbolic_link(source_path):
+        return iter(())
+    _validate_file_size(source_path.stat().st_size, options.max_file_size)
+    extractor = _get_extractor(
+        str(source_path),
+        ignore_images=options.ignore_images,
+        force_plain_text=options.force_plain_text,
+        include_attachments=options.include_attachments,
+        extract_annotations=options.extract_annotations,
     )
     resolved_file_type = _resolve_file_type(
         source_path,
-        force_plain_text=force_plain_text,
+        force_plain_text=options.force_plain_text,
     )
     return _iter_file(
         source_path,
         extractor,
         resolved_file_type=resolved_file_type,
-        max_file_size=max_file_size,
-        zip_bomb_limits=zip_bomb_limits,
+        max_file_size=options.max_file_size,
+        zip_bomb_limits=options.zip_bomb_limits,
     )
 
 
@@ -765,12 +763,13 @@ def read_bytes(
     mime_type: str | None = None,
     extension: str | None = None,
     filename: str | os.PathLike[str] | None = None,
-    max_file_size: int = 100 * 1024 * 1024,  # 100MB default
-    ignore_images: bool = False,
-    force_plain_text: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-    zip_bomb_limits: ZipBombLimits | None = None,
+    max_file_size: int | _Unset = _UNSET,
+    ignore_images: bool | _Unset = _UNSET,
+    force_plain_text: bool | _Unset = _UNSET,
+    include_attachments: bool | _Unset = _UNSET,
+    extract_annotations: bool | _Unset = _UNSET,
+    zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
+    options: ExtractionOptions | None = None,
 ) -> Iterator[ExtractedDocument]:
     """
     Read and extract content from in-memory bytes.
@@ -798,6 +797,8 @@ def read_bytes(
             comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
+        options: Shared extraction settings. Explicit arguments override individual
+            settings. Omit both to use the library defaults.
 
     Returns:
         A lazy iterator of normalized documents from the in-memory source.
@@ -805,8 +806,7 @@ def read_bytes(
     Raises:
         ValueError: If ``max_file_size`` is negative, the filename is invalid,
             or no routing hint is available without ``force_plain_text=True``.
-        TypeError: If ``data`` has the wrong type or ``zip_bomb_limits`` is not
-            ``None`` or ``ZipBombLimits``.
+        TypeError: If ``data``, ``options`` or ``zip_bomb_limits`` has an invalid type.
         sharepoint2text.parsing.exceptions.ExtractionFileFormatNotSupportedError:
             If the provided extension/MIME type is unsupported.
         sharepoint2text.parsing.exceptions.ExtractionFileEncryptedError:
@@ -824,7 +824,15 @@ def read_bytes(
         >>> document.full_text
         'hello'
     """
-    _validate_input_limits(max_file_size, zip_bomb_limits)
+    options = _resolve_options(
+        options,
+        max_file_size=max_file_size,
+        ignore_images=ignore_images,
+        force_plain_text=force_plain_text,
+        include_attachments=include_attachments,
+        extract_annotations=extract_annotations,
+        zip_bomb_limits=zip_bomb_limits,
+    )
     if not isinstance(data, (bytes, io.BytesIO)):
         raise TypeError("data must be bytes or io.BytesIO")
 
@@ -837,21 +845,21 @@ def read_bytes(
         normalized_extension = normalized_extension[1:]
 
     file_size = len(data) if isinstance(data, bytes) else data.getbuffer().nbytes
-    _validate_file_size(file_size, max_file_size)
+    _validate_file_size(file_size, options.max_file_size)
     plan = _build_in_memory_plan(
         normalized_extension,
         normalized_mime_type,
-        ignore_images=ignore_images,
-        force_plain_text=force_plain_text,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
+        ignore_images=options.ignore_images,
+        force_plain_text=options.force_plain_text,
+        include_attachments=options.include_attachments,
+        extract_annotations=options.extract_annotations,
     )
     return _iter_bytes(
         data,
         plan,
         filename=name,
-        max_file_size=max_file_size,
-        zip_bomb_limits=zip_bomb_limits,
+        max_file_size=options.max_file_size,
+        zip_bomb_limits=options.zip_bomb_limits,
     )
 
 
