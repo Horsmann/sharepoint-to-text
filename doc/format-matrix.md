@@ -18,6 +18,9 @@ Every row below produces `ExtractedDocument`; differences are represented by
 
 ## Common Operations
 
+To keep each record with its page, slide, or sheet, see
+[Access tables, images, and annotations on a unit](../README.md#access-tables-images-and-annotations-on-a-unit).
+
 ```python
 document.full_text
 document.source.filename

@@ -94,6 +94,44 @@ for unit in document.units:
 Typical units are pages, slides, sheets, chapters, messages, sections, or a
 single document unit.
 
+### Access tables, images, and annotations on a unit
+
+Loop over `document.units` when you need to know which page, slide, or sheet
+contains a record. Each `ContentUnit` has three lists alongside `unit.text`.
+If the extractor finds no records of a given kind, that list is empty.
+Check the lists even when `unit.text` is empty, as a page can contain only images.
+
+```python
+import sharepoint2text
+
+document = next(sharepoint2text.read_file("slides.pptx"))
+for unit in document.units:
+    print(unit.kind, unit.number, unit.title)
+
+    for table in unit.tables:
+        print(table.name, table.caption, table.dimensions)
+        for row in table.rows:
+            print(row)
+
+    for image in unit.images:
+        print(image.filename, image.media_type, image.description)
+        if image.data is not None:
+            print(len(image.data), "bytes")
+
+    for annotation in unit.annotations:
+        print(annotation.kind, annotation.author, annotation.text)
+```
+
+For a single unit, use `document.units[0]` for the first one (`unit.number`
+starts at 1). For example, `document.units[0].tables[0].rows` gives you the
+rows of its first table if it has one. To select only speaker notes on a
+slide, use `unit.iter_annotations(kind="note")`.
+
+If you don't need the owning unit, use `document.iter_tables()`,
+`document.iter_images()`, or `document.iter_annotations()` to read records
+across all units in order. [Email attachments](#attachments) belong to
+`document.attachments`.
+
 ### Extract tables from a PDF
 
 PDF table detection runs automatically on each page. Use `page.tables` to
