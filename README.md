@@ -74,6 +74,11 @@ for document in sharepoint2text.read_many(
 Use `extract_all_supported=True` instead of `suffixes` to process every
 supported file. Folder traversal is recursive by default.
 
+`read_many()` skips symbolic links to files and directories, including broken
+links, and logs a warning with the link path. If the file passed to
+`read_file()` or the root folder passed to `read_many()` is itself a symbolic
+link, the iterator yields no documents.
+
 ### Process structural units
 
 ```python
@@ -262,7 +267,8 @@ The normalized document records are:
 Fields are accessed directly. For example, use `unit.text`, `unit.images`, and
 `document.metadata.author`. Binary payloads are immutable `bytes`.
 
-`document.full_text` joins non-empty unit text in source order.
+`document.full_text` uses `properties["document.full_text"]` when the extractor
+supplies it. Otherwise it joins non-empty unit text in source order.
 `document.iter_images()`, `document.iter_tables()`, and `document.iter_annotations()`
 iterate over all records across all units in document order. A document without a
 structural unit receives one default unit with `kind="document"`.
@@ -276,7 +282,16 @@ present, is in `metadata.properties["xlsx.description"]` or `"xlsb.description"`
 
 ### Annotations, speaker notes and comments
 
-`unit.annotations` stores the original ordered list of `Annotation` records.
+Read `unit.annotations` to get the ordered `Annotation` records, even with
+the default `extract_annotations=False`. Set `extract_annotations=True` to
+also include supported comments and presenter notes in the extracted text.
+If you index both text and annotations, leave the option off to avoid
+counting those comments and notes twice.
+
+Each record has a `kind`, `text`, optional `author` and `target`, and a
+`properties` dictionary for details such as `odp.date`. Use the iterator
+when you need records with empty text, such as a bookmark with only a target.
+
 Both `ContentUnit` and `ExtractedDocument` support the same three methods.
 
 | Method | Result |
@@ -312,15 +327,37 @@ the unit might be a page, sheet or other non-slide, use
 slide-only behavior. Existing annotation lists, unfiltered iterators and
 saved JSON need no changes.
 
-PPT, PPTX, PPTM, ODP and Keynote store presenter notes as `kind="note"` on slides.
-XLS, XLSX, XLSM, XLSB and ODS expose cell comments on the owning sheet
-with `kind="comment"` and the A1 address in `target`. Excel support covers
-traditional notes. Threaded discussions are outside this model.
+#### Which annotations appear in text?
 
-Set `extract_annotations=True` to include speaker notes in PPTX, PPTM, ODP
-and Keynote text. The same option includes supported Word, PowerPoint, ODP
-and spreadsheet comments. This also works inside archives. Spreadsheet table
-values stay separate. Legacy PPT notes are available as annotations only.
+The [CLI option `--extract-annotations`](doc/cli.md#annotations) and the Python
+option `extract_annotations=True` also apply to supported archive members.
+
+| Format | Where to find the records | What the option adds to text |
+|---|---|---|
+| DOCX, DOCM | `comment` records on the first unit | Comments at the end of the last unit |
+| PPTX, PPTM, ODP | `comment` and `note` on each slide | Review comments and presenter notes |
+| Keynote (`.key`) | `note` on each slide | Presenter notes |
+| Legacy PPT | `note` on each slide | Nothing. Read the notes from the records |
+| XLS, XLSX, XLSM, XLSB, ODS | `comment` on each sheet | Cell comments in sheet text. Table values stay unchanged |
+
+Excel stores traditional cell notes as `comment`. Threaded discussions are
+unsupported. Iterate by sheet to keep the sheet name alongside the A1
+address in `target`, even for comments on empty cells.
+
+```python
+import sharepoint2text as sp
+
+workbook = next(sp.read_file("sales.xlsx"))
+for sheet in workbook.units:
+    for comment in sheet.iter_annotations(kind="comment"):
+        print(sheet.title, comment.target, comment.author, comment.text)
+```
+
+Other annotation kinds follow their own format rules. For example, DOCX and
+ODT store hyperlinks, headers, footers, footnotes and endnotes on the first
+unit. Use `kind="footnote"` or `kind="endnote"` to select those notes.
+ODT also stores comments and bookmarks there. The option does not append
+these records to ODT text.
 
 ### Extracted tables
 
@@ -558,30 +595,30 @@ restored = document_from_json(payload_with_binary)
 markdown = render_markdown(document)
 ```
 
-Every JSON envelope contains:
+The following version-2 envelope shows a slide with a speaker note.
+JSON keeps annotations in `document.units[].annotations` with either setting
+of `extract_annotations`. Optional fields such as `author` and `target` are
+omitted when their value is `None`.
 
 ```json
 {
   "schema": "sharepoint2text.extraction",
   "version": 2,
   "document": {
-    "format": "pdf",
+    "format": "pptx",
     "tables_of_contents": [],
     "source": {},
     "metadata": {"keywords": [], "properties": {}},
     "units": [{
       "number": 1,
-      "kind": "document",
-      "text": "",
+      "kind": "slide",
+      "text": "Results",
       "heading_path": [],
       "images": [],
       "tables": [],
-      "annotations": [],
+      "annotations": [{"kind": "note", "text": "Pause for questions.", "properties": {}}],
       "properties": {}
     }],
-    "document_images": [],
-    "document_tables": [],
-    "document_annotations": [],
     "attachments": [],
     "properties": {}
   }

@@ -42,6 +42,11 @@ sharepoint2text --folder /path/to/documents --suffixes .docx,.pdf,.txt
 
 Suffixes can be written with or without a leading dot.
 
+The CLI skips symbolic links, including broken links, and logs a warning
+with the link path. Folder extraction continues with the remaining files.
+If the path supplied to `--file` or `--folder` is itself a symbolic link,
+the command exits with status 1.
+
 ## Output
 
 ### Plain text
@@ -62,6 +67,24 @@ sharepoint2text --file report.docx --markdown --output report.md
 This uses the Python `render_markdown` renderer. Each document includes
 its unit text followed by its tables. A blank line separates documents.
 
+### Annotations
+
+Use `--extract-annotations` (`-a`) to include supported comments and presenter
+notes in plain text and Markdown. The option also applies inside archives.
+
+```bash
+sharepoint2text --file presentation.odp --extract-annotations
+sharepoint2text --file presentation.odp -a --markdown
+sharepoint2text --file presentation.odp --json-unit
+```
+
+The last command keeps comments and notes separate from slide text. All JSON
+and JSON Lines modes include the records in `document.units[].annotations`
+by default. Adding `-a` also puts supported comments and notes in the unit's
+`text`. **Omitting `-a` does not remove private notes from JSON.** See
+[annotation handling by format](../README.md#which-annotations-appear-in-text)
+for exceptions such as legacy PPT and for spreadsheet cell addresses.
+
 ### Document JSON
 
 ```bash
@@ -78,6 +101,7 @@ The output is always an array. Each item is a version-2 envelope:
     "version": 2,
     "document": {
       "format": "docx",
+      "tables_of_contents": [],
       "source": {
         "filename": "document.docx",
         "extension": ".docx",
@@ -171,7 +195,7 @@ even with `--no-recursive` or `--suffixes`. For example, use
 
 The CLI checks symbolic links and hard links to input files. Recursive
 exports also reject destinations reachable through directory links in the
-input tree so that traversal cannot pick up the generated files. A conflict
+input tree, even though extraction skips those links. A conflict
 prints an error to stderr and exits with code 1. Mirrored files are checked
 individually, so earlier exports can remain if a later path conflicts.
 Existing output files unrelated to the inputs can still be replaced.

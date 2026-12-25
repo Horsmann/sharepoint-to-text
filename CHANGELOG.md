@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Read [Apple Keynote presentations](README.md#keynote-presentations) from
+  zipped `.key` files (IWA and legacy APXL) or `application/vnd.apple.keynote`
+  input. Each slide exposes its text, images and presenter notes. Use
+  `extract_annotations=True` to include notes in slide text.
 - [Group annotations and read their text](README.md#annotations-speaker-notes-and-comments)
   on units and documents with `annotations_by_kind()` and `annotation_text()`.
   Filter `iter_annotations()` by annotation kind or owning unit kind.
