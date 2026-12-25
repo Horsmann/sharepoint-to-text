@@ -180,7 +180,8 @@ import sharepoint2text
 
 document = next(sharepoint2text.read_file("report.pdf"))
 for toc in document.tables_of_contents:
-    for chapter in toc.entries:
+    print(toc.name, len(toc))
+    for chapter in toc:
         print(chapter.name, chapter.start_page)
         for section in chapter.sections:
             print("  ", section.name, section.start_page)
@@ -188,8 +189,15 @@ for toc in document.tables_of_contents:
             print(chapter.sections[0].text)
 ```
 
-Each `TableOfContents` has a `name` and top-level `entries`. Follow each
-`TocEntry.sections` list to go deeper. Use `level` for the displayed section
+Each `TableOfContents` is a sequence of **top-level entries**. Use
+`len(toc)` to count chapters, `if toc:` to check for entries, and `toc[-1]`
+to read the last chapter of a non-empty table. You can also use
+`reversed(toc)`, `toc.index(entry)`, and `toc.count(entry)`.
+
+A slice such as `toc[:3]` returns a new list containing the original entries.
+Editing that list's order leaves the table unchanged. To change the table's
+order, edit `toc.entries` directly. Follow each `TocEntry.sections` list to go
+deeper. Use `level` for the displayed section
 number (such as `"2.1"`) and `start_page` for the page label (such as `"iv"`).
 Both are strings and can be empty. If there is no supported structure,
 `document.tables_of_contents` is empty and you can still use `document.units`
