@@ -63,6 +63,7 @@ from sharepoint2text.parsing.extractors.ms_modern.ooxml_shared import (
 from sharepoint2text.parsing.extractors.util.encryption import is_ooxml_encrypted
 from sharepoint2text.parsing.extractors.util.zip_bomb import validate_zip_bytesio
 from sharepoint2text.parsing.extractors.util.zip_utils import (
+    PACKAGE_ERRORS,
     parse_relationships,
     read_zip_xml_root,
 )
@@ -710,5 +711,5 @@ def read_xlsx(
         )
     except ExtractionError:
         raise
-    except (zipfile.BadZipFile, KeyError, ValueError, OSError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract XLSX file", cause=exc) from exc

@@ -20,6 +20,7 @@ from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Callable, Generator, Iterator, Literal, TypeVar
 
 from sharepoint2text.parsing.exceptions import (
+    ArchiveExtractionError,
     ExtractionError,
     ExtractionFailedError,
     ExtractionFileFormatNotSupportedError,
@@ -35,8 +36,10 @@ from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.parsing.options import (
     _UNSET,
     ExtractionOptions,
+    _ArchiveErrorPolicy,
     _resolve_options,
     _Unset,
+    _validate_archive_errors,
 )
 from sharepoint2text.parsing.router import (
     _COMPOUND_EXTENSIONS,
@@ -152,6 +155,8 @@ class BatchFileResult:
         documents_extracted: Number of documents yielded before completion or
             a recoverable failure.
         error: Recoverable extraction or I/O error, or ``None`` on success.
+            For partial archives, ``ArchiveExtractionError.failures`` identifies
+            each failed member in encounter order.
 
     Example:
         >>> from pathlib import Path, PurePosixPath
@@ -291,6 +296,8 @@ def read_many(
             and reason. The default ``"continue"`` logs a warning and moves on.
             ``"raise"`` logs an error and re-raises the original exception after
             reporting the failure to the callback. Earlier results remain valid.
+            For archives, "continue" processes all supported members and reports
+            failures together. "raise" stops at the first failed member.
         on_file_result: Optional callback invoked once after each selected file
             completes or encounters a recoverable extraction/I/O error. The
             callback receives its path, document count, and error. Callback
@@ -503,6 +510,7 @@ def _iter_batch_file(
             include_attachments=options.include_attachments,
             extract_annotations=options.extract_annotations,
             zip_bomb_limits=options.zip_bomb_limits,
+            archive_errors="raise" if errors == "raise" else "raise_after",
         ):
             documents_extracted += 1
             statistics.documents_extracted += 1
@@ -534,8 +542,12 @@ def _record_batch_failure(
     """Log and report one recoverable batch-file failure."""
     log = logger.error if errors == "raise" else logger.warning
     reason = str(error) or type(error).__name__
-    if error.__cause__ is not None:
-        reason += f" ({type(error.__cause__).__name__}: {error.__cause__})"
+    cause = error.__cause__
+    if isinstance(error, ArchiveExtractionError) and cause is not None:
+        # The member diagnostic already includes the immediate cause's message.
+        cause = cause.__cause__
+    if cause is not None:
+        reason += f" ({type(cause).__name__}: {cause})"
     log(
         "sharepoint2text: %s: %s",
         file_path,
@@ -578,6 +590,7 @@ def read_file(
     extract_annotations: bool | _Unset = _UNSET,
     zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     options: ExtractionOptions | None = None,
+    archive_errors: _ArchiveErrorPolicy = "warn",
 ) -> Iterator[ExtractedDocument]:
     """
     Read and extract content from a file.
@@ -602,6 +615,9 @@ def read_file(
             comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
+        archive_errors: On a failed member, "warn" logs and continues, "raise"
+            stops immediately, and "raise_after" reports all failures after
+            yielding the remaining documents. Container failures always raise.
         options: Shared extraction settings. Explicit arguments override individual
             settings. Omit both to use the library defaults.
 
@@ -615,13 +631,15 @@ def read_file(
             If the file is encrypted or password-protected.
         sharepoint2text.parsing.exceptions.ExtractionLegacyMicrosoftParsingError:
             If parsing a legacy Office file fails.
+        ArchiveExtractionError: If a member fails in "raise" or "raise_after" mode.
         sharepoint2text.parsing.exceptions.ExtractionFailedError:
             If extraction fails for an unexpected reason (with `__cause__` set).
         sharepoint2text.parsing.exceptions.ExtractionFileTooLargeError:
             If the file exceeds the maximum allowed size.
         FileNotFoundError: If the file does not exist.
-        InvalidConfigurationError: If ``max_file_size`` is negative.
-        TypeError: If ``options`` or ``zip_bomb_limits`` has an invalid type.
+        InvalidConfigurationError: If the file size limit is negative or the
+            archive error policy is invalid.
+        TypeError: If ``options``, ``archive_errors`` or ``zip_bomb_limits`` has an invalid type.
 
     Example:
         >>> import sharepoint2text
@@ -631,6 +649,7 @@ def read_file(
         >>> for result in sharepoint2text.read_file("document.docx", ignore_images=True):
         ...     print(result.full_text)
     """
+    _validate_archive_errors(archive_errors)
     options = _resolve_options(
         options,
         max_file_size=max_file_size,
@@ -650,6 +669,7 @@ def read_file(
         force_plain_text=options.force_plain_text,
         include_attachments=options.include_attachments,
         extract_annotations=options.extract_annotations,
+        archive_errors=archive_errors,
     )
     resolved_file_type = _resolve_file_type(
         source_path,
@@ -781,6 +801,7 @@ def read_bytes(
     extract_annotations: bool | _Unset = _UNSET,
     zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     options: ExtractionOptions | None = None,
+    archive_errors: _ArchiveErrorPolicy = "warn",
 ) -> Iterator[ExtractedDocument]:
     """
     Read and extract content from in-memory bytes.
@@ -808,6 +829,9 @@ def read_bytes(
             comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
+        archive_errors: On a failed member, "warn" logs and continues, "raise"
+            stops immediately, and "raise_after" reports all failures after
+            yielding the remaining documents. Container failures always raise.
         options: Shared extraction settings. Explicit arguments override individual
             settings. Omit both to use the library defaults.
 
@@ -816,14 +840,17 @@ def read_bytes(
 
     Raises:
         InvalidConfigurationError: If ``max_file_size`` is negative, the filename
-            is invalid, or routing hints are missing without ``force_plain_text=True``.
-        TypeError: If ``data``, ``options`` or ``zip_bomb_limits`` has an invalid type.
+            or archive policy is invalid, or routing hints are missing without
+            ``force_plain_text=True``.
+        TypeError: If ``data``, ``options``, ``archive_errors`` or ``zip_bomb_limits``
+            has an invalid type.
         sharepoint2text.parsing.exceptions.ExtractionFileFormatNotSupportedError:
             If the provided extension/MIME type is unsupported.
         sharepoint2text.parsing.exceptions.ExtractionFileEncryptedError:
             If the file is encrypted or password-protected.
         sharepoint2text.parsing.exceptions.ExtractionLegacyMicrosoftParsingError:
             If parsing a legacy Office file fails.
+        ArchiveExtractionError: If a member fails in "raise" or "raise_after" mode.
         sharepoint2text.parsing.exceptions.ExtractionFailedError:
             If extraction fails for an unexpected reason (with ``__cause__`` set).
         sharepoint2text.parsing.exceptions.ExtractionFileTooLargeError:
@@ -835,6 +862,7 @@ def read_bytes(
         >>> document.full_text
         'hello'
     """
+    _validate_archive_errors(archive_errors)
     options = _resolve_options(
         options,
         max_file_size=max_file_size,
@@ -858,12 +886,7 @@ def read_bytes(
     file_size = len(data) if isinstance(data, bytes) else data.getbuffer().nbytes
     _validate_file_size(file_size, options.max_file_size)
     plan = _build_in_memory_plan(
-        normalized_extension,
-        normalized_mime_type,
-        ignore_images=options.ignore_images,
-        force_plain_text=options.force_plain_text,
-        include_attachments=options.include_attachments,
-        extract_annotations=options.extract_annotations,
+        normalized_extension, normalized_mime_type, options, archive_errors, name
     )
     return _iter_bytes(
         data,
@@ -877,22 +900,13 @@ def read_bytes(
 def _build_in_memory_plan(
     extension: str,
     mime_type: str,
-    *,
-    ignore_images: bool,
-    force_plain_text: bool,
-    include_attachments: bool,
-    extract_annotations: bool = False,
+    options: ExtractionOptions,
+    archive_errors: _ArchiveErrorPolicy,
+    name: str | None,
 ) -> _InMemoryExtractionPlan:
-    """Return validated extractor routing for in-memory content."""
-    if force_plain_text:
-        return _plan_for_file_type(
-            "txt",
-            "in_memory.txt",
-            ignore_images=ignore_images,
-            force_plain_text=True,
-            include_attachments=include_attachments,
-            extract_annotations=extract_annotations,
-        )
+    """Prefer a supported suffix and fall back to the MIME hint."""
+    if options.force_plain_text:
+        return _plan_for_extension("txt", options, archive_errors, name)
     if not extension and not mime_type:
         raise InvalidConfigurationError(
             "Either mime_type or extension must be provided"
@@ -900,12 +914,7 @@ def _build_in_memory_plan(
     extension_error: ExtractionFileFormatNotSupportedError | None = None
     if extension:
         try:
-            return _plan_for_extension(
-                extension,
-                ignore_images=ignore_images,
-                include_attachments=include_attachments,
-                extract_annotations=extract_annotations,
-            )
+            return _plan_for_extension(extension, options, archive_errors, name)
         except ExtractionFileFormatNotSupportedError as error:
             extension_error = error
             if not mime_type:
@@ -914,47 +923,14 @@ def _build_in_memory_plan(
                 "Unsupported extension, trying MIME type",
                 extra={"error_type": type(error).__name__, "fallback_strategy": "mime"},
             )
-    return _plan_for_mime_type(
-        mime_type,
-        extension_error=extension_error,
-        ignore_images=ignore_images,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-    )
+    mime_extension = _mime_extension(mime_type, extension_error)
+    return _plan_for_extension(mime_extension, options, archive_errors, name)
 
 
-def _plan_for_extension(
-    extension: str,
-    *,
-    ignore_images: bool,
-    include_attachments: bool,
-    extract_annotations: bool = False,
-) -> _InMemoryExtractionPlan:
-    """Build an in-memory extraction plan from an extension hint."""
-    virtual_path = f"in_memory.{extension}"
-    resolved_file_type = _resolve_file_type(virtual_path)
-    extractor = _get_extractor(
-        virtual_path,
-        ignore_images=ignore_images,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-    )
-    if resolved_file_type is None:  # pragma: no cover - guarded by the router
-        raise ExtractionFileFormatNotSupportedError(
-            f"File type not supported for extension '{extension}'"
-        )
-    return _InMemoryExtractionPlan(extractor, resolved_file_type, virtual_path)
-
-
-def _plan_for_mime_type(
-    mime_type: str,
-    *,
-    extension_error: ExtractionFileFormatNotSupportedError | None,
-    ignore_images: bool,
-    include_attachments: bool,
-    extract_annotations: bool = False,
-) -> _InMemoryExtractionPlan:
-    """Build an in-memory extraction plan from a MIME type hint."""
+def _mime_extension(
+    mime_type: str, extension_error: ExtractionFileFormatNotSupportedError | None
+) -> str:
+    """Resolve the fallback MIME hint, preserving the original extension error."""
     resolved_file_type = _file_type_from_mime(mime_type)
     if resolved_file_type is None:
         if extension_error is not None:
@@ -969,32 +945,31 @@ def _plan_for_mime_type(
             "extension_rejected": extension_error is not None,
         },
     )
-    return _plan_for_file_type(
-        resolved_file_type,
-        f"in_memory.{resolved_file_type}",
-        ignore_images=ignore_images,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-    )
+    return resolved_file_type
 
 
-def _plan_for_file_type(
-    resolved_file_type: str,
-    virtual_path: str,
-    *,
-    ignore_images: bool,
-    include_attachments: bool,
-    force_plain_text: bool = False,
-    extract_annotations: bool = False,
+def _plan_for_extension(
+    extension: str,
+    options: ExtractionOptions,
+    archive_errors: _ArchiveErrorPolicy,
+    name: str | None,
 ) -> _InMemoryExtractionPlan:
-    """Build an in-memory plan for an already resolved file type."""
+    """Bind the same per-call settings for named, extension and MIME sources."""
+    virtual_path = f"in_memory.{extension}"
+    resolved_file_type = _resolve_file_type(virtual_path)
     extractor = _get_extractor(
         virtual_path,
-        ignore_images=ignore_images,
-        force_plain_text=force_plain_text,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
+        ignore_images=options.ignore_images,
+        force_plain_text=options.force_plain_text,
+        include_attachments=options.include_attachments,
+        extract_annotations=options.extract_annotations,
+        archive_errors=archive_errors,
+        archive_name=name,
     )
+    if resolved_file_type is None:  # pragma: no cover - guarded by the router
+        raise ExtractionFileFormatNotSupportedError(
+            f"File type not supported for extension '{extension}'"
+        )
     return _InMemoryExtractionPlan(extractor, resolved_file_type, virtual_path)
 
 

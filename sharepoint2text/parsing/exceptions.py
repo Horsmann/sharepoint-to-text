@@ -5,6 +5,7 @@ These exceptions provide clear error semantics for common failure modes
 during document extraction.
 """
 
+from dataclasses import dataclass
 from typing import Optional
 
 
@@ -176,3 +177,44 @@ class ExtractionPathTraversalError(ExtractionError):
         self.unsafe_path = unsafe_path
         if cause is not None:
             self.__cause__ = cause
+
+
+@dataclass(frozen=True, slots=True)
+class ArchiveMemberFailure:
+    """Describe a failed member without retaining its parser or input buffers.
+
+    Attributes:
+        member: Relative name inside the archive.
+        error_type: Exception class name reported by the reader.
+        message: Human-readable extraction failure.
+    """
+
+    member: str
+    error_type: str
+    message: str
+
+    def __str__(self) -> str:
+        """Return a diagnostic with the member name safely quoted."""
+        return f"Archive member {self.member!r} failed: {self.message}"
+
+
+class ArchiveExtractionError(ExtractionFailedError):
+    """Report one or more failed members of a readable archive.
+
+    Attributes:
+        archive_path: Source name, including any caller-supplied virtual path.
+        failures: Member failures in encounter order.
+    """
+
+    def __init__(
+        self, archive_path: str, failures: tuple[ArchiveMemberFailure, ...]
+    ) -> None:
+        """Build a diagnostic from member failures.
+
+        Args:
+            archive_path: Archive name used for reporting.
+            failures: Ordered failures from this extraction.
+        """
+        self.archive_path = archive_path
+        self.failures = failures
+        super().__init__("; ".join(str(failure) for failure in failures))

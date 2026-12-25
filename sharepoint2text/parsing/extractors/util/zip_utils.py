@@ -1,7 +1,19 @@
 import zipfile
+import zlib
 from typing import Dict, List
 
 from sharepoint2text.parsing import _defused_xml as ET
+
+# ZIP container, missing part, XML and decoding failures shared by packaged documents.
+PACKAGE_ERRORS = (
+    zipfile.BadZipFile,
+    zlib.error,
+    EOFError,
+    KeyError,
+    ET.ParseError,
+    OSError,
+    ValueError,
+)
 
 RELATIONSHIP_NAMESPACE = "http://schemas.openxmlformats.org/package/2006/relationships"
 

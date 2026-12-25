@@ -252,7 +252,7 @@ def _add_folder_filter_arguments(group: argparse._ArgumentGroup) -> None:
     group.add_argument(
         "--strict",
         action="store_true",
-        help="Folder input only. Finish writing results and exit 1 if any selected file fails.",
+        help="Folder input only. Finish writing results and exit 1 if any selected file or archive member fails.",
     )
 
 

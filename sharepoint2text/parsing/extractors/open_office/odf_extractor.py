@@ -33,6 +33,7 @@ from sharepoint2text.parsing.extractors.open_office._shared import (
 )
 from sharepoint2text.parsing.extractors.util.encryption import is_odf_encrypted
 from sharepoint2text.parsing.extractors.util.zip_context import ZipContext
+from sharepoint2text.parsing.extractors.util.zip_utils import PACKAGE_ERRORS
 from sharepoint2text.parsing.models import (
     ContentUnit,
     DocumentMetadata,
@@ -275,5 +276,5 @@ def read_odf(
         )
     except ExtractionError:
         raise
-    except (KeyError, ET.ParseError, OSError, ValueError) as exc:
+    except PACKAGE_ERRORS as exc:
         raise ExtractionFailedError("Failed to extract ODF file", cause=exc) from exc

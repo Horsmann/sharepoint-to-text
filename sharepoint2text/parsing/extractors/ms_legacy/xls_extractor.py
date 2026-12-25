@@ -12,6 +12,7 @@ import io
 import logging
 import re
 import struct
+import zipfile
 from collections.abc import Iterator
 from typing import Any, Generator, cast
 
@@ -393,7 +394,13 @@ def read_xls(
         )
     except ExtractionError:
         raise
-    except (xlrd.XLRDError, OSError, struct.error, ValueError) as exc:
+    except (
+        xlrd.XLRDError,
+        zipfile.BadZipFile,
+        OSError,
+        struct.error,
+        ValueError,
+    ) as exc:
         raise ExtractionLegacyMicrosoftParsingError(
             "Failed to extract XLS file", cause=exc
         ) from exc

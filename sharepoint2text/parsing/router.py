@@ -7,6 +7,7 @@ from typing import Any, BinaryIO, Callable, Generator, cast
 from sharepoint2text.parsing.exceptions import ExtractionFileFormatNotSupportedError
 from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
+from sharepoint2text.parsing.options import _ArchiveErrorPolicy
 
 logger = logging.getLogger(__name__)
 
@@ -289,6 +290,8 @@ def _get_extractor_for_type(
     ignore_images: bool = False,
     include_attachments: bool = True,
     extract_annotations: bool = False,
+    archive_errors: _ArchiveErrorPolicy = "warn",
+    archive_name: str | None = None,
 ) -> ExtractorFunction:
     """
     Return the extractor function for a file type using lazy import.
@@ -305,6 +308,8 @@ def _get_extractor_for_type(
             emails contained in archives.
         extract_annotations: If True, include supported document comments,
             speaker notes and cell comments in text, including in archives.
+        archive_errors: Policy for supported members that fail to extract.
+        archive_name: Original archive name for in-memory error diagnostics.
 
     Returns:
         Callable extractor function that accepts (binary stream, path) arguments.
@@ -320,19 +325,19 @@ def _get_extractor_for_type(
     extractor_key = _EXTRACTOR_REGISTRY[file_type]
     extractor = cast(ExtractorFunction, _load_registered_extractor(extractor_key))
 
-    needs_partial = (
-        ignore_images
-        or (file_type in _ATTACHMENT_OPTION_FILE_TYPES and not include_attachments)
-        or (file_type in _ANNOTATION_OPTION_FILE_TYPES and extract_annotations)
-    )
-    if needs_partial:
-        partial_kwargs: dict[str, Any] = {}
-        if ignore_images:
-            partial_kwargs["ignore_images"] = True
-        if file_type in _ATTACHMENT_OPTION_FILE_TYPES and not include_attachments:
-            partial_kwargs["include_attachments"] = False
-        if file_type in _ANNOTATION_OPTION_FILE_TYPES and extract_annotations:
-            partial_kwargs["extract_annotations"] = True
+    partial_kwargs: dict[str, Any] = {}
+    if ignore_images:
+        partial_kwargs["ignore_images"] = True
+    if file_type in _ATTACHMENT_OPTION_FILE_TYPES and not include_attachments:
+        partial_kwargs["include_attachments"] = False
+    if file_type in _ANNOTATION_OPTION_FILE_TYPES and extract_annotations:
+        partial_kwargs["extract_annotations"] = True
+    if _is_archive_file_type(file_type):
+        if archive_errors != "warn":
+            partial_kwargs["archive_errors"] = archive_errors
+        if archive_name is not None:
+            partial_kwargs["archive_name"] = archive_name
+    if partial_kwargs:
         return cast(ExtractorFunction, functools.partial(extractor, **partial_kwargs))
     return extractor
 
@@ -454,6 +459,8 @@ def _get_extractor(
     force_plain_text: bool = False,
     include_attachments: bool = True,
     extract_annotations: bool = False,
+    archive_errors: _ArchiveErrorPolicy = "warn",
+    archive_name: str | None = None,
 ) -> ExtractorFunction:
     """
     Analyze a path/filename and return the appropriate extractor callable.
@@ -471,6 +478,8 @@ def _get_extractor(
             attachment payloads.
         extract_annotations: If True, include supported document comments,
             speaker notes and cell comments in text, including in archives.
+        archive_errors: Policy for supported members that fail to extract.
+        archive_name: Original archive name for in-memory error diagnostics.
 
     Returns:
         Extractor function with signature ``(binary stream, path) -> Generator`` that
@@ -501,6 +510,8 @@ def _get_extractor(
             ignore_images=ignore_images,
             include_attachments=include_attachments,
             extract_annotations=extract_annotations,
+            archive_errors=archive_errors,
+            archive_name=archive_name,
         )
         return extractor
 
