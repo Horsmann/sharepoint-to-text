@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Share [`ExtractionOptions`](README.md#sharing-extraction-options) across
+  file, byte, folder and attachment reads. Both attachment iterators accept
+  per-call settings for parsing raw payloads at every nesting level.
 - Read [Apple Keynote presentations](README.md#keynote-presentations) from
   zipped `.key` files (IWA and legacy APXL) or `application/vnd.apple.keynote`
   input. Each slide exposes its text, images and presenter notes. Use

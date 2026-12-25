@@ -419,6 +419,10 @@ and pipes and converts cell line breaks to `<br>` without changing `table.rows`.
 
 ## API Reference
 
+The signatures below show the effective defaults when you omit `options`.
+Explicit arguments override the corresponding fields in
+[`ExtractionOptions`](#sharing-extraction-options).
+
 ```python
 sharepoint2text.read_file(
     path,
@@ -429,6 +433,7 @@ sharepoint2text.read_file(
     include_attachments=True,
     extract_annotations=False,
     zip_bomb_limits=None,
+    options=None,
 )
 
 sharepoint2text.read_bytes(
@@ -443,6 +448,7 @@ sharepoint2text.read_bytes(
     include_attachments=True,
     extract_annotations=False,
     zip_bomb_limits=None,
+    options=None,
 )
 
 sharepoint2text.read_many(
@@ -458,12 +464,109 @@ sharepoint2text.read_many(
     recursive=True,
     on_file_result=None,
     zip_bomb_limits=None,
+    options=None,
 )
 
 sharepoint2text.is_supported_file(path)
 sharepoint2text.supported_extensions()  # sorted tuple, including .dotx and .tar.gz
 sharepoint2text.supported_mime_types()  # sorted tuple of registered MIME types
 ```
+
+### Sharing extraction options
+
+Pass an immutable `ExtractionOptions` object to `read_file`, `read_bytes`,
+`read_many`, `iter_attachments`, or `iter_attachment_documents`. Each call
+uses its own settings. To apply the same settings to an email and its
+attachments, pass the object to both calls.
+
+```python
+import sharepoint2text as sp
+
+options = sp.ExtractionOptions(
+    ignore_images=True,
+    extract_annotations=True,
+    max_file_size=10 * 1024 * 1024,
+)
+
+message = next(sp.read_file("message.eml", options=options))
+for child in message.iter_attachment_documents(recursive=True, options=options):
+    print(child.source.path, child.full_text)
+```
+
+For a single call, pass individual settings directly. For example,
+`message.iter_attachment_documents(ignore_images=True)` skips image extraction.
+When combined with `options`, explicit arguments take precedence, even
+`False`, `0`, or `zip_bomb_limits=None`. The shared object stays unchanged.
+
+| Setting | Default | Effect |
+|---|---|---|
+| `max_file_size` | 100 MiB | Limit each input in bytes. Zero disables the limit. |
+| `ignore_images` | `False` | Set to `True` to skip image extraction. |
+| `force_plain_text` | `False` | Treat each payload as text, bypassing format detection. |
+| `include_attachments` | `True` | Set to `False` to omit attachments from newly parsed messages, stopping further descent through them. |
+| `extract_annotations` | `False` | Include supported annotations in text when enabled. |
+| `zip_bomb_limits` | `None` | Use library ZIP limits unless custom `ZipBombLimits` are supplied. |
+
+Omitting `options`, passing `None`, and passing `ExtractionOptions()` all use
+the same defaults. Documents do not store these settings. Choose traversal
+with `recursive` and `max_depth` on each attachment iterator separately.
+
+#### Complete configuration with raised ZIP limits
+
+This example sets all six `ExtractionOptions` fields and doubles all five
+`ZipBombLimits` defaults for a trusted export. In practice, raise only the
+limit your files exceed. `max_file_size` controls the input size in bytes.
+ZIP limits separately control entry counts, expanded sizes, and the ratio
+of uncompressed to compressed bytes.
+
+```python
+import sharepoint2text as sp
+
+MiB = 1024**2
+GiB = 1024**3
+
+options = sp.ExtractionOptions(
+    max_file_size=250 * MiB,
+    ignore_images=False,
+    force_plain_text=False,  # Detect each format, including ZIP and email.
+    include_attachments=True,
+    extract_annotations=True,
+    zip_bomb_limits=sp.ZipBombLimits(
+        max_entries=100_000,                    # Default 50,000
+        max_total_uncompressed_bytes=8 * GiB,   # Default 4 GiB per archive
+        max_single_uncompressed_bytes=2 * GiB,  # Default 1 GiB per entry
+        max_total_compression_ratio=400.0,      # Default 200:1 overall
+        max_entry_compression_ratio=1_000.0,    # Default 500:1 per entry
+    ),
+)
+
+
+def report_file(result: sp.BatchFileResult) -> None:
+    """Report each top-level file and any recoverable batch error."""
+    print(result.path, result.documents_extracted, result.error)
+
+
+for document in sp.read_many(
+    "trusted-export",
+    extract_all_supported=True,
+    recursive=True,  # Visit subfolders.
+    on_file_result=report_file,
+    options=options,
+):
+    print(document.source.path, document.full_text)
+    for child in document.iter_attachment_documents(
+        recursive=True,  # Visit nested email attachments.
+        max_depth=3,
+        options=options,
+    ):
+        print(child.source.path, child.full_text)
+```
+
+For a single archive, use `sp.read_file("export.zip", options=options)`.
+To restrict the folder example to selected formats, replace
+`extract_all_supported=True` with `suffixes=[".zip", ".eml", ".msg"]`.
+The batch callback covers top-level files. Errors raised while iterating
+attachments propagate directly to the caller.
 
 ### File-size limits
 
@@ -731,9 +834,10 @@ for message in sharepoint2text.read_file("mailbox.mbox"):
 
 Both iterators count direct attachments as level one and limit traversal
 to five levels by default. Setting `max_depth` alone does not enable recursion.
-They reuse any existing
-`extracted_document` and otherwise parse bytes lazily using the default
-`read_bytes` limits. They leave the source records unchanged. Missing
+Both iterators apply [extraction options](#sharing-extraction-options) at
+every depth when parsing raw bytes. Direct record iteration requires no
+parsing. Existing `extracted_document` objects are reused unchanged, so new
+settings apply only to payloads that still need parsing. Missing
 payloads and unsupported types produce no child documents. Other extraction
 errors propagate to the caller.
 
@@ -820,6 +924,9 @@ messages from one mailbox together and numbers colliding filenames such as
 See [doc/cli.md](doc/cli.md) for the complete option reference.
 
 ## ZIP-Bomb Limits
+
+See the [complete configuration example](#complete-configuration-with-raised-zip-limits)
+for all five thresholds and how to reuse them for email attachments.
 
 ZIP-based Office/OpenDocument files and archives are guarded by configurable
 limits. Raise them only for a trusted input and only on that extraction call:

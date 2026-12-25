@@ -40,6 +40,7 @@ from sharepoint2text.parsing.models import (
     document_to_json,
     render_markdown,
 )
+from sharepoint2text.parsing.options import ExtractionOptions
 from sharepoint2text.parsing.router import supported_extensions
 
 __all__ = [
@@ -55,6 +56,7 @@ __all__ = [
     "ExtractionFileFormatNotSupportedError",
     "ExtractionFileTooLargeError",
     "ExtractionLegacyMicrosoftParsingError",
+    "ExtractionOptions",
     "ExtractionPathTraversalError",
     "ExtractionZipBombError",
     "ImageAsset",
