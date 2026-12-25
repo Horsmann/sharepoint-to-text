@@ -14,7 +14,9 @@ _ATTACHMENT_AWARE_FILE_TYPES = frozenset({"msg", "eml", "mbox"})
 _ARCHIVE_FILE_TYPES = frozenset({"zip", "tar", "tgz", "tbz2", "txz", "7z"})
 _ATTACHMENT_OPTION_FILE_TYPES = _ATTACHMENT_AWARE_FILE_TYPES | _ARCHIVE_FILE_TYPES
 _ANNOTATION_OPTION_FILE_TYPES = (
-    frozenset({"docx", "docm", "pptx", "pptm", "xlsx", "xlsm", "xlsb", "xls", "ods"})
+    frozenset(
+        {"docx", "docm", "pptx", "pptm", "xlsx", "xlsm", "xlsb", "xls", "ods", "key"}
+    )
     | _ARCHIVE_FILE_TYPES
 )
 
@@ -41,6 +43,8 @@ _EXTRACTOR_REGISTRY: dict[str, str] = {
     "ods": "ods",
     "odg": "odg",
     "odf": "odf",
+    # Apple iWork
+    "key": "key",
     # Email formats
     "msg": "msg",
     "mbox": "mbox",
@@ -202,6 +206,12 @@ def _load_registered_extractor(extractor_key: str) -> Any:
             )
 
             return read_odf
+        case "key":
+            from sharepoint2text.parsing.extractors.osx.keynote_extractor import (
+                read_keynote,
+            )
+
+            return read_keynote
         case "msg":
             from sharepoint2text.parsing.extractors.mail.msg_email_extractor import (
                 read_msg_format_mail,

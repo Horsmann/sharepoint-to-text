@@ -7,7 +7,7 @@ Every row below produces `ExtractedDocument`; differences are represented by
 |---|---|---:|---|---|
 | Word-like documents | `.docx`, `.docm`, `.doc`, `.odt`, `.rtf`, `.txt`, `.md`, `.json` | 1 | Document or section units | Macro-enabled Word documents report `format="docm"` |
 | Spreadsheets | `.xlsx`, `.xls`, `.xlsb`, `.xlsm`, `.ods` | 1 | One `sheet` unit per sheet | Sheet names use `unit.title`. Cell comments use A1 targets |
-| Presentations | `.pptx`, `.ppt`, `.pptm`, `.odp` | 1 | One `slide` unit per slide | Speaker notes use `kind="note"` in slide annotations |
+| Presentations | `.pptx`, `.ppt`, `.pptm`, `.odp`, `.key` | 1 | One `slide` unit per slide | Speaker notes use `kind="note"` in slide annotations |
 | PDF | `.pdf` | 1 | One `page` unit per page | [Ruled and borderless tables](../README.md#extract-tables-from-a-pdf) from positioned text, no OCR |
 | Email | `.eml`, `.msg` | 1 | One `message` unit | Attachment records use `document.attachments` |
 | Mailbox | `.mbox` | Many | One `message` unit per yielded document | Iterate the result generator |

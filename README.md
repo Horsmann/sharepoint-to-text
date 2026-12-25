@@ -274,7 +274,7 @@ for XLSX and XLSM, `"xlsb.hidden"` for XLSB, or `"xls.hidden"` for XLS.
 The workbook subject is in `metadata.subject`. A separate description, when
 present, is in `metadata.properties["xlsx.description"]` or `"xlsb.description"`.
 
-PPTX and PPTM speaker notes appear as `kind="note"` in slide annotations.
+PPTX, PPTM and Keynote speaker notes appear as `kind="note"` in slide annotations.
 XLS, XLSX, XLSM, XLSB and ODS expose cell comments on the owning sheet
 with `kind="comment"` and the A1 address in `target`. Excel support covers
 traditional notes. Threaded discussions are outside this model.
@@ -632,6 +632,7 @@ errors propagate to the caller.
 | Modern Office | `.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xlsb`, `.pptx`, `.pptm` and template/show aliases |
 | Legacy Office | `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pot`, `.pps`, `.rtf` |
 | OpenDocument | `.odt`, `.ods`, `.odp`, `.odg`, `.odf`, `.ott`, `.ots`, `.otp` |
+| Apple Keynote | `.key` (zipped IWA and legacy APXL presentations) |
 | Email | `.eml`, `.msg`, `.mbox` |
 | Plain/data | `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.yaml`, `.yml`, `.xml`, `.log`, `.ini`, `.cfg`, `.conf`, `.properties` |
 | Web/ebook | `.html`, `.htm`, `.mhtml`, `.mht`, `.epub` |
@@ -641,6 +642,15 @@ errors propagate to the caller.
 
 See [doc/format-matrix.md](doc/format-matrix.md) for result cardinality and
 unit behavior.
+
+### Keynote presentations
+
+Each slide contains visible text in stored object order, including grouped
+shapes. Speaker notes are available in `unit.annotations`. Set
+`extract_annotations=True` to append them to the text. Images inherited
+from the layout have `image.properties["key.layout"]` set to `True`.
+Use `ignore_images=True` to skip both slide and layout images. Keynote
+tables and charts are outside the current extraction scope.
 
 ### SVG drawings
 

@@ -1,0 +1,183 @@
+"""Verify extraction of Apple Keynote presentations."""
+
+import gzip
+import io
+from unittest import TestCase
+from zipfile import ZipFile
+
+import sharepoint2text as sp
+
+tc = TestCase()
+tc.maxDiff = None
+
+_CAPTUM = "sharepoint2text/tests/resources/osx_formats/Captum_NeurIPS_2019_final.key"
+_DEFINITION = (
+    "What is Model Interpretability ?\n"
+    "The definition of interpretability is rather elusive but let’s define it as\n\n\n"
+    "“The level of human understanding for the causes of decisions”"
+)
+
+
+def test_osx_keynote__1() -> None:
+    """Verify the Captum deck's slide order, grouped text and presenter notes."""
+    (deck,) = sp.read_file(_CAPTUM)
+    tc.assertEqual("key", deck.format)
+    tc.assertEqual("Captum_NeurIPS_2019_final.key", deck.source.filename)
+    tc.assertEqual(".key", deck.source.extension)
+    tc.assertEqual("application/vnd.apple.keynote", deck.source.media_type)
+    tc.assertEqual(97, len(deck.units))
+    tc.assertEqual(list(range(1, 98)), [slide.number for slide in deck.units])
+    tc.assertEqual({"slide"}, {slide.kind for slide in deck.units})
+    tc.assertEqual(92, len(list(deck.iter_annotations())))
+
+    cover = deck.units[0]
+    tc.assertEqual("~Team Captum~\nModel Interpretability", cover.text)
+    tc.assertEqual([], cover.annotations)
+
+    definition = deck.units[2]
+    tc.assertEqual(_DEFINITION, definition.text)
+    tc.assertEqual(
+        [sp.Annotation(kind="note", text="What is model interpretability ?")],
+        definition.annotations,
+    )
+
+    diagram = deck.units[35]
+    tc.assertEqual("Feature 0\nFeature 1\nFeature 2\nTARGET 0\nTARGET 1", diagram.text)
+    tc.assertEqual(
+        "Our Team\nVivek Miglani\nEdward Wang\nCarlos Araya\nTony Chu\n"
+        "Bilal Alsallakh\nJonathan Reynolds\nMiguel Martin",
+        deck.units[-1].text,
+    )
+
+
+def test_keynote_slide_and_layout_images() -> None:
+    """Keep placed images and their original bytes in slide and layout order."""
+    (deck,) = sp.read_file(_CAPTUM)
+    tc.assertEqual(list(range(1, 267)), [image.number for image in deck.iter_images()])
+    tc.assertEqual(2, len(deck.units[0].images))
+    background, logo = deck.units[0].images
+    tc.assertEqual("PTDC19_Background_2-9804.jpg", background.filename)
+    tc.assertEqual("image/jpeg", background.media_type)
+    tc.assertTrue(background.properties["key.layout"])
+    tc.assertEqual("pasted-image-61.pdf", logo.filename)
+    tc.assertEqual("application/pdf", logo.media_type)
+    tc.assertIs(logo.data, deck.units[1].images[0].data)
+
+    tc.assertEqual(3, len(deck.units[3].images))
+    screenshot = deck.units[3].images[0]
+    tc.assertEqual("Screen Shot 2019-10-03 at 4.33.04 PM-9822.png", screenshot.filename)
+    tc.assertEqual("image/png", screenshot.media_type)
+    tc.assertFalse(screenshot.properties["key.layout"])
+    with ZipFile(_CAPTUM) as package:
+        tc.assertEqual(
+            package.read("Data/PTDC19_Background_2-9804.jpg"), background.data
+        )
+        tc.assertEqual(
+            package.read("Data/Screen Shot 2019-10-03 at 4.33.04 PM-9822.png"),
+            screenshot.data,
+        )
+
+
+def test_keynote_annotation_and_image_options() -> None:
+    """Route by MIME type and include notes in text while omitting images."""
+    with open(_CAPTUM, "rb") as source:
+        (deck,) = sp.read_bytes(
+            source.read(),
+            mime_type="application/vnd.apple.keynote",
+            ignore_images=True,
+            extract_annotations=True,
+        )
+    tc.assertEqual([], list(deck.iter_images()))
+    tc.assertEqual("~Team Captum~\nModel Interpretability", deck.units[0].text)
+    tc.assertEqual(
+        _DEFINITION + "\n[Note: What is model interpretability ?]", deck.units[2].text
+    )
+
+
+def _package(**entries: bytes) -> bytes:
+    """Build a Keynote ZIP from the specified index and media files."""
+    buffer = io.BytesIO()
+    with ZipFile(buffer, "w") as package:
+        for name, data in entries.items():
+            package.writestr(name, data)
+    return buffer.getvalue()
+
+
+_LEGACY = b"""<key:presentation xmlns:key="http://developer.apple.com/namespaces/keynote2"
+    xmlns:sf="http://developer.apple.com/namespaces/sf"
+    xmlns:sfa="http://developer.apple.com/namespaces/sfa">
+    <key:master sfa:ID="layout"><key:page>
+        <sf:image><sf:data sf:path="back.jpg"/></sf:image>
+    </key:page></key:master>
+    <key:slide-list><key:slide>
+        <key:title-placeholder sfa:ID="title"><sf:text-body>
+            <sf:p>Visible</sf:p></sf:text-body></key:title-placeholder>
+        <key:body-placeholder sfa:ID="hidden"><sf:text-body>
+            <sf:p>Hidden</sf:p></sf:text-body></key:body-placeholder>
+        <key:page>
+            <key:title-placeholder-ref sfa:IDREF="title"/>
+            <sf:text-body><sf:p>A<sf:span>B</sf:span>C<sf:tab/>D<sf:lnbr/>E<sf:br/></sf:p>
+                <sf:p>F</sf:p></sf:text-body>
+            <sf:image-media-ref sfa:IDREF="photo"/>
+        </key:page>
+        <key:notes><sf:text-body><sf:p>Note</sf:p></sf:text-body></key:notes>
+        <key:master-ref sfa:IDREF="layout"/>
+    </key:slide><key:slide/></key:slide-list>
+    <sf:image-media sfa:ID="photo"><sf:data sf:path="photo.png"/></sf:image-media>
+</key:presentation>"""
+
+
+def test_keynote_legacy_indexes() -> None:
+    """Resolve visible placeholders, rich text, images and empty slides in APXL."""
+    for name, data in (
+        ("index.apxl", _LEGACY),
+        ("index.apxl.gz", gzip.compress(_LEGACY)),
+    ):
+        with tc.subTest(index=name):
+            package = _package(
+                **{name: data, "photo.png": b"photo", "back.jpg": b"back"}
+            )
+            (deck,) = sp.read_bytes(package, extension="key")
+            tc.assertEqual("Visible\nABC\tD\nE\nF", deck.full_text)
+            tc.assertEqual(2, len(deck.units))
+            first, second = deck.units
+            tc.assertEqual("Visible", first.title)
+            tc.assertEqual([sp.Annotation(kind="note", text="Note")], first.annotations)
+            tc.assertEqual(2, len(first.images))
+            tc.assertEqual(b"photo", first.images[0].data)
+            tc.assertEqual(b"back", first.images[1].data)
+            tc.assertEqual(sp.ContentUnit(number=2, kind="slide"), second)
+
+
+def test_keynote_invalid_package() -> None:
+    """Report invalid ZIP, APXL and IWA inputs as extraction failures."""
+    for data in (
+        b"",
+        _package(),
+        _package(**{"index.apxl": b"<invalid/>"}),
+        _package(**{"index.apxl.gz": b"\x1f\x8b"}),
+        _package(**{"Index/Document.iwa": b"\x00\x02\x00\x00\x01"}),
+    ):
+        with tc.subTest(data=data), tc.assertRaises(sp.ExtractionFailedError) as raised:
+            list(sp.read_bytes(data, extension="key"))
+        tc.assertEqual("Failed to extract Keynote file", str(raised.exception))
+
+
+def test_keynote_missing_media() -> None:
+    """Skip unresolved image references only when images are disabled."""
+    data = _package(**{"index.apxl": _LEGACY})
+    with tc.assertRaises(sp.ExtractionFailedError) as raised:
+        list(sp.read_bytes(data, filename="Missing.KEY"))
+    tc.assertEqual("Failed to extract Keynote file", str(raised.exception))
+
+    (deck,) = sp.read_bytes(data, filename="Missing.KEY", ignore_images=True)
+    tc.assertEqual("Visible\nABC\tD\nE\nF", deck.full_text)
+    tc.assertEqual([], list(deck.iter_images()))
+
+
+def test_keynote_zip_limits() -> None:
+    """Apply the caller's ZIP limits before reading the presentation."""
+    data = _package(**{"index.apxl": _LEGACY})
+    limits = sp.ZipBombLimits(max_single_uncompressed_bytes=len(_LEGACY) - 1)
+    with tc.assertRaises(sp.ExtractionZipBombError):
+        list(sp.read_bytes(data, extension="key", zip_bomb_limits=limits))

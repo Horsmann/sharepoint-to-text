@@ -580,6 +580,8 @@ EXPECTED_FORMATS = """Supported extensions and registered MIME types
 .json
   application/json
   text/json
+.key
+  application/vnd.apple.keynote
 .log
 .mbox
   application/mbox

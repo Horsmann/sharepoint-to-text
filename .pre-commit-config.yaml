@@ -2,8 +2,11 @@ repos:
   - repo: https://github.com/pre-commit/pre-commit-hooks
     rev: v6.0.0
     hooks:
+      # Keynote presentations are binary ZIP files despite their .key suffix.
       - id: trailing-whitespace
+        exclude: '^sharepoint2text/tests/resources/osx_formats/.*\.key$'
       - id: end-of-file-fixer
+        exclude: '^sharepoint2text/tests/resources/osx_formats/.*\.key$'
       - id: check-yaml
       - id: check-merge-conflict
 
