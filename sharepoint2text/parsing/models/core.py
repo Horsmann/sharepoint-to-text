@@ -257,7 +257,9 @@ class ContentUnit(_AnnotationAccess):
     Attributes:
         number: One-based unit number in source order.
         kind: Format-neutral structural unit kind.
-        text: Extracted text in source reading order.
+        text: Text of this unit. Section headings may appear separately in
+            ``title`` and ``heading_path``. See ``ExtractedDocument.full_text``
+            for how edits affect the document as a whole.
         title: Human-readable unit title.
         heading_path: Hierarchical headings containing this unit.
         images: Images canonically owned by this unit.
@@ -369,7 +371,8 @@ class ExtractedDocument(_AnnotationAccess):
         units: Structural content units in source order.
         attachments: Attached files in source order.
         tables_of_contents: Independent tables of contents in document order.
-        properties: Small format-specific JSON values under namespaced keys.
+        properties: Namespaced JSON values, including the optional stored
+            text used by ``full_text``.
     """
 
     format: str
@@ -387,10 +390,17 @@ class ExtractedDocument(_AnnotationAccess):
 
     @property
     def full_text(self) -> str:
-        """Return non-empty unit text joined in source order.
+        """Return stored document text when available, otherwise join unit text.
+
+        Extractors such as DOCX preserve headings and introductory text that
+        may be absent from section bodies. Editing or reordering units leaves
+        stored text unchanged. Removing the stored value switches subsequent
+        reads to the current unit texts.
 
         Returns:
-            Newline-delimited text from non-empty units.
+            The string at ``properties["document.full_text"]``, including an empty
+            string. If absent or not a string, return non-empty unit texts joined
+            in list order with newlines, with outer whitespace stripped.
 
         Example:
             >>> document = ExtractedDocument(
@@ -399,6 +409,13 @@ class ExtractedDocument(_AnnotationAccess):
             ... )
             >>> document.full_text
             'Hello'
+            >>> document.properties["document.full_text"] = "Original"
+            >>> document.units[0].text = "Edited"
+            >>> document.full_text
+            'Original'
+            >>> del document.properties["document.full_text"]
+            >>> document.full_text
+            'Edited'
         """
         rendered_text = self.properties.get("document.full_text")
         if isinstance(rendered_text, str):
