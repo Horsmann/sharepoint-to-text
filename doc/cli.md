@@ -167,8 +167,8 @@ not enable OCR. See [PDF table detection and its limits](../README.md#extract-ta
 
 ### Binary payloads
 
-Binary data is omitted by default. Request image extraction and base64 encoding
-of image and attachment payloads explicitly:
+Binary data is omitted by default. Use `--include-binary` to encode extracted
+images and email attachments as base64.
 
 ```bash
 sharepoint2text --file report.pdf --json --include-binary
@@ -176,6 +176,14 @@ sharepoint2text -f report.pdf -u -i
 ```
 
 `--include-binary` requires `--json`, `--json-unit`, `--jsonl`, or `--jsonl-unit`.
+
+Combine it with `--no-images` to skip image extraction while retaining
+attachment bytes. This removes image records from the output. Files attached
+to emails keep their original bytes, even when the attachment is an image.
+
+```bash
+sharepoint2text --folder ./docs --jsonl --include-binary --no-images
+```
 
 ### File and folder destinations
 

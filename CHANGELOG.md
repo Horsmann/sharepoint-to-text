@@ -58,6 +58,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report whether Excel sheets are hidden and read XLSB core metadata.
 
 ### Changed
+- Combine [`--include-binary` and `--no-images`](doc/cli.md#binary-payloads)
+  to keep email attachment bytes while skipping image extraction in JSON output.
 - Catch [`InvalidConfigurationError`](README.md#handling-configuration-errors)
   for invalid reader, attachment traversal and serialization settings. It
   remains a `ValueError` subclass. Non-string `binary` modes now raise `TypeError`.

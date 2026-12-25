@@ -356,8 +356,8 @@ def _add_binary_extraction_argument(group: argparse._ArgumentGroup) -> None:
         dest="include_binary",
         action="store_true",
         help=(
-            "Encode image and attachment payloads as base64. Image metadata is "
-            "included even when binary payloads are omitted. "
+            "Encode image and attachment payloads as base64. Combine with "
+            "--no-images to keep attachment bytes and skip image extraction. "
             "Requires --json or --json-unit, or their JSON Lines equivalents. Increases "
             "output size."
         ),
@@ -1019,8 +1019,6 @@ def main(argv: Sequence[str] | None = None) -> int:
             raise ValueError(
                 "--include-binary requires --json, --json-unit, --jsonl or --jsonl-unit"
             )
-        if args.include_binary and args.no_images:
-            raise ValueError("--include-binary and --no-images are incompatible")
         if args.max_file_size_mb < 0:
             raise ValueError("--max-file-size-mb must be >= 0")
         if args.suffixes and not args.folder:
