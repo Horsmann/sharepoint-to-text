@@ -279,8 +279,8 @@ def read_many(
             files with unknown extensions in ``extract_all_supported`` mode.
         include_attachments: If False, skip email attachment extraction.
         extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. When enabled,
-            ``full_text`` equals the concatenated unit texts.
+            speaker notes and cell comments in text, including in archives. DOCX
+            comments follow the complete document text, including headings.
         recursive: If True, traverse subdirectories recursively. Default is True.
         on_file_result: Optional callback invoked once after each selected file
             completes or encounters a recoverable extraction/I/O error. The
@@ -589,8 +589,8 @@ def read_file(
         include_attachments: If False, skip extracting/storing email attachment
                       payloads for email file formats.
         extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. When enabled,
-            ``full_text`` equals the concatenated unit texts.
+            speaker notes and cell comments in text, including in archives. DOCX
+            comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
 
@@ -783,8 +783,8 @@ def read_bytes(
         include_attachments: If False, skip extracting/storing email attachment
             payloads for email file formats.
         extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. When enabled,
-            ``full_text`` equals the concatenated unit texts.
+            speaker notes and cell comments in text, including in archives. DOCX
+            comments follow the complete document text, including headings.
         zip_bomb_limits: ZIP-bomb limits for this extraction call. When
             ``None``, enforce the library defaults.
 
