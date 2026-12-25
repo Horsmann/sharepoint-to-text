@@ -7,12 +7,15 @@ import binascii
 import json
 import math
 from dataclasses import dataclass
-from typing import Literal, cast
+from typing import cast
 
 from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.models.core import (
     Annotation,
     Attachment,
+)
+from sharepoint2text.parsing.models.core import BinaryMode as BinaryMode
+from sharepoint2text.parsing.models.core import (
     ContentUnit,
     DocumentMetadata,
     ExtractedDocument,
@@ -25,7 +28,6 @@ from sharepoint2text.parsing.models.core import (
     UnitKind,
 )
 
-BinaryMode = Literal["omit", "base64"]
 SCHEMA_NAME = "sharepoint2text.extraction"
 SCHEMA_VERSION = 2
 DEFAULT_MAX_BINARY_BYTES: int | None = None
