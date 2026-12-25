@@ -52,7 +52,7 @@ def test_osx_keynote__1() -> None:
 
 
 def test_osx_keynote__2() -> None:
-    """Verify the Microservices Workshop slide count and first three slides."""
+    """Verify the slide count and text of all four Microservices Workshop slides."""
     (deck,) = sp.read_file(
         "sharepoint2text/tests/resources/osx_formats/Microservices Workshop.key"
     )
@@ -70,6 +70,15 @@ def test_osx_keynote__2() -> None:
         "%*&!” By Simon Wardley http://enterpriseitadoption.com/ 2014 2009 "
         "Disruptions in 2016 coming from server-less computing and teraservices.",
         normalize_text(deck.units[2].text),
+    )
+    tc.assertEqual(
+        "Typical reactions to my Netflix talks… "
+        "“You guys are crazy! Can’t believe it” – 2009 "
+        "“What Netflix is doing won’t work” – 2010 "
+        "It only works for ‘Unicorns’ like Netflix” – 2011 "
+        "“We’d like to do that but can’t” – 2012 "
+        "“We’re on our way using Netflix OSS code” – 2013",
+        normalize_text(deck.units[3].text),
     )
 
 
