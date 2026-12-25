@@ -995,8 +995,11 @@ sharepoint2text --file document.docx
 # Version-2 JSON; binary payloads omitted
 sharepoint2text --file document.docx --json
 
-# One self-contained version-2 envelope per unit
+# One version-2 envelope per unit, without the document's table of contents
 sharepoint2text --file report.pdf --json-unit
+
+# Only tables of contents, one JSON object per line
+sharepoint2text --file report.pdf --toc --output contents.jsonl
 
 # Render Markdown or stream one JSON envelope per unit
 sharepoint2text --file report.pdf --markdown --output report.md
@@ -1014,6 +1017,12 @@ sharepoint2text --folder ./docs --jsonl --include-binary --no-images
 # Folder extraction
 sharepoint2text --folder ./docs --suffixes .docx,.pdf --output ./extracted/
 ```
+
+For PDF page text, read `document.units[0].text` on each line of
+`--jsonl-unit` output. Both unit modes leave `document.tables_of_contents`
+empty so that chapter text is never repeated across pages. Use
+[`--toc`](doc/cli.md#tables-of-contents) for the contents tree alone or
+`--jsonl` for the whole document including the tree.
 
 Choose an output directory outside the input folder. Mirrored output keeps
 messages from one mailbox together and numbers colliding filenames such as

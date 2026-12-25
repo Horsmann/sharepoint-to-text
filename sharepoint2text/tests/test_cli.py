@@ -66,6 +66,7 @@ EXPECTED_CLI_OPTIONS = {
     "--markdown",
     "--jsonl",
     "--jsonl-unit",
+    "--toc",
     "-o",
     "--output",
     "-i",

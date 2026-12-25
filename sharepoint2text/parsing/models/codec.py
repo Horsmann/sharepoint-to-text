@@ -232,6 +232,11 @@ def _encode_toc_entries(entries: list[TocEntry]) -> list[JsonValue]:
     ]
 
 
+def _toc_to_dict(table: TableOfContents) -> dict[str, JsonValue]:
+    """Encode one complete table of contents for document and TOC-only output."""
+    return {"name": table.name, "entries": _encode_toc_entries(table.entries)}
+
+
 def _document_body_to_dict(
     document: ExtractedDocument, binary: BinaryMode
 ) -> dict[str, JsonValue]:
@@ -239,8 +244,7 @@ def _document_body_to_dict(
     return {
         "format": document.format,
         "tables_of_contents": [
-            {"name": table.name, "entries": _encode_toc_entries(table.entries)}
-            for table in document.tables_of_contents
+            _toc_to_dict(table) for table in document.tables_of_contents
         ],
         "source": _source_to_dict(document.source),
         "metadata": _metadata_to_dict(document.metadata),

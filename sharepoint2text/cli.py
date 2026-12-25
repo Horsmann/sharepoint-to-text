@@ -28,6 +28,7 @@ from sharepoint2text.parsing.models import (
     JsonValue,
     document_to_dict,
 )
+from sharepoint2text.parsing.models.codec import _toc_to_dict
 from sharepoint2text.parsing.router import (
     _COMPOUND_EXTENSIONS,
     _EXTENSION_ALIASES,
@@ -47,12 +48,14 @@ _CLI_DESCRIPTION = """\
 Extract normalized text and structure from supported files.
 
 Choose one input source or use --list-formats. Plain text is written by
-default. Choose Markdown, a version-2 JSON array or one envelope per line."""
+default. Choose Markdown, JSON or JSON Lines. Use --toc to write only
+tables of contents."""
 
 _CLI_EPILOG = """\
 examples:
   sharepoint2text --list-formats
   sharepoint2text --file report.pdf
+  sharepoint2text --file report.pdf --toc --output contents.jsonl
   sharepoint2text --file report.pdf --json --include-binary
   sharepoint2text --folder ./documents --suffixes .docx,.pdf
   sharepoint2text --folder ./documents --output ./extracted
@@ -264,16 +267,20 @@ def _add_output_arguments(parser: argparse.ArgumentParser) -> None:
     """
     group = parser.add_argument_group("output format and destination")
     _add_format_arguments(group)
+    group.add_argument(
+        "--toc",
+        action="store_true",
+        help=(
+            "Write only tables of contents, one JSON object per line by default. "
+            "Use --json for an array. Incompatible with --json-unit, "
+            "--jsonl-unit and --markdown."
+        ),
+    )
     _add_output_destination_argument(group)
 
 
-def _add_format_arguments(group: argparse._ArgumentGroup) -> None:
-    """Add mutually exclusive output formats.
-
-    Args:
-        group: Argument group that receives the format options.
-    """
-    output_group = group.add_mutually_exclusive_group()
+def _add_json_array_arguments(output_group: argparse._MutuallyExclusiveGroup) -> None:
+    """Add the document and unit JSON array formats."""
     output_group.add_argument(
         "-j",
         "--json",
@@ -290,9 +297,20 @@ def _add_format_arguments(group: argparse._ArgumentGroup) -> None:
         action="store_true",
         help=(
             "Write a JSON array with one version-2 extraction envelope per "
-            "content unit. Binary payloads are omitted unless --include-binary is set."
+            "content unit, excluding tables of contents. Binary payloads are "
+            "omitted unless --include-binary is set."
         ),
     )
+
+
+def _add_format_arguments(group: argparse._ArgumentGroup) -> None:
+    """Add mutually exclusive output formats.
+
+    Args:
+        group: Argument group that receives the format options.
+    """
+    output_group = group.add_mutually_exclusive_group()
+    _add_json_array_arguments(output_group)
     output_group.add_argument(
         "--markdown",
         action="store_true",
@@ -306,7 +324,10 @@ def _add_format_arguments(group: argparse._ArgumentGroup) -> None:
     output_group.add_argument(
         "--jsonl-unit",
         action="store_true",
-        help="Write one version-2 JSON envelope per content unit per line.",
+        help=(
+            "Write one version-2 JSON envelope per content unit per line, "
+            "excluding tables of contents."
+        ),
     )
 
 
@@ -520,10 +541,10 @@ def _serialize_unit_results(
 def _document_for_unit(
     document: ExtractedDocument, unit: ContentUnit
 ) -> ExtractedDocument:
-    """Return a self-contained document containing one selected unit.
+    """Keep the selected unit without copying document-wide text or navigation.
 
     Args:
-        document: Parent document whose document-level records are retained.
+        document: Parent document supplying metadata, source and attachments.
         unit: Single content unit to place in the returned document.
 
     Returns:
@@ -531,7 +552,8 @@ def _document_for_unit(
     """
     properties = document.properties.copy()
     properties.pop("document.full_text", None)
-    return replace(document, units=[unit], properties=properties)
+    properties.pop("epub.toc", None)
+    return replace(document, units=[unit], tables_of_contents=[], properties=properties)
 
 
 def _iter_serialized_results(
@@ -615,14 +637,19 @@ def _write_full_text(
     output_stream.write("\n")
 
 
+def _uses_json_lines(args: argparse.Namespace) -> bool:
+    """Default to JSON Lines for tables of contents unless an array was requested."""
+    return bool(args.jsonl or args.jsonl_unit or (args.toc and not args.json))
+
+
 def _is_json_output(args: argparse.Namespace) -> bool:
-    """Identify formats that use the version-2 document envelope."""
-    return bool(args.json or args.json_unit or args.jsonl or args.jsonl_unit)
+    """Identify JSON arrays and JSON Lines, including TOC-only output."""
+    return bool(args.json or args.json_unit or _uses_json_lines(args))
 
 
 def _get_output_extension(args: argparse.Namespace) -> str:
     """Determine the output file extension based on output format."""
-    if args.jsonl or args.jsonl_unit:
+    if _uses_json_lines(args):
         return ".jsonl"
     if args.markdown:
         return ".md"
@@ -945,14 +972,24 @@ def _write_stream(
     if not _is_json_output(args):
         _write_full_text(results, output, markdown=args.markdown)
         return
-    by_unit = args.json_unit or args.jsonl_unit
-    serialize = _iter_serialized_unit_results if by_unit else _iter_serialized_results
-    envelopes = serialize(results, include_binary=args.include_binary)
-    if args.jsonl or args.jsonl_unit:
-        for envelope in envelopes:
-            output.write(json.dumps(envelope, separators=(",", ":")) + "\n")
+    items: Iterator[dict[str, JsonValue]]
+    if args.toc:
+        items = (
+            _toc_to_dict(table)
+            for document in results
+            for table in document.tables_of_contents
+        )
+    elif args.json_unit or args.jsonl_unit:
+        items = _iter_serialized_unit_results(
+            results, include_binary=args.include_binary
+        )
     else:
-        _write_json_array(envelopes, output)
+        items = _iter_serialized_results(results, include_binary=args.include_binary)
+    if _uses_json_lines(args):
+        for item in items:
+            output.write(json.dumps(item, separators=(",", ":")) + "\n")
+    else:
+        _write_json_array(items, output)
 
 
 def _run_extraction(
@@ -989,70 +1026,81 @@ def _run_extraction(
     )
 
 
+def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
+    """Reject unknown options and conflicting output modes before opening files."""
+    parser = _build_parser()
+    args, unknown = parser.parse_known_args(argv)
+    if unknown:
+        unknown_str = " ".join(unknown)
+        parser.exit(
+            1, f"sharepoint2text: warning: unsupported arguments: {unknown_str}\n"
+        )
+    if args.toc and (args.json_unit or args.jsonl_unit or args.markdown):
+        parser.error(
+            "--toc cannot be combined with --json-unit, --jsonl-unit or --markdown"
+        )
+    return args
+
+
+def _validate_extraction_arguments(args: argparse.Namespace) -> None:
+    """Check extraction settings after handling commands that require no input."""
+    if args.include_binary and not _is_json_output(args):
+        raise ValueError(
+            "--include-binary requires --json, --json-unit, --jsonl or --jsonl-unit"
+        )
+    if args.max_file_size_mb < 0:
+        raise ValueError("--max-file-size-mb must be >= 0")
+    if args.suffixes and not args.folder:
+        raise ValueError("--suffixes can only be used with --folder")
+    if args.no_recursive and not args.folder:
+        raise ValueError("--no-recursive can only be used with --folder")
+
+
+def _run_command(args: argparse.Namespace) -> int:
+    """List supported formats or run the requested extraction and report its status."""
+    if args.strict and not args.folder:
+        raise ValueError("--strict can only be used with --folder")
+    if args.list_formats:
+        print(_list_formats())
+        return 0
+    _validate_extraction_arguments(args)
+    max_file_size_bytes = int(args.max_file_size_mb * 1024 * 1024)
+    logger.debug(
+        "Starting CLI extraction",
+        extra={
+            "folder_input": args.folder is not None,
+            "json_output": args.json or args.jsonl or args.toc,
+            "unit_output": args.json_unit or args.jsonl_unit,
+        },
+    )
+    if _skip_symbolic_link(args.folder or args.file):
+        return 1
+    report = _BatchReport()
+    _run_extraction(args, max_file_size_bytes, report)
+    return 1 if args.strict and report.failures else 0
+
+
 def main(argv: Sequence[str] | None = None) -> int:
     """Run the CLI and return a process-style exit code.
 
     Args:
-        argv: Optional argument list. If ``None``, arguments are read from
-            ``sys.argv`` by ``argparse``.
+        argv: Argument strings, or ``None`` to use ``sys.argv``.
 
     Returns:
-        ``0`` on success, ``1`` on validation/extraction/serialization errors.
-        Parser-driven early exits return the code produced by ``argparse``; invalid
-        command syntax uses ``2``.
+        Zero on success, one on validation or extraction failure, or two
+        on invalid command syntax.
+
+    Example:
+        >>> main(["--file", "report.pdf", "--toc"])  # doctest: +SKIP
     """
-    parser = _build_parser()
     try:
-        args, unknown = parser.parse_known_args(argv)
+        args = _parse_arguments(argv)
     except SystemExit as exc:
-        code = exc.code if isinstance(exc.code, int) else 1
-        return code
-
-    if unknown:
-        unknown_str = " ".join(unknown)
-        print(
-            f"sharepoint2text: warning: unsupported arguments: {unknown_str}",
-            file=sys.stderr,
-        )
-        return 1
+        return exc.code if isinstance(exc.code, int) else 1
 
     try:
-        if args.strict and not args.folder:
-            raise ValueError("--strict can only be used with --folder")
-        if args.list_formats:
-            print(_list_formats())
-            return 0
-        if args.include_binary and not _is_json_output(args):
-            raise ValueError(
-                "--include-binary requires --json, --json-unit, --jsonl or --jsonl-unit"
-            )
-        if args.max_file_size_mb < 0:
-            raise ValueError("--max-file-size-mb must be >= 0")
-        if args.suffixes and not args.folder:
-            raise ValueError("--suffixes can only be used with --folder")
-        if args.no_recursive and not args.folder:
-            raise ValueError("--no-recursive can only be used with --folder")
-
-        max_file_size_bytes = int(args.max_file_size_mb * 1024 * 1024)
-
-        logger.debug(
-            "Starting CLI extraction",
-            extra={
-                "folder_input": args.folder is not None,
-                "json_output": args.json or args.jsonl,
-                "unit_output": args.json_unit or args.jsonl_unit,
-            },
-        )
-
-        if _skip_symbolic_link(args.folder or args.file):
-            return 1
-        report = _BatchReport()
-        _run_extraction(args, max_file_size_bytes, report)
-        return 1 if args.strict and report.failures else 0
+        return _run_command(args)
     except (
-        FileNotFoundError,
-        NotADirectoryError,
-        PermissionError,
         ValueError,
         RuntimeError,
         OSError,

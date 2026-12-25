@@ -1,8 +1,9 @@
 # Command Line Interface
 
 The `sharepoint2text` command extracts one file or a folder as plain text
-by default. It also writes Markdown, JSON arrays, and JSON Lines. All JSON
-modes use the same version-2 schema.
+by default. It also writes Markdown, JSON arrays, and JSON Lines. Document
+and unit exports use the version-2 schema. Use `--toc` to export just the
+tables of contents.
 
 ## Quick Start
 
@@ -10,6 +11,7 @@ modes use the same version-2 schema.
 sharepoint2text --file document.docx
 sharepoint2text --file document.docx --json
 sharepoint2text --file report.pdf --json-unit
+sharepoint2text --file report.pdf --toc
 sharepoint2text --folder ./docs --suffixes .docx,.pdf
 ```
 
@@ -127,7 +129,10 @@ Each version-2 envelope contains exactly one item in `document.units`.
 After decoding an envelope, `document.full_text` comes from that unit alone,
 even for formats that normally store the whole document's text separately.
 The unit retains its images, tables and annotations. Each envelope also
-keeps the source, document metadata, tables of contents and attachments.
+keeps the source, document metadata and attachments. Both unit modes leave
+`document.tables_of_contents` empty and omit the flat `epub.toc` links.
+This avoids repeating entire chapters in every unit. A printed contents
+page still has its own page text.
 
 ### JSON Lines
 
@@ -140,6 +145,32 @@ sharepoint2text --file slides.pptx --jsonl-unit --output slides.jsonl
 writes one envelope per content unit with the same unit-local text as
 `--json-unit`. Each line is a complete JSON object, so a reader can decode
 it immediately with `sharepoint2text.document_from_json(line)`.
+
+For a PDF, each line of `--jsonl-unit` contains one page. To keep only
+the page number and text, pipe the output through [jq](https://jqlang.org/).
+
+```bash
+sharepoint2text --file report.pdf --no-images --jsonl-unit |
+  jq -c '.document.units[0] | {page: .number, text}'
+```
+
+### Tables of contents
+
+```bash
+sharepoint2text --file report.pdf --toc --output contents.jsonl
+sharepoint2text --file report.pdf --toc --json --output contents.json
+```
+
+`--toc` writes one JSON object per [table of contents](../README.md#navigate-by-table-of-contents)
+in document order. Each line contains only the table's `name` and `entries`.
+Entries retain nested `sections`, page labels, section text and footnotes.
+Chapter text can include its subsections. For the text of each PDF page
+exactly once, use `--jsonl-unit`.
+
+The default is JSON Lines, equivalent to `--toc --jsonl`. A document without
+a table produces no lines. With `--toc --json`, the result is an array,
+empty (`[]`) when there are no tables. Use `--json` or `--jsonl` alone to
+keep tables of contents alongside the full document and its source metadata.
 
 ### PDF tables
 
@@ -296,6 +327,7 @@ a malicious archive to exhaust memory or disk resources.
 | `--jsonl-unit` | | Emit one content unit envelope per line |
 | `--json` | `-j` | Emit version-2 document envelopes |
 | `--json-unit` | `-u` | Emit one version-2 envelope per unit |
+| `--toc` | | Emit only tables of contents, one per line by default |
 | `--include-binary` | `-i` | Encode image and attachment payloads as base64 |
 | `--no-images` | | Skip image extraction entirely |
 | `--no-attachments` | `-n` | Omit email attachment records and payloads |
@@ -308,6 +340,7 @@ a malicious archive to exhaust memory or disk resources.
 
 `--suffixes`, `--strict`, and `--no-recursive` require folder input. Choose
 at most one of `--markdown`, `--json`, `--json-unit`, `--jsonl`, and `--jsonl-unit`.
+`--toc` conflicts with `--json-unit` (`-u`), `--jsonl-unit`, and `--markdown`.
 
 ## Exit Codes
 
