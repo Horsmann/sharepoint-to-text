@@ -8,6 +8,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Choose [`read_many` batch error handling](README.md#batch-error-policy) with
+  `errors="continue"` (default) or `errors="raise"`. Both log the file path
+  and reason before invoking the result callback, at warning or error level
+  respectively.
 - Use [tables of contents](README.md#navigate-by-table-of-contents) as sequences
   of top-level entries with `len(toc)`, iteration, typed slices and reverse
   traversal. Empty tables now evaluate to false.

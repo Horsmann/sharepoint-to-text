@@ -24,7 +24,7 @@ until the returned iterator is advanced.
 |---|---|---|
 | `read_file` | Path, source size, routing, and ZIP-bomb configuration | Opening, reading, parsing, and normalization |
 | `read_bytes` | Input type and size, routing hints, and ZIP-bomb configuration | Stream positioning, parsing, and normalization |
-| `read_many` | Folder, selection, result-callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
+| `read_many` | Folder, selection, error policy, callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
 
 For `read_many`, a selected file's own validation is deferred because folder
 contents are discovered lazily.
@@ -69,8 +69,12 @@ enumeration or buffering cost that entails.
 
 `read_file` and `read_bytes` propagate lazy extraction failures to the caller.
 
-`read_many` catches recoverable `ExtractionError` and I/O failures for an
-individual selected file, logs the failure, and continues with later files.
+`read_many` handles `ExtractionError` and `OSError` for each selected file.
+It logs the path and reason before invoking the optional result callback.
+With `errors="continue"` (the default), it logs a warning and continues with
+later files. With `errors="raise"`, it logs an error and re-raises the original
+exception after the callback returns. An unsupported policy string raises
+`InvalidConfigurationError` at call time.
 Documents yielded before such a failure remain valid and are not retracted.
 Unexpected exceptions stop iteration.
 

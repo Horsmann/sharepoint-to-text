@@ -17,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
-from typing import BinaryIO, Callable, Generator, Iterator, TypeVar
+from typing import BinaryIO, Callable, Generator, Iterator, Literal, TypeVar
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
@@ -50,6 +50,7 @@ from sharepoint2text.parsing.router import (
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+_BatchErrorPolicy = Literal["continue", "raise"]
 
 # Fall back to a second path check at lazy open on platforms without O_NOFOLLOW.
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
@@ -255,6 +256,7 @@ def read_many(
     include_attachments: bool | _Unset = _UNSET,
     extract_annotations: bool | _Unset = _UNSET,
     recursive: bool = True,
+    errors: _BatchErrorPolicy = "continue",
     on_file_result: Callable[[BatchFileResult], None] | None = None,
     zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     options: ExtractionOptions | None = None,
@@ -285,6 +287,10 @@ def read_many(
             speaker notes and cell comments in text, including in archives. DOCX
             comments follow the complete document text, including headings.
         recursive: If True, traverse subdirectories recursively. Default is True.
+        errors: On a selected file's extraction or I/O failure, log its path
+            and reason. The default ``"continue"`` logs a warning and moves on.
+            ``"raise"`` logs an error and re-raises the original exception after
+            reporting the failure to the callback. Earlier results remain valid.
         on_file_result: Optional callback invoked once after each selected file
             completes or encounters a recoverable extraction/I/O error. The
             callback receives its path, document count, and error. Callback
@@ -298,13 +304,14 @@ def read_many(
         A lazy iterator of normalized documents from successfully extracted files.
 
     Raises:
-        InvalidConfigurationError: If ``max_file_size`` is negative or the caller
-            supplies both or neither of a non-empty suffix filter and
-            ``extract_all_supported=True``.
+        InvalidConfigurationError: If ``errors`` is unsupported, the file size
+            limit is negative, or both or neither selection modes are supplied.
+        ExtractionError: If extraction fails with ``errors="raise"``.
+        OSError: If reading a selected file fails with ``errors="raise"``.
         NotADirectoryError: If folder_path is not a directory.
         FileNotFoundError: If folder_path does not exist.
-        TypeError: If a supplied callback is not callable or ``options`` or
-            ``zip_bomb_limits`` has an invalid type.
+        TypeError: If a supplied callback is not callable or ``errors``,
+            ``options`` or ``zip_bomb_limits`` has an invalid type.
 
     Example:
         >>> import sharepoint2text
@@ -324,6 +331,10 @@ def read_many(
         extract_annotations=extract_annotations,
         zip_bomb_limits=zip_bomb_limits,
     )
+    if not isinstance(errors, str):
+        raise TypeError("errors must be a string")
+    if errors not in ("continue", "raise"):
+        raise InvalidConfigurationError("errors must be 'continue' or 'raise'")
     if on_file_result is not None and not callable(on_file_result):
         raise TypeError("on_file_result must be callable or None")
     folder = Path(folder_path)
@@ -355,6 +366,7 @@ def read_many(
         extract_all_supported=extract_all_supported,
         options=options,
         recursive=recursive,
+        errors=errors,
         on_file_result=on_file_result,
     )
 
@@ -383,6 +395,7 @@ def _iter_many(
     *,
     extract_all_supported: bool,
     recursive: bool,
+    errors: _BatchErrorPolicy,
     on_file_result: Callable[[BatchFileResult], None] | None,
     options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
@@ -409,6 +422,7 @@ def _iter_many(
             file_path,
             statistics,
             options=options,
+            errors=errors,
             on_file_result=on_file_result,
         )
     logger.info(
@@ -473,6 +487,7 @@ def _iter_batch_file(
     file_path: Path,
     statistics: _BatchStatistics,
     *,
+    errors: _BatchErrorPolicy,
     on_file_result: Callable[[BatchFileResult], None] | None,
     options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
@@ -498,15 +513,13 @@ def _iter_batch_file(
             statistics,
             documents_extracted=documents_extracted,
             error=error,
+            errors=errors,
             on_file_result=on_file_result,
         )
+        if errors == "raise":
+            raise
     else:
-        _notify_file_result(
-            on_file_result,
-            file_path,
-            documents_extracted,
-            None,
-        )
+        _notify_file_result(on_file_result, file_path, documents_extracted, None)
 
 
 def _record_batch_failure(
@@ -515,24 +528,26 @@ def _record_batch_failure(
     *,
     documents_extracted: int,
     error: Exception,
+    errors: _BatchErrorPolicy,
     on_file_result: Callable[[BatchFileResult], None] | None,
 ) -> None:
     """Log and report one recoverable batch-file failure."""
-    # Avoid a redundant last-resort stderr warning when a callback reports errors.
-    if on_file_result is None or logger.hasHandlers():
-        message = (
-            "Batch file extraction failed"
-            if isinstance(error, ExtractionError)
-            else "Batch file read failed"
-        )
-        logger.warning(
-            message,
-            extra={
-                "file_index": statistics.files_found,
-                "error_type": type(error).__name__,
-                "documents_extracted": documents_extracted,
-            },
-        )
+    log = logger.error if errors == "raise" else logger.warning
+    reason = str(error) or type(error).__name__
+    if error.__cause__ is not None:
+        reason += f" ({type(error.__cause__).__name__}: {error.__cause__})"
+    log(
+        "sharepoint2text: %s: %s",
+        file_path,
+        reason,
+        extra={
+            "file_index": statistics.files_found,
+            "file_path": str(file_path),
+            "error_type": type(error).__name__,
+            "error_message": reason,
+            "documents_extracted": documents_extracted,
+        },
+    )
     statistics.files_skipped += 1
     _notify_file_result(
         on_file_result,
