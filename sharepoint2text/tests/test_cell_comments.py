@@ -55,7 +55,7 @@ def test_excel_sheet_comments(extension: str) -> None:
 
 def test_open_document_comments_keep_cell_data_clean() -> None:
     """Keep original dates, cell addresses and comments out of table values."""
-    path = RESOURCES / "open_office/sample_spreadsheet.ods"
+    path = RESOURCES / "open_office/spreadsheet_ods/sample_spreadsheet.ods"
     (doc,) = sp.read_file(path)
     unit = doc.units[0]
     tc.assertEqual("Widget A", unit.tables[0].rows[1][0])

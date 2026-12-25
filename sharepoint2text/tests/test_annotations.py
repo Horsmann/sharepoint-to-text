@@ -9,7 +9,7 @@ import sharepoint2text as sp
 
 tc = TestCase()
 _RESOURCES = Path(__file__).parent / "resources"
-_SAMPLE = _RESOURCES / "open_office/sample_presentation.odp"
+_SAMPLE = _RESOURCES / "open_office/presentation_odp/sample_presentation.odp"
 _PRESENTATION_NOTES = (
     (
         "legacy_ms/slide_with_notes.ppt",
@@ -22,7 +22,7 @@ _PRESENTATION_NOTES = (
         "Cover_Company_Presentation",
     ),
     (
-        "open_office/slide_with_notes.odp",
+        "open_office/presentation_odp/slide_with_notes.odp",
         0,
         "This is an example text in the notes section",
     ),
