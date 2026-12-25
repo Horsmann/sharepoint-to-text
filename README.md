@@ -470,6 +470,7 @@ sharepoint2text.read_many(
     include_attachments=True,
     extract_annotations=False,
     recursive=True,
+    errors="continue",
     on_file_result=None,
     zip_bomb_limits=None,
     options=None,
@@ -657,7 +658,7 @@ processing remains deferred:
 |---|---|---|
 | `read_file` | Path, source size, routing, and ZIP-bomb configuration | Opening, reading, parsing, and normalization |
 | `read_bytes` | Input type and size, routing hints, and ZIP-bomb configuration | Stream positioning, parsing, and normalization |
-| `read_many` | Folder, selection, result-callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
+| `read_many` | Folder, selection, error policy, callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
 
 For a source that may yield any number of documents, iterate to exhaustion:
 
@@ -677,9 +678,8 @@ This raises `ValueError` for zero or multiple documents. By comparison,
 `next(...)` returns only the first document and does not verify that the source
 is exhausted.
 
-`read_file` and `read_bytes` propagate lazy extraction failures. `read_many`
-logs expected per-file extraction and I/O failures, skips those files, and
-continues. Other exceptions stop iteration.
+`read_file` and `read_bytes` propagate lazy extraction failures. For `read_many`,
+choose a [batch error policy](#batch-error-policy).
 
 Fully exhausting an iterator releases its open file, archive, and parser
 resources. Breaking early can retain those resources until the concrete
@@ -693,6 +693,36 @@ including ordering, partial-result, memory, and non-goal definitions.
 
 `read_many` requires exactly one of `suffixes` or
 `extract_all_supported=True`.
+
+### Batch error policy
+
+The `errors` argument on `read_many` controls how iteration handles
+`ExtractionError` and `OSError` from each selected file.
+
+| Policy | Log level | After logging and calling `on_file_result` if supplied |
+|---|---|---|
+| `errors="continue"` (default) | Warning | Move on to the next file |
+| `errors="raise"` | Error | Stop and re-raise the original exception |
+
+To stop at the first failed file, put the loop inside the exception handler's
+`try` block. Extraction happens as you advance the iterator.
+
+```python
+import sharepoint2text as sp
+
+try:
+    for document in sp.read_many("documents", [".pdf", ".docx"], errors="raise"):
+        print(document.source.path, len(document.full_text))
+except (sp.ExtractionError, OSError) as error:
+    print(f"Batch stopped: {error}")
+```
+
+Both policies log the file path and failure reason through
+`sharepoint2text._api`, including the immediate cause when available.
+Configure your logging handlers to retain these diagnostics. Documents
+already yielded remain valid, including partial results from an archive.
+Callback exceptions and unexpected errors stop iteration under either policy.
+The CLI's `--strict` still processes the entire batch before reporting failure.
 
 ### Per-file batch reporting
 

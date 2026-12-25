@@ -14,6 +14,7 @@ from typing import Iterator, Sequence, TextIO
 
 import sharepoint2text
 from sharepoint2text._api import _iter_folder_files, _skip_symbolic_link
+from sharepoint2text._api import logger as _api_logger
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     _ZIP_BOMB_CHECKS_DISABLED,
     DEFAULT_ZIP_BOMB_LIMITS,
@@ -892,7 +893,13 @@ class _BatchReport:
         """
         if result.error is not None:
             self.failures += 1
-            print(f"sharepoint2text: {result.path}: {result.error}", file=sys.stderr)
+            # With no handlers, the API warning already reached stderr via lastResort.
+            if _api_logger.hasHandlers() or not _api_logger.isEnabledFor(
+                logging.WARNING
+            ):
+                print(
+                    f"sharepoint2text: {result.path}: {result.error}", file=sys.stderr
+                )
 
 
 def _get_folder_results(
