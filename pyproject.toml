@@ -78,6 +78,7 @@ dependencies = [
     "pycryptodome>=3.23.0",
     "pyxlsb>=1.0.10,<2",
     "xlrd>=2.0.2,<3",
+    "fonttools>=4.69.1",
 ]
 
 [project.urls]
