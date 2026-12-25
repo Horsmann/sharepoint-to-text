@@ -111,6 +111,13 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Restrict CSV and TSV delimiter detection to commas, semicolons, tabs and
   pipes so repeated letters and spaces no longer split single-column values.
 
+### Security
+- `read_file()`, `read_many()` and the CLI now skip symbolic links to files
+  and directories, including broken links. Each skip logs the link path at
+  `WARNING` level. Folder extraction continues with the remaining files.
+  If the input itself is a symbolic link, the Python API returns an empty
+  iterator and the CLI exits with status 1.
+
 ### Maintenance
 - Consolidate PDF footnote and table-of-contents handling in `pdf_extractor.py`.
 - Exclude `.agents/` and `.claude/` from package builds and correct the
