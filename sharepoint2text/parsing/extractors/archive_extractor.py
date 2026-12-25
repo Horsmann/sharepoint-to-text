@@ -35,8 +35,9 @@ import tarfile
 import tempfile
 import time
 import zipfile
+import zlib
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from functools import lru_cache
 from typing import (
     IO,
@@ -52,6 +53,8 @@ from typing import (
 )
 
 from sharepoint2text.parsing.exceptions import (
+    ArchiveExtractionError,
+    ArchiveMemberFailure,
     ExtractionError,
     ExtractionFailedError,
     ExtractionFileEncryptedError,
@@ -64,6 +67,10 @@ from sharepoint2text.parsing.extractors.util.sevenzip import (
 )
 from sharepoint2text.parsing.extractors.util.zip_bomb import open_zipfile
 from sharepoint2text.parsing.models import ExtractedDocument
+from sharepoint2text.parsing.options import (
+    _ArchiveErrorPolicy,
+    _validate_archive_errors,
+)
 
 logger = logging.getLogger(__name__)
 
@@ -340,15 +347,12 @@ def _is_7z_symlink(file_info: FileInfo) -> bool:
     return file_info.is_symlink
 
 
-def _should_skip_file(
-    filename: str, basename: str, ignore_images: bool = False
-) -> bool:
+def _should_skip_file(filename: str, ignore_images: bool = False) -> bool:
     """
     Fast file filtering with early returns.
 
     Args:
         filename: Full path in archive.
-        basename: Base filename for type checking.
         ignore_images: If True, skip image files.
 
     Returns:
@@ -360,6 +364,7 @@ def _should_skip_file(
         return True
 
     # Fast path: check hidden patterns
+    basename = os.path.basename(filename)
     if basename.startswith(".") or filename.startswith("__MACOSX/"):
         return True
 
@@ -379,52 +384,64 @@ def _should_skip_file(
     return False
 
 
-def _process_archive_entry(
-    filename: str,
-    file_like: IO[bytes],
-    archive_path: Optional[str],
-    basename: str,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-) -> Generator[ExtractedDocument, Any, None]:
-    """
-    Process a single archive entry with optimized memory usage.
+@dataclass(slots=True)
+class _ArchiveMembers:
+    """Keep extraction settings and lightweight failure details local to one archive."""
 
-    Args:
-        filename: Full path in archive
-        file_like: Seekable binary file object containing the entry contents.
-        archive_path: Optional archive path for metadata
-        basename: Base filename for extractor selection
-        ignore_images: If True, skip image extraction.
-        include_attachments: If False, omit attachments from archived emails.
-        extract_annotations: Include comments in text from supported members.
+    path: str | None
+    display_name: str
+    errors: _ArchiveErrorPolicy
+    ignore_images: bool
+    include_attachments: bool
+    extract_annotations: bool
+    failures: list[ArchiveMemberFailure] = field(default_factory=list)
 
-    Yields:
-        Canonical extracted documents.
-    """
-    try:
-        # Build path that includes archive context
-        full_path = f"{archive_path}!/{filename}" if archive_path else filename
+    @contextmanager
+    def _reading(self, filename: str) -> Iterator[None]:
+        """Handle member I/O and parser failures separately from container errors."""
+        try:
+            yield
+        except (
+            ExtractionError,
+            OSError,
+            ValueError,
+            TypeError,
+            EOFError,
+            zipfile.BadZipFile,
+            tarfile.TarError,
+            zlib.error,
+            NotImplementedError,
+        ) as error:
+            self._report(filename, error)
 
-        # Use cached extractor for performance
+    def _report(self, filename: str, error: Exception) -> None:
+        """Keep the original exception only when stopping immediately."""
+        failure = ArchiveMemberFailure(
+            filename, type(error).__name__, str(error) or type(error).__name__
+        )
+        if self.errors == "raise":
+            raise ArchiveExtractionError(self.display_name, (failure,)) from error
+        if self.errors == "warn":
+            logger.warning(
+                "%s: %s",
+                self.display_name,
+                failure,
+                extra={"archive_member": filename, "error_type": failure.error_type},
+            )
+        else:
+            self.failures.append(failure)
+
+    def _extract(self, filename: str, stream: IO[bytes]) -> Iterator[ExtractedDocument]:
+        """Run the selected parser on a seekable member stream."""
+        full_path = f"{self.path}!/{filename}" if self.path else filename
         extractor = _get_file_extractor_cached(
-            basename,
-            ignore_images,
-            include_attachments,
-            extract_annotations,
+            os.path.basename(filename),
+            self.ignore_images,
+            self.include_attachments,
+            self.extract_annotations,
         )
-
-        file_like.seek(0)
-
-        # Process file with extractor
-        for content in extractor(cast(BinaryIO, file_like), full_path):
-            yield content
-
-    except (ExtractionError, OSError, ValueError, UnicodeDecodeError) as e:
-        logger.warning(
-            "Archive entry extraction failed", extra={"error_type": type(e).__name__}
-        )
+        stream.seek(0)
+        yield from extractor(cast(BinaryIO, stream), full_path)
 
 
 @contextmanager
@@ -457,361 +474,194 @@ def _spooled_entry_buffer(source_stream: IO[bytes]) -> Iterator[IO[bytes]]:
         yield cast(IO[bytes], buffered_stream)
 
 
+def _zip_members(
+    archive: zipfile.ZipFile, ignore_images: bool
+) -> list[zipfile.ZipInfo]:
+    """Check all encryption flags before yielding any ZIP results."""
+    selected = []
+    for info in archive.infolist():
+        if info.is_dir():
+            continue
+        if _is_zip_symlink(info):
+            logger.warning("Skipping symbolic link in ZIP archive")
+            continue
+        if info.flag_bits & 0x1:
+            raise ExtractionFileEncryptedError(
+                "Encrypted/password-protected ZIP archives are not supported"
+            )
+        if not _should_skip_file(info.filename, ignore_images=ignore_images):
+            selected.append(info)
+    return selected
+
+
 def _extract_from_zip_optimized(
-    file_like: io.BytesIO,
-    archive_path: Optional[str],
-    *,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-) -> Generator[ExtractedDocument, Any, None]:
-    """
-    Optimized ZIP extraction with single-pass processing.
-
-    Args:
-        file_like: BytesIO containing the ZIP archive.
-        archive_path: Optional path to the archive file for metadata.
-        ignore_images: If True, skip image extraction.
-        include_attachments: If False, omit attachments from archived emails.
-        extract_annotations: Include comments in text from supported members.
-
-    Yields:
-        Canonical documents for each supported file in the archive.
-    """
+    file_like: io.BytesIO, members: _ArchiveMembers
+) -> Iterator[ExtractedDocument]:
+    """Read each selected ZIP entry with independent failure handling."""
     try:
-        with open_zipfile(
-            file_like,
-            source=archive_path or "<in-memory>",
-        ) as zf:
-            # Single pass: check encryption and collect files to process
-            files_to_process = []
+        with open_zipfile(file_like, source=members.path or "<in-memory>") as archive:
+            for info in _zip_members(archive, members.ignore_images):
+                with members._reading(info.filename):
+                    try:
+                        entry = archive.open(info, "r")
+                    except NotImplementedError:
+                        raise
+                    except RuntimeError as error:
+                        raise ExtractionFileEncryptedError(
+                            "Encrypted/password-protected ZIP archives are not supported",
+                            cause=error,
+                        ) from error
+                    with entry, _spooled_entry_buffer(entry) as stream:
+                        yield from members._extract(info.filename, stream)
+    except zipfile.BadZipFile as error:
+        raise ExtractionFailedError(
+            f"Invalid ZIP archive: {error}", cause=error
+        ) from error
 
-            for info in zf.infolist():
-                # Skip directories
-                if info.is_dir():
-                    continue
 
-                if _is_zip_symlink(info):
-                    logger.warning("Skipping symbolic link in ZIP archive")
-                    continue
-
-                # Check encryption (bit 0 of flag_bits)
-                if info.flag_bits & 0x1:
-                    raise ExtractionFileEncryptedError(
-                        "Encrypted/password-protected ZIP archives are not supported"
-                    )
-
-                filename = info.filename
-                basename = os.path.basename(filename)
-
-                # Fast filtering
-                if _should_skip_file(filename, basename, ignore_images=ignore_images):
-                    continue
-
-                files_to_process.append((info, filename, basename))
-
-            # Process files in batch for better performance
-            for info, filename, basename in files_to_process:
-                try:
-                    with zf.open(info, "r") as entry_stream:
-                        with _spooled_entry_buffer(entry_stream) as buffered_stream:
-                            yield from _process_archive_entry(
-                                filename,
-                                buffered_stream,
-                                archive_path,
-                                basename,
-                                ignore_images=ignore_images,
-                                include_attachments=include_attachments,
-                                extract_annotations=extract_annotations,
-                            )
-
-                except RuntimeError as e:
-                    # Handle encrypted files that surface at read time
-                    raise ExtractionFileEncryptedError(
-                        "Encrypted/password-protected ZIP archives are not supported",
-                        cause=e,
-                    ) from e
-
-    except ExtractionFileEncryptedError:
-        raise
-    except zipfile.BadZipFile as e:
-        raise ExtractionFailedError(f"Invalid ZIP archive: {e}", cause=e) from e
+def _tar_members(
+    archive: tarfile.TarFile, ignore_images: bool
+) -> Iterator[tarfile.TarInfo]:
+    """Enforce TAR limits while iterating, including on filtered members."""
+    total_uncompressed = 0
+    for total_entries, member in enumerate(archive, start=1):
+        if total_entries > MAX_TAR_ENTRIES:
+            raise ExtractionFailedError(
+                f"TAR archive has too many entries ({total_entries} > {MAX_TAR_ENTRIES})"
+            )
+        if _is_tar_symlink(member):
+            logger.warning("Skipping symbolic link in TAR archive")
+            continue
+        if not member.isreg():
+            continue
+        member_size = max(int(member.size or 0), 0)
+        if member_size > MAX_TAR_SINGLE_UNCOMPRESSED_BYTES:
+            raise ExtractionFileTooLargeError(
+                "TAR entry exceeds maximum allowed uncompressed size",
+                max_size=MAX_TAR_SINGLE_UNCOMPRESSED_BYTES,
+                actual_size=member_size,
+            )
+        total_uncompressed += member_size
+        if total_uncompressed > MAX_TAR_TOTAL_UNCOMPRESSED_BYTES:
+            raise ExtractionFileTooLargeError(
+                "TAR archive total uncompressed size exceeds maximum allowed size",
+                max_size=MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
+                actual_size=total_uncompressed,
+            )
+        if not _should_skip_file(member.name, ignore_images=ignore_images):
+            yield member
 
 
 def _extract_from_tar_optimized(
-    file_like: io.BytesIO,
-    archive_path: Optional[str],
-    mode: str = "r:*",
-    *,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-) -> Generator[ExtractedDocument, Any, None]:
-    """
-    Optimized TAR extraction with streaming support.
-
-    Args:
-        file_like: BytesIO containing the TAR archive.
-        archive_path: Optional path to the archive file for metadata.
-        mode: TAR open mode (r:* for auto-detect compression).
-        ignore_images: If True, skip image extraction.
-        include_attachments: If False, omit attachments from archived emails.
-        extract_annotations: Include comments in text from supported members.
-
-    Yields:
-        Canonical documents for each supported file in the archive.
-    """
+    file_like: io.BytesIO, members: _ArchiveMembers
+) -> Iterator[ExtractedDocument]:
+    """Read supported members from compressed or uncompressed TAR files."""
     try:
-        with tarfile.open(fileobj=file_like, mode=mode) as tf:  # type: ignore[call-overload]
-            total_entries = 0
-            total_uncompressed = 0
+        with tarfile.open(fileobj=file_like, mode="r:*") as archive:
+            for member in _tar_members(archive, members.ignore_images):
+                with members._reading(member.name):
+                    entry = archive.extractfile(member)
+                    if entry is None:
+                        raise ExtractionFailedError("Missing TAR member data")
+                    with entry, _spooled_entry_buffer(entry) as stream:
+                        yield from members._extract(member.name, stream)
+    except tarfile.TarError as error:
+        raise ExtractionFailedError(
+            f"Invalid TAR archive: {error}", cause=error
+        ) from error
 
-            # Stream members to avoid materializing massive member lists in memory.
-            for member in tf:
-                total_entries += 1
-                if total_entries > MAX_TAR_ENTRIES:
-                    raise ExtractionFailedError(
-                        f"TAR archive has too many entries ({total_entries} > {MAX_TAR_ENTRIES})"
-                    )
 
-                if _is_tar_symlink(member):
-                    logger.warning("Skipping symbolic link in TAR archive")
-                    continue
-
-                # Skip directories and non-regular files
-                if not member.isreg():
-                    continue
-
-                member_size = max(int(member.size or 0), 0)
-                if member_size > MAX_TAR_SINGLE_UNCOMPRESSED_BYTES:
-                    raise ExtractionFileTooLargeError(
-                        "TAR entry exceeds maximum allowed uncompressed size",
-                        max_size=MAX_TAR_SINGLE_UNCOMPRESSED_BYTES,
-                        actual_size=member_size,
-                    )
-
-                total_uncompressed += member_size
-                if total_uncompressed > MAX_TAR_TOTAL_UNCOMPRESSED_BYTES:
-                    raise ExtractionFileTooLargeError(
-                        "TAR archive total uncompressed size exceeds maximum allowed size",
-                        max_size=MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
-                        actual_size=total_uncompressed,
-                    )
-
-                filename = member.name
-                basename = os.path.basename(filename)
-
-                # Fast filtering
-                if _should_skip_file(filename, basename, ignore_images=ignore_images):
-                    continue
-
-                try:
-                    # Extract file data
-                    extracted = tf.extractfile(member)
-                    if extracted is None:
-                        continue
-
-                    with extracted:
-                        with _spooled_entry_buffer(extracted) as buffered_stream:
-                            yield from _process_archive_entry(
-                                filename,
-                                buffered_stream,
-                                archive_path,
-                                basename,
-                                ignore_images=ignore_images,
-                                include_attachments=include_attachments,
-                                extract_annotations=extract_annotations,
-                            )
-
-                except (tarfile.TarError, OSError, ExtractionError) as e:
-                    logger.warning(
-                        "TAR entry extraction failed",
-                        extra={"error_type": type(e).__name__},
-                    )
-                    continue
-
-    except tarfile.TarError as e:
-        raise ExtractionFailedError(f"Invalid TAR archive: {e}", cause=e) from e
+def _seven_zip_members(archive: SevenZipFile, ignore_images: bool) -> Iterator[str]:
+    """Select regular 7z entries after enforcing extraction limits."""
+    total_entries = 0
+    total_uncompressed = 0
+    for info in archive.list():
+        if info.is_directory:
+            continue
+        if _is_7z_symlink(info):
+            logger.warning("Skipping symbolic link in 7z archive")
+            continue
+        total_entries += 1
+        if total_entries > MAX_7Z_ENTRIES:
+            raise ExtractionFailedError(
+                f"7z archive has too many entries ({total_entries} > {MAX_7Z_ENTRIES})"
+            )
+        size = max(int(info.uncompressed or 0), 0)
+        if size > MAX_7Z_SINGLE_UNCOMPRESSED_BYTES:
+            raise ExtractionFileTooLargeError(
+                "7z entry exceeds maximum allowed uncompressed size",
+                max_size=MAX_7Z_SINGLE_UNCOMPRESSED_BYTES,
+                actual_size=size,
+            )
+        total_uncompressed += size
+        if total_uncompressed > MAX_7Z_MEMORY_USAGE:
+            raise ExtractionFileTooLargeError(
+                "7z archive total uncompressed size exceeds maximum allowed size",
+                max_size=MAX_7Z_MEMORY_USAGE,
+                actual_size=total_uncompressed,
+            )
+        if not _should_skip_file(info.filename, ignore_images=ignore_images):
+            yield info.filename
 
 
 def _extract_from_7z_optimized(
-    file_like: io.BytesIO,
-    archive_path: Optional[str],
-    *,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-) -> Generator[ExtractedDocument, Any, None]:
-    """
-    Optimized 7z extraction with file size limits.
-
-    Args:
-        file_like: BytesIO containing the 7z archive.
-        archive_path: Optional path to the archive file for metadata.
-        ignore_images: If True, skip image extraction.
-        include_attachments: If False, omit attachments from archived emails.
-        extract_annotations: Include comments in text from supported members.
-
-    Yields:
-        Canonical documents for each supported file in the archive.
-
-    Raises:
-        ExtractionFileTooLargeError: If the archive exceeds MAX_7Z_FILE_SIZE.
-        ExtractionFailedError: If extraction fails for other reasons.
-    """
-    # Check archive size before processing
+    file_like: io.BytesIO, members: _ArchiveMembers
+) -> Iterator[ExtractedDocument]:
+    """Unpack selected 7z members before processing them sequentially."""
     file_like.seek(0, os.SEEK_END)
     archive_size = file_like.tell()
     file_like.seek(0)
-
     if archive_size > MAX_7Z_FILE_SIZE:
         raise ExtractionFileTooLargeError(
             f"7z archive size ({archive_size} bytes) exceeds maximum allowed size ({MAX_7Z_FILE_SIZE} bytes)",
             max_size=MAX_7Z_FILE_SIZE,
             actual_size=archive_size,
         )
-
     try:
-        with SevenZipFile(file_like, "r") as szf:
-            # Check for encrypted archives
-            if szf.needs_password():
+        with SevenZipFile(file_like, "r") as archive:
+            if archive.needs_password():
                 raise ExtractionFileEncryptedError(
                     "Encrypted/password-protected 7z archives are not supported"
                 )
-
-            file_list = szf.list()
-            total_entries = 0
-            total_uncompressed = 0
-
-            # Pre-filter files for better performance
-            files_to_process = []
-            for file_info in file_list:
-                if file_info.is_directory:
-                    continue
-
-                if _is_7z_symlink(file_info):
-                    logger.warning("Skipping symbolic link in 7z archive")
-                    continue
-
-                total_entries += 1
-                if total_entries > MAX_7Z_ENTRIES:
-                    raise ExtractionFailedError(
-                        f"7z archive has too many entries ({total_entries} > {MAX_7Z_ENTRIES})"
-                    )
-
-                uncompressed_size = max(int(file_info.uncompressed or 0), 0)
-                if uncompressed_size > MAX_7Z_SINGLE_UNCOMPRESSED_BYTES:
-                    raise ExtractionFileTooLargeError(
-                        "7z entry exceeds maximum allowed uncompressed size",
-                        max_size=MAX_7Z_SINGLE_UNCOMPRESSED_BYTES,
-                        actual_size=uncompressed_size,
-                    )
-
-                total_uncompressed += uncompressed_size
-                if total_uncompressed > MAX_7Z_MEMORY_USAGE:
-                    raise ExtractionFileTooLargeError(
-                        "7z archive total uncompressed size exceeds maximum allowed size",
-                        max_size=MAX_7Z_MEMORY_USAGE,
-                        actual_size=total_uncompressed,
-                    )
-
-                filename = file_info.filename
-                basename = os.path.basename(filename)
-
-                if _should_skip_file(filename, basename, ignore_images=ignore_images):
-                    continue
-
-                files_to_process.append((file_info, filename, basename))
-
-            if not files_to_process:
+            names = list(_seven_zip_members(archive, members.ignore_images))
+            if not names:
                 return
-
-            # Extract only the filtered files to avoid materializing the whole archive.
             with tempfile.TemporaryDirectory() as temp_dir:
                 try:
-                    szf.extract(
-                        path=temp_dir,
-                        targets=[filename for _, filename, _ in files_to_process],
-                    )
-                except (Bad7zFile, OSError, ValueError) as extract_error:
+                    archive.extract(path=temp_dir, targets=names)
+                except (Bad7zFile, OSError, ValueError) as error:
                     raise ExtractionFailedError(
-                        f"Failed to extract 7z archive: {extract_error}",
-                        cause=extract_error,
-                    ) from extract_error
-
-                # Process files sequentially (no parallel processing)
-                yield from _process_7z_files_sequential(
-                    files_to_process,
-                    temp_dir,
-                    archive_path,
-                    ignore_images=ignore_images,
-                    include_attachments=include_attachments,
-                    extract_annotations=extract_annotations,
-                )
-
-    except Bad7zFile as e:
-        raise ExtractionFailedError(f"Invalid 7z archive: {e}", cause=e) from e
+                        f"Failed to extract 7z archive: {error}", cause=error
+                    ) from error
+                yield from _process_7z_files_sequential(names, temp_dir, members)
+    except Bad7zFile as error:
+        raise ExtractionFailedError(
+            f"Invalid 7z archive: {error}", cause=error
+        ) from error
 
 
 def _process_7z_files_sequential(
-    files_to_process: list[Tuple[FileInfo, str, str]],
-    temp_dir: str,
-    archive_path: Optional[str],
-    *,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-) -> Generator[ExtractedDocument, Any, None]:
-    """Process extracted 7z members sequentially.
-
-    Args:
-        files_to_process: Filtered 7z member metadata and filenames.
-        temp_dir: Temporary extraction directory.
-        archive_path: Optional path to the source archive.
-        ignore_images: If True, skip image extraction.
-        include_attachments: If False, omit attachments from archived emails.
-        extract_annotations: Include comments in text from supported members.
-
-    Yields:
-        Extraction records produced from supported 7z members.
-    """
-    for _file_info, filename, basename in files_to_process:
-        try:
+    names: list[str], temp_dir: str, members: _ArchiveMembers
+) -> Iterator[ExtractedDocument]:
+    """Open only files contained within the temporary extraction directory."""
+    real_temp = os.path.realpath(temp_dir)
+    for filename in names:
+        with members._reading(filename):
             extracted_path = os.path.join(temp_dir, filename)
-            # Verify the resolved path stays within the temp directory
             real_extracted = os.path.realpath(extracted_path)
-            real_temp = os.path.realpath(temp_dir)
             if not (
                 real_extracted == real_temp
                 or real_extracted.startswith(real_temp + os.sep)
             ):
                 logger.warning("Skipping 7z entry with path escaping temp dir")
                 continue
-
-            if not os.path.exists(extracted_path):
-                logger.warning("Extracted file not found")
-                continue
-
             if os.path.islink(extracted_path):
                 logger.warning("Skipping symbolic link extracted from 7z archive")
                 continue
-
-            with open(extracted_path, "rb") as extracted_file:
-                yield from _process_archive_entry(
-                    filename,
-                    extracted_file,
-                    archive_path,
-                    basename,
-                    ignore_images=ignore_images,
-                    include_attachments=include_attachments,
-                    extract_annotations=extract_annotations,
-                )
-
-        except (FileNotFoundError, PermissionError, OSError, ExtractionError) as e:
-            logger.warning(
-                "7z entry processing failed", extra={"error_type": type(e).__name__}
-            )
-            continue
+            if not os.path.exists(extracted_path):
+                raise ExtractionFailedError("Missing extracted 7z member")
+            with open(extracted_path, "rb") as stream:
+                yield from members._extract(filename, stream)
 
 
 def read_archive(
@@ -821,81 +671,71 @@ def read_archive(
     ignore_images: bool = False,
     include_attachments: bool = True,
     extract_annotations: bool = False,
+    archive_errors: _ArchiveErrorPolicy = "warn",
+    archive_name: str | None = None,
 ) -> Generator[ExtractedDocument, Any, None]:
-    """
-    Optimized entry point for archive extraction.
-
-    Automatically detects archive format and extracts supported files
-    with maximum performance and minimal memory usage.
+    """Extract supported documents from ZIP, TAR and 7z archives.
 
     Args:
-        file_like: BytesIO object containing the complete archive data.
-        path: Optional filesystem path to the source archive.
-        ignore_images: If True, skip image extraction from archive members.
-        include_attachments: If False, omit attachments from archived emails.
-        extract_annotations: Include comments in text from supported members.
+        file_like: Seekable archive input.
+        path: Source path used to build member paths.
+        ignore_images: Skip image extraction from archive members.
+        include_attachments: Retain attachments from archived emails.
+        extract_annotations: Include supported annotations in member text.
+        archive_errors: Warn and continue, raise immediately, or raise after
+            yielding all successes with "warn", "raise" or "raise_after".
+        archive_name: Original source name for in-memory diagnostics.
 
     Yields:
-        Canonical extraction results for each supported file.
+        Documents in archive order, excluding deliberately filtered entries.
+
+    Raises:
+        ArchiveExtractionError: If the selected policy reports member failures.
+        ExtractionError: If the container cannot be read safely.
+        InvalidConfigurationError: If the member error policy is unknown.
+        TypeError: If the member error policy is not a string.
 
     Example:
-        >>> import io
-        >>> with open("archive.zip", "rb") as f:
-        ...     for content in read_archive(io.BytesIO(f.read())):
-        ...         print(f"Extracted: {content.source.filename}")
+        >>> with open("archive.zip", "rb") as source:
+        ...     for document in read_archive(io.BytesIO(source.read())):
+        ...         print(document.source.filename)
     """
+    _validate_archive_errors(archive_errors)
+    members = _ArchiveMembers(
+        path,
+        archive_name or path or "<in-memory>",
+        archive_errors,
+        ignore_images,
+        include_attachments,
+        extract_annotations,
+    )
+    yield from _read_container(file_like, members)
+    if members.failures:
+        raise ArchiveExtractionError(members.display_name, tuple(members.failures))
+
+
+def _read_container(
+    file_like: io.BytesIO, members: _ArchiveMembers
+) -> Iterator[ExtractedDocument]:
+    """Route by signature and keep container failures separate from member failures."""
     start_time = time.perf_counter()
-
     try:
-        # Optimized archive type detection
         archive_type = _detect_archive_type_optimized(file_like)
-
         if archive_type is None:
             raise ExtractionFailedError("Unable to detect archive type")
-
-        logger.debug(
-            "Detected archive format",
-            extra={
-                "archive_type": archive_type,
-                "duration_seconds": time.perf_counter() - start_time,
-            },
-        )
-
-        # Route to optimized extractor
+        logger.debug("Detected archive format", extra={"archive_type": archive_type})
         if archive_type == "zip":
-            yield from _extract_from_zip_optimized(
-                file_like,
-                path,
-                ignore_images=ignore_images,
-                include_attachments=include_attachments,
-                extract_annotations=extract_annotations,
-            )
+            yield from _extract_from_zip_optimized(file_like, members)
         elif archive_type == "7z":
-            yield from _extract_from_7z_optimized(
-                file_like,
-                path,
-                ignore_images=ignore_images,
-                include_attachments=include_attachments,
-                extract_annotations=extract_annotations,
-            )
-        elif archive_type in ("tar", "tar.gz", "tar.bz2", "tar.xz"):
-            yield from _extract_from_tar_optimized(
-                file_like,
-                path,
-                f"r:{archive_type.split('.')[-1]}",
-                ignore_images=ignore_images,
-                include_attachments=include_attachments,
-                extract_annotations=extract_annotations,
-            )
+            yield from _extract_from_7z_optimized(file_like, members)
         else:
-            raise ExtractionFailedError(f"Unsupported archive type: {archive_type}")
-
-    except ExtractionError:
-        raise
-    except (OSError, ValueError, RuntimeError) as exc:
+            yield from _extract_from_tar_optimized(file_like, members)
+    except (OSError, ValueError, RuntimeError, EOFError, zlib.error) as error:
         raise ExtractionFailedError(
-            "Failed to extract archive file", cause=exc
-        ) from exc
+            "Failed to extract archive file", cause=error
+        ) from error
     finally:
-        total_time = time.perf_counter() - start_time
-        logger.debug("Archive extraction ended", extra={"duration_seconds": total_time})
+        logger.debug(
+            "Archive extraction ended",
+            extra={"duration_seconds": time.perf_counter() - start_time},
+        )

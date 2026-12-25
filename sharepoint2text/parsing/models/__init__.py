@@ -4,7 +4,6 @@ from sharepoint2text.parsing.models.codec import (
     DEFAULT_MAX_BINARY_BYTES,
     SCHEMA_NAME,
     SCHEMA_VERSION,
-    BinaryMode,
     document_from_dict,
     document_from_json,
     document_to_dict,
@@ -13,6 +12,7 @@ from sharepoint2text.parsing.models.codec import (
 from sharepoint2text.parsing.models.core import (
     Annotation,
     Attachment,
+    BinaryMode,
     CellValue,
     ContentUnit,
     DocumentMetadata,

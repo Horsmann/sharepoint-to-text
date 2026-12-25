@@ -9,6 +9,8 @@ from sharepoint2text._api import (
     read_many,
 )
 from sharepoint2text.parsing.exceptions import (
+    ArchiveExtractionError,
+    ArchiveMemberFailure,
     ExtractionError,
     ExtractionFailedError,
     ExtractionFileEncryptedError,
@@ -45,6 +47,8 @@ from sharepoint2text.parsing.router import supported_extensions
 
 __all__ = [
     "Annotation",
+    "ArchiveExtractionError",
+    "ArchiveMemberFailure",
     "Attachment",
     "BatchFileResult",
     "ContentUnit",

@@ -443,7 +443,11 @@ class SevenZipReader:
             raise Bad7zFile(f"Expected END in pack info, got {prop_id}")
 
         absolute_pos = pack_pos + self._header_offset
-        self._pack_positions = [absolute_pos]
+        self._pack_positions = []
+        position = absolute_pos
+        for size in pack_sizes:
+            self._pack_positions.append(position)
+            position += size
         self._pack_sizes = pack_sizes
 
         return (absolute_pos, pack_sizes)
@@ -696,6 +700,25 @@ class SevenZipReader:
     # Decompression
     # -------------------------------------------------------------------------
 
+    def _read_folder_data(self, index: int, source_file: BinaryIO | None) -> bytes:
+        """Read the packed stream for one supported 7z compression folder."""
+        if len(self._folders) == 1:
+            position = (
+                self._pack_positions[0] if self._pack_positions else self._header_offset
+            )
+            sizes = self._pack_sizes
+        elif len(self._folders) == len(self._pack_sizes):
+            position = self._pack_positions[index]
+            sizes = [self._pack_sizes[index]]
+        else:
+            raise Bad7zFile("Unsupported 7z folder to packed stream mapping")
+        try:
+            return self._decompress_folder(
+                self._folders[index], position, sizes, source_file
+            )
+        except Bad7zFile as error:
+            raise Bad7zFile(f"Failed to decompress folder {index}: {error}") from error
+
     def _decompress_folder(
         self,
         folder: Folder,
@@ -862,23 +885,11 @@ class SevenZipReader:
                 f"Failed to create extraction directory '{path}': {e}"
             ) from e
 
-        pack_pos = (
-            self._pack_positions[0] if self._pack_positions else self._header_offset
-        )
-
-        for folder_idx, folder in enumerate(self._folders):
+        for folder_idx in range(len(self._folders)):
             if folder_idx not in self._folder_to_files:
                 continue
 
-            try:
-                decompressed = self._decompress_folder(
-                    folder,
-                    pack_pos,
-                    self._pack_sizes,
-                    source_file=source_file,
-                )
-            except Bad7zFile as e:
-                raise Bad7zFile(f"Failed to decompress folder {folder_idx}: {e}") from e
+            decompressed = self._read_folder_data(folder_idx, source_file)
 
             self._extract_files_from_folder(path, folder_idx, decompressed)
 
@@ -924,24 +935,12 @@ class SevenZipReader:
         if not selected_by_folder:
             return
 
-        pack_pos = (
-            self._pack_positions[0] if self._pack_positions else self._header_offset
-        )
-
-        for folder_idx, folder in enumerate(self._folders):
+        for folder_idx in range(len(self._folders)):
             selected_file_indices = selected_by_folder.get(folder_idx)
             if not selected_file_indices:
                 continue
 
-            try:
-                decompressed = self._decompress_folder(
-                    folder,
-                    pack_pos,
-                    self._pack_sizes,
-                    source_file=source_file,
-                )
-            except Bad7zFile as e:
-                raise Bad7zFile(f"Failed to decompress folder {folder_idx}: {e}") from e
+            decompressed = self._read_folder_data(folder_idx, source_file)
 
             self._extract_files_from_folder(
                 path,

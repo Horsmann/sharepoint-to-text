@@ -2,7 +2,7 @@
 
 from dataclasses import dataclass
 from enum import Enum
-from typing import TypeVar
+from typing import Literal, TypeVar
 
 from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
@@ -86,3 +86,16 @@ def _resolve_options(
         extract_annotations=_setting(extract_annotations, options.extract_annotations),
         zip_bomb_limits=_setting(zip_bomb_limits, options.zip_bomb_limits),
     )
+
+
+_ArchiveErrorPolicy = Literal["warn", "raise", "raise_after"]
+
+
+def _validate_archive_errors(archive_errors: _ArchiveErrorPolicy) -> None:
+    """Reject invalid archive policies before opening a source."""
+    if not isinstance(archive_errors, str):
+        raise TypeError("archive_errors must be a string")
+    if archive_errors not in ("warn", "raise", "raise_after"):
+        raise InvalidConfigurationError(
+            "archive_errors must be 'warn', 'raise' or 'raise_after'"
+        )

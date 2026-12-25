@@ -22,6 +22,7 @@ _DEFAULT_ATTACHMENT_DEPTH = 5  # Bound automatic extraction of nested messages.
 JsonScalar = str | int | float | bool | None
 JsonValue = JsonScalar | list["JsonValue"] | dict[str, "JsonValue"]
 CellValue = str | int | float | bool | None
+BinaryMode = Literal["omit", "base64"]
 UnitKind = Literal[
     "document",
     "section",
@@ -128,6 +129,30 @@ class ImageAsset:
             self.ratio = self.width / self.height
 
 
+def _column_names(header: Sequence[CellValue], width: int) -> list[str]:
+    """Reserve literal labels before naming blank and repeated columns."""
+    labels = [str(cell) if cell is not None else "" for cell in header]
+    reserved = set(labels)
+    used: set[str] = set()
+    next_suffix: dict[str, int] = {}
+    names = []
+    for index in range(width):
+        label = labels[index] if index < len(labels) else ""
+        if label.strip() and label not in used:
+            name = label
+        else:
+            base = label if label.strip() else f"column_{index + 1}"
+            name = base
+            suffix = next_suffix.get(base, 2)
+            while name in used or name in reserved:
+                name = f"{base}_{suffix}"
+                suffix += 1
+            next_suffix[base] = suffix
+        used.add(name)
+        names.append(name)
+    return names
+
+
 @dataclass(slots=True)
 class Table:
     """Represent one rectangular or ragged table in source row order.
@@ -156,6 +181,94 @@ class Table:
             (2, 2)
         """
         return len(self.rows), max((len(row) for row in self.rows), default=0)
+
+    @property
+    def headers(self) -> list[str]:
+        """Return unique column names derived from the first row.
+
+        Returns:
+            A fresh list as wide as the longest row. Blank or missing labels
+            become column_N (one-based). Numeric suffixes resolve collisions
+            without taking names supplied by other columns.
+
+        Example:
+            >>> Table([["Name", "Name", None]]).headers
+            ['Name', 'Name_2', 'column_3']
+        """
+        return _column_names(self.rows[0] if self.rows else [], self.dimensions[1])
+
+    def iter_rows(self, *, include_header: bool = True) -> Iterator[list[CellValue]]:
+        """Iterate over the original rows in source order.
+
+        Args:
+            include_header: Include the first row, even if it is empty.
+
+        Returns:
+            An iterator over the stored rows without padding or copying.
+        """
+        rows = iter(self.rows)
+        if not include_header:
+            next(rows, None)
+        return rows
+
+    def to_dicts(self, *, has_header: bool = True) -> list[dict[str, CellValue]]:
+        """Convert each data row to a dictionary without losing duplicate columns.
+
+        Args:
+            has_header: Use the first row for keys. Set to False to keep all
+                rows as data and generate one-based column_N keys.
+
+        Returns:
+            New dictionaries with original scalar values and None for missing cells.
+
+        Example:
+            >>> Table([["Item", "Count"], ["Pens"]]).to_dicts()
+            [{'Item': 'Pens', 'Count': None}]
+        """
+        names = self.headers if has_header else _column_names([], self.dimensions[1])
+        return [
+            {
+                name: row[index] if index < len(row) else None
+                for index, name in enumerate(names)
+            }
+            for row in self.iter_rows(include_header=not has_header)
+        ]
+
+    def to_csv(self, *, delimiter: str = ",", include_header: bool = True) -> str:
+        """Serialize the original rows as delimited text.
+
+        Args:
+            delimiter: Single character separating cells.
+            include_header: Include the original first row.
+
+        Returns:
+            CSV text with CRLF row endings, quoted special characters and
+            empty fields for None. Short rows retain their original widths.
+
+        Raises:
+            TypeError: If the delimiter is not a single character.
+
+        Example:
+            >>> Table([["A", "B"], [1, 2]]).to_csv().splitlines()
+            ['A,B', '1,2']
+        """
+        import csv
+        from io import StringIO
+
+        output = StringIO(newline="")
+        writer = csv.writer(output, delimiter=delimiter)
+        writer.writerows(self.iter_rows(include_header=include_header))
+        return output.getvalue()
+
+    def to_markdown(self) -> str:
+        """Render this table using the document Markdown renderer.
+
+        Returns:
+            A labeled pipe table, or an empty string when there are no columns.
+        """
+        from sharepoint2text.parsing.models.render import _table_markdown
+
+        return _table_markdown(self)
 
 
 @dataclass(slots=True)
@@ -394,9 +507,31 @@ class TableOfContents(Sequence[TocEntry]):
         return self.entries[index]
 
 
+def _walk_toc(table: TableOfContents) -> Iterator[TocEntry]:
+    """Traverse one outline lazily, ignoring cycles only on the active path."""
+    pending = [iter(table)]
+    ancestors: set[int] = set()
+    parents: list[TocEntry] = []
+    while pending:
+        entry = next(pending[-1], None)
+        if entry is None:
+            pending.pop()
+            if parents:
+                ancestors.remove(id(parents.pop()))
+        elif id(entry) not in ancestors:
+            yield entry
+            if entry.sections:
+                ancestors.add(id(entry))
+                parents.append(entry)
+                pending.append(iter(entry.sections))
+
+
 @dataclass(slots=True)
 class ExtractedDocument(_AnnotationAccess):
     """Provide the normalized extraction result returned to consumers.
+
+    Collection properties return fresh lists of the original records.
+    Edit the owning units to add or remove content.
 
     Attributes:
         format: Lowercase source format identifier.
@@ -455,6 +590,312 @@ class ExtractedDocument(_AnnotationAccess):
         if isinstance(rendered_text, str):
             return rendered_text
         return "\n".join(unit.text for unit in self.units if unit.text).strip()
+
+    def to_dict(self, *, binary: BinaryMode = "omit") -> dict[str, JsonValue]:
+        """Encode this document with the same schema as document_to_dict.
+
+        Args:
+            binary: Omit binary payloads or include them as base64 strings.
+
+        Returns:
+            A versioned, JSON-compatible document envelope.
+
+        Raises:
+            TypeError: If binary is not a string.
+            InvalidConfigurationError: If binary is not "omit" or "base64".
+            ValueError: If the document contains invalid JSON values or properties.
+
+        Example:
+            >>> ExtractedDocument("txt").to_dict()["version"]
+            2
+        """
+        from sharepoint2text.parsing.models.codec import document_to_dict
+
+        return document_to_dict(self, binary=binary)
+
+    def to_json(self, *, binary: BinaryMode = "omit") -> str:
+        """Serialize this document with the same schema as document_to_json.
+
+        Args:
+            binary: Omit binary payloads or include them as base64 strings.
+
+        Returns:
+            A compact JSON envelope with recursively sorted keys.
+
+        Raises:
+            TypeError: If binary is not a string.
+            InvalidConfigurationError: If binary is not "omit" or "base64".
+            ValueError: If the document contains invalid JSON values or properties.
+
+        Example:
+            >>> import json
+            >>> json.loads(ExtractedDocument("pdf").to_json())["document"]["format"]
+            'pdf'
+        """
+        from sharepoint2text.parsing.models.codec import document_to_json
+
+        return document_to_json(self, binary=binary)
+
+    def to_markdown(self) -> str:
+        """Render this document with the shared Markdown renderer.
+
+        Returns:
+            Markdown containing unit text and tables.
+        """
+        from sharepoint2text.parsing.models.render import render_markdown
+
+        return render_markdown(self)
+
+    @property
+    def images(self) -> list[ImageAsset]:
+        """Collect images across all units.
+
+        Returns:
+            A fresh list of the original images in document order.
+        """
+        return list(self.iter_images())
+
+    @property
+    def tables(self) -> list[Table]:
+        """Collect tables across all units.
+
+        Returns:
+            A fresh list of the original tables in document order.
+        """
+        return list(self.iter_tables())
+
+    @property
+    def annotations(self) -> list[Annotation]:
+        """Collect annotations across all units.
+
+        Returns:
+            A fresh list of the original annotations in document order.
+        """
+        return list(self.iter_annotations())
+
+    @property
+    def has_images(self) -> bool:
+        """Check for extracted images.
+
+        Returns:
+            True if any unit contains an image record, even without image bytes.
+        """
+        return any(unit.images for unit in self.units)
+
+    @property
+    def has_tables(self) -> bool:
+        """Check for extracted tables.
+
+        Returns:
+            True if any unit contains a table record.
+        """
+        return any(unit.tables for unit in self.units)
+
+    @property
+    def has_annotations(self) -> bool:
+        """Check for supplemental content.
+
+        Returns:
+            True if any unit contains an annotation.
+        """
+        return any(unit.annotations for unit in self.units)
+
+    @property
+    def has_attachments(self) -> bool:
+        """Check for direct attachments.
+
+        Returns:
+            True if attachment records exist, even without payloads.
+        """
+        return bool(self.attachments)
+
+    @property
+    def is_empty(self) -> bool:
+        """Check for extracted content independently of descriptive metadata.
+
+        Returns:
+            True when there is no nonblank stored or unit text, heading, title,
+            image, table, annotation, attachment or table of contents entry.
+
+        Example:
+            >>> ExtractedDocument("txt").is_empty
+            True
+        """
+        stored = self.properties.get("document.full_text")
+        if isinstance(stored, str) and stored.strip():
+            return False
+        if self.attachments or any(self.tables_of_contents):
+            return False
+        return not any(
+            unit.text.strip()
+            or (unit.title or "").strip()
+            or any(label.strip() for label in unit.heading_path)
+            or unit.images
+            or unit.tables
+            or unit.annotations
+            for unit in self.units
+        )
+
+    def iter_units(self, kind: UnitKind | None = None) -> Iterator[ContentUnit]:
+        """Iterate over matching content units in document order.
+
+        Args:
+            kind: Exact unit kind, or None to include every unit.
+
+        Yields:
+            Original units with their stored numbering.
+
+        Example:
+            >>> doc = ExtractedDocument("pdf", units=[ContentUnit(3, "page")])
+            >>> [page.number for page in doc.iter_units(kind="page")]
+            [3]
+        """
+        for unit in self.units:
+            if kind is None or unit.kind == kind:
+                yield unit
+
+    @property
+    def pages(self) -> list[ContentUnit]:
+        """Collect page units.
+
+        Returns:
+            A fresh list of the original pages in document order.
+        """
+        return list(self.iter_units("page"))
+
+    @property
+    def slides(self) -> list[ContentUnit]:
+        """Collect slide units.
+
+        Returns:
+            A fresh list of the original slides in document order.
+        """
+        return list(self.iter_units("slide"))
+
+    @property
+    def sheets(self) -> list[ContentUnit]:
+        """Collect worksheet units.
+
+        Returns:
+            A fresh list of worksheets in document order, including hidden sheets.
+        """
+        return list(self.iter_units("sheet"))
+
+    @property
+    def sections(self) -> list[ContentUnit]:
+        """Collect section units.
+
+        Returns:
+            A fresh list of the original sections in document order.
+        """
+        return list(self.iter_sections())
+
+    def get_page(self, number: int) -> ContentUnit | None:
+        """Find a page by its stored number.
+
+        Args:
+            number: One-based source page number.
+
+        Returns:
+            The first matching page, or None if absent.
+        """
+        return next(
+            (page for page in self.iter_units("page") if page.number == number), None
+        )
+
+    def get_slide(self, number: int) -> ContentUnit | None:
+        """Find a slide by its stored number.
+
+        Args:
+            number: One-based source slide number.
+
+        Returns:
+            The first matching slide, or None if absent.
+        """
+        return next(
+            (slide for slide in self.iter_units("slide") if slide.number == number),
+            None,
+        )
+
+    def get_sheet(self, name: str) -> ContentUnit | None:
+        """Find a worksheet by its title.
+
+        Args:
+            name: Exact, case-sensitive worksheet name.
+
+        Returns:
+            The first matching sheet, or None if absent.
+        """
+        return next(
+            (sheet for sheet in self.iter_units("sheet") if sheet.title == name), None
+        )
+
+    def iter_sections(self) -> Iterator[ContentUnit]:
+        """Iterate over document sections.
+
+        Returns:
+            An iterator over the original section units in document order.
+        """
+        return self.iter_units("section")
+
+    def iter_headings(self) -> Iterator[str]:
+        """Read headings in order, including parents without a body unit.
+
+        Yields:
+            Nonblank path labels, skipping ancestors shared with the previous
+            path. For sections and chapters without a path, use the unit title.
+
+        Example:
+            >>> doc = ExtractedDocument("docx", units=[
+            ...     ContentUnit(1, "section", heading_path=["A", "B"]),
+            ...     ContentUnit(2, "section", heading_path=["A", "C"]),
+            ... ])
+            >>> list(doc.iter_headings())
+            ['A', 'B', 'C']
+        """
+        previous: list[str] = []
+        for unit in self.units:
+            path = [label for label in unit.heading_path if label.strip()]
+            title = unit.title or ""
+            if not path and unit.kind in ("section", "chapter") and title.strip():
+                path = [title]
+            shared = 0
+            for ancestor, label in zip(previous, path[:-1]):
+                if ancestor != label:
+                    break
+                shared += 1
+            yield from path[shared:]
+            previous = path
+
+    def iter_links(self) -> Iterator[Annotation]:
+        """Iterate over hyperlinks in document order.
+
+        Returns:
+            An iterator over original hyperlink annotations with text and targets.
+        """
+        return self.iter_annotations(kind="hyperlink")
+
+    def iter_toc_entries(self, *, recursive: bool = False) -> Iterator[TocEntry]:
+        """Visit entries across every table of contents in source order.
+
+        Args:
+            recursive: Include nested sections in depth-first order, skipping
+                references back to an ancestor.
+
+        Yields:
+            Original entries, starting with the first table's top-level entries.
+
+        Example:
+            >>> toc = TableOfContents(entries=[TocEntry("A", sections=[TocEntry("B")])])
+            >>> doc = ExtractedDocument("pdf", tables_of_contents=[toc])
+            >>> [entry.name for entry in doc.iter_toc_entries(recursive=True)]
+            ['A', 'B']
+        """
+        for table in self.tables_of_contents:
+            if recursive:
+                yield from _walk_toc(table)
+            else:
+                yield from table
 
     def iter_images(self) -> Iterator[ImageAsset]:
         """Yield all document images without copying their records.
