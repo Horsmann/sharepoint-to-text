@@ -9,6 +9,7 @@ import math
 from dataclasses import dataclass
 from typing import Literal, cast
 
+from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.models.core import (
     Annotation,
     Attachment,
@@ -262,15 +263,19 @@ def document_to_dict(
         Versioned, JSON-compatible extraction envelope.
 
     Raises:
-        ValueError: If ``binary`` is unsupported or properties are not valid JSON.
+        TypeError: If ``binary`` is not a string.
+        InvalidConfigurationError: If ``binary`` is an unsupported mode.
+        ValueError: If document properties are not valid JSON.
 
     Example:
         >>> payload = document_to_dict(ExtractedDocument(format="txt"))
         >>> payload["version"]
         2
     """
+    if not isinstance(binary, str):
+        raise TypeError("binary must be a string")
     if binary not in ("omit", "base64"):
-        raise ValueError(f"Unsupported binary mode: {binary}")
+        raise InvalidConfigurationError(f"Unsupported binary mode: {binary}")
     return {
         "schema": SCHEMA_NAME,
         "version": SCHEMA_VERSION,
@@ -588,6 +593,7 @@ def document_from_dict(
         Validated normalized document.
 
     Raises:
+        InvalidConfigurationError: If ``max_binary_bytes`` is negative.
         ValueError: If the schema is invalid, unsupported, or exceeds an
             explicitly configured binary limit.
 
@@ -597,7 +603,7 @@ def document_from_dict(
         True
     """
     if max_binary_bytes is not None and max_binary_bytes < 0:
-        raise ValueError("max_binary_bytes must not be negative")
+        raise InvalidConfigurationError("max_binary_bytes must not be negative")
     if data.get("schema") != SCHEMA_NAME:
         raise ValueError(f"Unsupported extraction schema: {data.get('schema')!r}")
     if data.get("version") != SCHEMA_VERSION:
@@ -619,6 +625,11 @@ def document_to_json(
 
     Returns:
         Compact JSON with recursively sorted object keys.
+
+    Raises:
+        TypeError: If ``binary`` is not a string.
+        InvalidConfigurationError: If ``binary`` is an unsupported mode.
+        ValueError: If document properties are not valid JSON.
     """
     payload = _sorted_json(document_to_dict(document, binary=binary))
     return json.dumps(payload, ensure_ascii=False, separators=(",", ":"))
@@ -640,6 +651,7 @@ def document_from_json(
         Validated normalized document.
 
     Raises:
+        InvalidConfigurationError: If ``max_binary_bytes`` is negative.
         ValueError: If JSON or the extraction schema is invalid, or an
             explicitly configured binary limit is exceeded.
     """

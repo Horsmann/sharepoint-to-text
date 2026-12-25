@@ -24,6 +24,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFailedError,
     ExtractionFileFormatNotSupportedError,
     ExtractionFileTooLargeError,
+    InvalidConfigurationError,
 )
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     ZipBombLimits,
@@ -139,10 +140,6 @@ try:
     __version__ = version("sharepoint-to-text")
 except PackageNotFoundError:  # pragma: no cover
     __version__ = "unknown"
-
-
-class InvalidConfigurationError(ValueError):
-    """Raised when incompatible configuration options are provided."""
 
 
 @dataclass(frozen=True, slots=True)
@@ -275,7 +272,7 @@ def read_many(
                  Suffixes should include the leading dot.
                  Required if extract_all_supported is False.
         extract_all_supported: If True, extract all files with supported formats,
-            ignoring the suffixes parameter. When combined with
+            without a suffix filter. When combined with
             ``force_plain_text=True``, extract every regular file. Default is False.
         max_file_size: Maximum file size in bytes (default: 100MB).
                       Set to 0 to disable size checking.
@@ -301,10 +298,9 @@ def read_many(
         A lazy iterator of normalized documents from successfully extracted files.
 
     Raises:
-        InvalidConfigurationError: If both suffixes are provided and
-            extract_all_supported is True.
-        ValueError: If ``max_file_size`` is negative or neither suffixes nor
-            extract_all_supported is specified.
+        InvalidConfigurationError: If ``max_file_size`` is negative or the caller
+            supplies both or neither of a non-empty suffix filter and
+            ``extract_all_supported=True``.
         NotADirectoryError: If folder_path is not a directory.
         FileNotFoundError: If folder_path does not exist.
         TypeError: If a supplied callback is not callable or ``options`` or
@@ -347,7 +343,7 @@ def read_many(
         )
 
     if not has_suffixes and not extract_all_supported:
-        raise ValueError(
+        raise InvalidConfigurationError(
             "Must specify either 'suffixes' (list of file extensions to extract) "
             "or 'extract_all_supported=True' to extract all supported formats."
         )
@@ -609,7 +605,7 @@ def read_file(
         sharepoint2text.parsing.exceptions.ExtractionFileTooLargeError:
             If the file exceeds the maximum allowed size.
         FileNotFoundError: If the file does not exist.
-        ValueError: If ``max_file_size`` is negative.
+        InvalidConfigurationError: If ``max_file_size`` is negative.
         TypeError: If ``options`` or ``zip_bomb_limits`` has an invalid type.
 
     Example:
@@ -730,7 +726,7 @@ def _source_name(filename: str | os.PathLike[str] | None) -> str | None:
         return None
     name = os.fspath(filename).replace("\\", "/")
     if "\0" in name or name.split("/")[-1].strip() in {"", ".", ".."}:
-        raise ValueError("filename must contain a file name")
+        raise InvalidConfigurationError("filename must contain a file name")
     return name
 
 
@@ -804,8 +800,8 @@ def read_bytes(
         A lazy iterator of normalized documents from the in-memory source.
 
     Raises:
-        ValueError: If ``max_file_size`` is negative, the filename is invalid,
-            or no routing hint is available without ``force_plain_text=True``.
+        InvalidConfigurationError: If ``max_file_size`` is negative, the filename
+            is invalid, or routing hints are missing without ``force_plain_text=True``.
         TypeError: If ``data``, ``options`` or ``zip_bomb_limits`` has an invalid type.
         sharepoint2text.parsing.exceptions.ExtractionFileFormatNotSupportedError:
             If the provided extension/MIME type is unsupported.
@@ -883,7 +879,9 @@ def _build_in_memory_plan(
             extract_annotations=extract_annotations,
         )
     if not extension and not mime_type:
-        raise ValueError("Either mime_type or extension must be provided")
+        raise InvalidConfigurationError(
+            "Either mime_type or extension must be provided"
+        )
     extension_error: ExtractionFileFormatNotSupportedError | None = None
     if extension:
         try:

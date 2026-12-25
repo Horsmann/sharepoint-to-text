@@ -4,6 +4,7 @@ from dataclasses import dataclass
 from enum import Enum
 from typing import TypeVar
 
+from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     ZipBombLimits,
     _validate_zip_bomb_limits,
@@ -23,7 +24,7 @@ class ExtractionOptions:
         zip_bomb_limits: Custom ZIP limits, or None for library defaults.
 
     Raises:
-        ValueError: If max_file_size is negative.
+        InvalidConfigurationError: If max_file_size is negative.
         TypeError: If zip_bomb_limits is neither ZipBombLimits nor None.
 
     Example:
@@ -43,7 +44,7 @@ class ExtractionOptions:
         """Validate input limits before extraction starts."""
         _validate_zip_bomb_limits(self.zip_bomb_limits)
         if self.max_file_size < 0:
-            raise ValueError("max_file_size must be non-negative")
+            raise InvalidConfigurationError("max_file_size must be non-negative")
 
 
 class _Unset(Enum):
