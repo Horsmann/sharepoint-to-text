@@ -54,6 +54,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `sharepoint2text.speaker_notes(unit)` helper should switch to
   `unit.annotation_text(kind="note", unit_kind="slide")`. The ordered annotation
   list and JSON schema are unchanged.
+- ODP keeps comments out of slide text, table cells and presenter notes.
+  Use `extract_annotations=True` to append comments and notes to slide text.
 - Mirrored CLI exports stream messages from each mailbox into one file
   without buffering the entire mailbox.
 - [HTML and EPUB tables](README.md#extracted-tables) retain their own captions.

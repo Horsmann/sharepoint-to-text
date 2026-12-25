@@ -58,8 +58,7 @@ Per-slide content includes:
     - other_text: Text from non-standard frames
     - tables: Table data as nested lists
     - images: Embedded images with binary data
-    - notes: Speaker notes
-    - annotations: Comments with creator and date
+    - annotations: Speaker notes and comments with creator and date
 
 Title Detection
 ---------------
@@ -86,7 +85,7 @@ Usage
     ...         print(f"Title: {ppt.metadata.title}")
     ...         for slide in ppt.units:
     ...             print(f"Slide {slide.number}: {slide.title}")
-    ...             print(f"  Notes: {slide.properties['odp.notes']}")
+    ...             print(f"  Notes: {slide.annotation_text(kind='note')}")
 
 See Also
 --------
@@ -105,7 +104,7 @@ Maintenance Notes
 import io
 import logging
 import re
-from typing import Any, Generator, cast
+from typing import Any, Generator, Iterator, cast
 
 from sharepoint2text.parsing import _defused_xml as ET
 from sharepoint2text.parsing.exceptions import (
@@ -284,6 +283,29 @@ def _extract_annotations(element: ET.Element) -> list[Annotation]:
     return annotations
 
 
+def _content_paragraphs(element: ET.Element) -> Iterator[ET.Element]:
+    """Yield paragraphs outside comment subtrees, including those in lists."""
+    comment_paragraphs = {
+        paragraph
+        for comment in element.iter(_OFFICE_ANNOTATION_TAG)
+        for paragraph in comment.iter(_TEXT_P_TAG)
+    }
+    for paragraph in element.iter(_TEXT_P_TAG):
+        if paragraph not in comment_paragraphs:
+            yield paragraph
+
+
+def _annotation_lines(slide: ContentUnit) -> Iterator[str]:
+    """Format slide comments and notes for opt-in text extraction."""
+    for comment in slide.iter_annotations(kind="comment"):
+        date = comment.properties.get("odp.date")
+        attribution = "@".join(str(part) for part in (comment.author, date) if part)
+        prefix = f"{attribution}: " if attribution else ""
+        yield f"[Comment: {prefix}{comment.text}]"
+    for note in slide.iter_annotations(kind="note"):
+        yield f"[Note: {note.text}]"
+
+
 def _extract_table(table_elem: ET.Element) -> list[list[str]]:
     """Extract table data from a table element."""
     rows: list[ET.Element] = []
@@ -294,7 +316,7 @@ def _extract_table(table_elem: ET.Element) -> list[list[str]]:
     for row in rows:
         row_data: list[str] = []
         for cell in row.findall("table:table-cell", NS):
-            cell_texts = [_get_text_recursive(p) for p in cell.iter(_TEXT_P_TAG)]
+            cell_texts = [_get_text_recursive(p) for p in _content_paragraphs(cell)]
             row_data.append("\n".join(cell_texts))
         if row_data:
             table_data.append(row_data)
@@ -393,6 +415,53 @@ def _extract_image(
     return None
 
 
+def _frame_position(frame: ET.Element) -> tuple[float, float]:
+    """Sort frames from top to bottom and then from left to right."""
+    return (
+        _parse_odf_length_to_px(frame.get(_ATTR_SVG_Y)),
+        _parse_odf_length_to_px(frame.get(_ATTR_SVG_X)),
+    )
+
+
+def _slide_text(frames: list[ET.Element]) -> tuple[str | None, list[str], list[str]]:
+    """Group visible paragraphs by title, body, and other text styles."""
+    title = None
+    body: list[str] = []
+    other: list[str] = []
+    for frame in frames:
+        text_box = frame.find(_DRAW_TEXT_BOX_TAG)
+        if text_box is None:
+            continue
+        for paragraph in _content_paragraphs(text_box):
+            text = _get_text_recursive(paragraph).strip()
+            if not text:
+                continue
+            style = paragraph.get(_ATTR_TEXT_STYLE_NAME, "")
+            first_unstyled = not style and not body and not other
+            if title is None and ("Title" in style or first_unstyled):
+                title = text
+            elif "Body" in style:
+                body.append(text)
+            else:
+                other.append(text)
+    return title, body, other
+
+
+def _slide_annotations(page: ET.Element) -> list[Annotation]:
+    """Keep feedback anywhere on the slide separate from presenter paragraphs."""
+    annotations = _extract_annotations(page)
+    notes = page.find("presentation:notes", NS)
+    if notes is not None:
+        for frame in notes.iter(_DRAW_FRAME_TAG):
+            text_box = frame.find(_DRAW_TEXT_BOX_TAG)
+            if text_box is None:
+                continue
+            for paragraph in _content_paragraphs(text_box):
+                if text := _get_text_recursive(paragraph).strip():
+                    annotations.append(Annotation(kind="note", text=text))
+    return annotations
+
+
 def _extract_slide(
     ctx: _OdpContext,
     page: ET.Element,
@@ -400,117 +469,77 @@ def _extract_slide(
     image_counter: int = 0,
     ignore_images: bool = False,
 ) -> tuple[ContentUnit, int]:
-    """Extract content from a single slide (draw:page element).
-
-    Args:
-        ctx: The cached ODP context.
-        page: The draw:page XML element for this slide.
-        slide_number: The 1-based slide number.
-        image_counter: The current global image counter across all slides.
-        ignore_images: If True, skip image extraction.
-
-    Returns:
-        A tuple of (OdpSlide, updated_image_counter).
-    """
-    slide_name = page.get(_ATTR_DRAW_NAME, "")
-    title = ""
-    body_text: list[str] = []
-    other_text: list[str] = []
-    tables: list[Table] = []
-    annotations: list[Annotation] = []
-    images: list[ImageAsset] = []
-
-    # Collect all frames with their positions for sorting
-    frames_with_positions: list[tuple[float, float, ET.Element]] = []
-    for frame in page.findall("draw:frame", NS):
-        y_val = _parse_odf_length_to_px(frame.get(_ATTR_SVG_Y))
-        x_val = _parse_odf_length_to_px(frame.get(_ATTR_SVG_X))
-        frames_with_positions.append((y_val, x_val, frame))
-
-    # Sort frames by position (top to bottom, then left to right)
-    frames_with_positions.sort(key=lambda item: (item[0], item[1]))
-
-    # Track if we've found a title (first text at top of slide)
-    found_title = False
-
-    for _, _, frame in frames_with_positions:
-        # Check for text box
-        text_box = frame.find(_DRAW_TEXT_BOX_TAG)
-        if text_box is not None:
-            for p in text_box.iter(_TEXT_P_TAG):
-                text = _get_text_recursive(p).strip()
-                if text:
-                    # Check style to determine if it's a title
-                    style_name = p.get(_ATTR_TEXT_STYLE_NAME, "")
-                    if not found_title and (
-                        "Title" in style_name
-                        or style_name == "TitleText"
-                        or (
-                            style_name == ""
-                            and not title
-                            and not body_text
-                            and not other_text
-                        )
-                    ):
-                        title = text
-                        found_title = True
-                    elif "Body" in style_name or style_name == "BodyText":
-                        body_text.append(text)
-                    else:
-                        other_text.append(text)
-
-            # Extract annotations from text box
-            annotations.extend(_extract_annotations(text_box))
-
-        # Check for table
+    """Build a slide from visible frames and separately collected annotations."""
+    frames = sorted(page.findall("draw:frame", NS), key=_frame_position)
+    title, body, other = _slide_text(frames)
+    slide = ContentUnit(
+        number=slide_number,
+        kind="slide",
+        title=title,
+        text="\n".join([*body, *other]),
+        annotations=_slide_annotations(page),
+        properties={
+            "odp.slide_number": slide_number,
+            "odp.body_text": cast(JsonValue, body),
+            "odp.other_text": cast(JsonValue, other),
+        },
+    )
+    if title:
+        slide.properties["odp.location"] = [title]
+    if slide_name := page.get(_ATTR_DRAW_NAME):
+        slide.properties["odp.name"] = slide_name
+    for frame in frames:
         table = frame.find("table:table", NS)
-        if table is not None:
-            table_data = _extract_table(table)
-            if table_data:
-                tables.append(Table(rows=cast(list[list[CellValue]], table_data)))
-
-        # Check for image
+        if table is not None and (rows := _extract_table(table)):
+            slide.tables.append(Table(rows=cast(list[list[CellValue]], rows)))
         if not ignore_images:
             image = _extract_image(ctx, frame, slide_number, image_counter + 1)
             if image is not None:
                 image_counter += 1
-                images.append(image)
+                slide.images.append(image)
+    return slide, image_counter
 
-    # Extract speaker notes
-    notes_elem = page.find("presentation:notes", NS)
-    if notes_elem is not None:
-        for frame in notes_elem.iter(_DRAW_FRAME_TAG):
-            text_box = frame.find(_DRAW_TEXT_BOX_TAG)
-            if text_box is not None:
-                for p in text_box.iter(_TEXT_P_TAG):
-                    note_text = _get_text_recursive(p).strip()
-                    if note_text:
-                        annotations.append(Annotation(kind="note", text=note_text))
 
-    properties: dict[str, JsonValue] = {"odp.slide_number": slide_number}
-    if title:
-        properties["odp.location"] = [title]
-    if slide_name:
-        properties["odp.name"] = slide_name
-    properties["odp.body_text"] = cast(JsonValue, body_text)
-    properties["odp.other_text"] = cast(JsonValue, other_text)
-    return (
-        ContentUnit(
-            number=slide_number,
-            kind="slide",
-            title=title or None,
-            text="\n".join([*body_text, *other_text]),
-            images=images,
-            tables=tables,
-            annotations=annotations,
-            properties=properties,
-        ),
-        image_counter,
-    )
+def _read_slides(
+    ctx: _OdpContext, ignore_images: bool, extract_annotations: bool
+) -> list[ContentUnit]:
+    """Read slides in document order and optionally append annotation text."""
+    content_root = ctx.content_root
+    if content_root is None:
+        raise ExtractionFailedError("Invalid ODP file: content.xml not found")
+    body = content_root.find(".//office:body/office:presentation", NS)
+    if body is None:
+        raise ExtractionFailedError("Invalid ODP file: presentation body not found")
+
+    slides: list[ContentUnit] = []
+    image_counter = 0
+    for number, page in enumerate(body.findall("draw:page", NS), start=1):
+        slide, image_counter = _extract_slide(
+            ctx, page, number, image_counter, ignore_images
+        )
+        if extract_annotations:
+            lines = [slide.text] if slide.text else []
+            lines.extend(_annotation_lines(slide))
+            slide.text = "\n".join(lines)
+        slides.append(slide)
+    if logger.isEnabledFor(logging.DEBUG):
+        logger.debug(
+            "Extracted ODP",
+            extra={
+                "slide_count": len(slides),
+                "image_count": sum(len(slide.images) for slide in slides),
+            },
+        )
+
+    return slides
 
 
 def read_odp(
-    file_like: io.BytesIO, path: str | None = None, *, ignore_images: bool = False
+    file_like: io.BytesIO,
+    path: str | None = None,
+    *,
+    ignore_images: bool = False,
+    extract_annotations: bool = False,
 ) -> Generator[ExtractedDocument, Any, None]:
     """
     Extract all relevant content from an OpenDocument Presentation (.odp) file.
@@ -528,7 +557,8 @@ def read_odp(
         path: Optional filesystem path to the source file. If provided,
             populates file metadata (filename, extension, folder) in the
             returned document source metadata.
-        ignore_images: If True, skip image extraction (not applicable for this format).
+        ignore_images: If True, skip image extraction.
+        extract_annotations: If True, append comments and notes to slide text.
 
     Yields:
         ExtractedDocument: Single canonical presentation document containing:
@@ -536,7 +566,8 @@ def read_odp(
             - units: Canonical content units with per-slide content
 
     Raises:
-        ValueError: If content.xml is missing or presentation body not found.
+        ExtractionFileEncryptedError: If the presentation is encrypted.
+        ExtractionFailedError: If the presentation cannot be parsed.
 
     Example:
         >>> import io
@@ -555,36 +586,9 @@ def read_odp(
         ctx = _OdpContext(file_like)
         try:
             metadata = _extract_metadata(ctx.meta_root)
-
-            content_root = ctx.content_root
-            if content_root is None:
-                raise ExtractionFailedError("Invalid ODP file: content.xml not found")
-
-            body = content_root.find(".//office:body/office:presentation", NS)
-            if body is None:
-                raise ExtractionFailedError(
-                    "Invalid ODP file: presentation body not found"
-                )
-
-            slides: list[ContentUnit] = []
-            image_counter = 0
-            for slide_num, page in enumerate(body.findall("draw:page", NS), start=1):
-                slide, image_counter = _extract_slide(
-                    ctx, page, slide_num, image_counter, ignore_images
-                )
-                slides.append(slide)
+            slides = _read_slides(ctx, ignore_images, extract_annotations)
         finally:
             ctx.close()
-
-        # Populate file metadata from path
-        if logger.isEnabledFor(logging.DEBUG):
-            logger.debug(
-                "Extracted ODP",
-                extra={
-                    "slide_count": len(slides),
-                    "image_count": sum(len(slide.images) for slide in slides),
-                },
-            )
 
         slide_texts = [
             "\n".join(part for part in (slide.title, slide.text) if part).strip()

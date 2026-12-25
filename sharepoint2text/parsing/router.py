@@ -15,7 +15,19 @@ _ARCHIVE_FILE_TYPES = frozenset({"zip", "tar", "tgz", "tbz2", "txz", "7z"})
 _ATTACHMENT_OPTION_FILE_TYPES = _ATTACHMENT_AWARE_FILE_TYPES | _ARCHIVE_FILE_TYPES
 _ANNOTATION_OPTION_FILE_TYPES = (
     frozenset(
-        {"docx", "docm", "pptx", "pptm", "xlsx", "xlsm", "xlsb", "xls", "ods", "key"}
+        {
+            "docx",
+            "docm",
+            "pptx",
+            "pptm",
+            "xlsx",
+            "xlsm",
+            "xlsb",
+            "xls",
+            "ods",
+            "odp",
+            "key",
+        }
     )
     | _ARCHIVE_FILE_TYPES
 )

@@ -317,8 +317,8 @@ XLS, XLSX, XLSM, XLSB and ODS expose cell comments on the owning sheet
 with `kind="comment"` and the A1 address in `target`. Excel support covers
 traditional notes. Threaded discussions are outside this model.
 
-Set `extract_annotations=True` to include speaker notes in PPTX, PPTM
-and Keynote text. The same option includes supported Word, PowerPoint
+Set `extract_annotations=True` to include speaker notes in PPTX, PPTM, ODP
+and Keynote text. The same option includes supported Word, PowerPoint, ODP
 and spreadsheet comments. This also works inside archives. Spreadsheet table
 values stay separate. Legacy PPT notes are available as annotations only.
 

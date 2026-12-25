@@ -1,7 +1,9 @@
 """Verify annotation access across units and Office formats."""
 
+from io import BytesIO
 from pathlib import Path
 from unittest import TestCase
+from zipfile import ZipFile
 
 import sharepoint2text as sp
 
@@ -197,3 +199,72 @@ def test_document_annotation_filter_preserves_order_across_units() -> None:
     tc.assertIs(first, comments[0])
     tc.assertIs(last, comments[1])
     tc.assertEqual([], list(deck.iter_annotations(kind="footnote")))
+
+
+def test_odp_slide_keeps_comments_and_notes_separate() -> None:
+    """Expose comments and notes separately and include each in text only on request."""
+    visible = (
+        "This slide demonstrates various ODP features including tables and comments.\n"
+        "Sample Presentation - Header\nConfidential | Page 2 | 2025"
+    )
+    comment = sp.Annotation(
+        "comment",
+        "This is a comment by User on the presentation content.",
+        author="User",
+        properties={"odp.date": "2025-12-28T12:00:00"},
+    )
+    notes = (
+        "Speaker notes for Slide 2: Explain the table data and highlight key features."
+    )
+    for enabled in (False, True):
+        with tc.subTest(enabled=enabled):
+            (deck,) = sp.read_file(_SAMPLE, extract_annotations=enabled)
+            slide = deck.units[1]
+            suffix = (
+                f"\n[Comment: User@2025-12-28T12:00:00: {comment.text}]\n[Note: {notes}]"
+                if enabled
+                else ""
+            )
+            tc.assertEqual(visible + suffix, slide.text)
+            tc.assertEqual([comment], list(deck.iter_annotations(kind="comment")))
+            tc.assertEqual(
+                [sp.Annotation("note", notes)],
+                list(slide.iter_annotations(kind="note")),
+            )
+
+
+def test_odp_comments_inside_presenter_notes_and_tables() -> None:
+    """Keep anonymous feedback out of notes and cells while retaining adjacent text."""
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr(
+            "content.xml",
+            """<office:document-content
+            xmlns:office="urn:oasis:names:tc:opendocument:xmlns:office:1.0"
+            xmlns:draw="urn:oasis:names:tc:opendocument:xmlns:drawing:1.0"
+            xmlns:table="urn:oasis:names:tc:opendocument:xmlns:table:1.0"
+            xmlns:text="urn:oasis:names:tc:opendocument:xmlns:text:1.0"
+            xmlns:presentation="urn:oasis:names:tc:opendocument:xmlns:presentation:1.0">
+            <office:body><office:presentation><draw:page>
+            <draw:frame><table:table><table:table-row><table:table-cell>
+            <text:p>10<office:annotation><text:p>Check</text:p></office:annotation>%</text:p>
+            </table:table-cell></table:table-row></table:table></draw:frame>
+            <presentation:notes><draw:frame><draw:text-box>
+            <text:p>Talk<office:annotation><text:p>Review</text:p></office:annotation> now</text:p>
+            </draw:text-box></draw:frame></presentation:notes>
+            </draw:page></office:presentation></office:body></office:document-content>""",
+        )
+    (deck,) = sp.read_bytes(data.getvalue(), extension="odp", extract_annotations=True)
+    slide = deck.units[0]
+    tc.assertEqual([["10%"]], slide.tables[0].rows)
+    tc.assertEqual(
+        [
+            sp.Annotation("comment", "Check"),
+            sp.Annotation("comment", "Review"),
+            sp.Annotation("note", "Talk now"),
+        ],
+        slide.annotations,
+    )
+    tc.assertEqual(
+        "[Comment: Check]\n[Comment: Review]\n[Note: Talk now]", deck.full_text
+    )
