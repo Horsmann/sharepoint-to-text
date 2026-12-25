@@ -8,34 +8,59 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Set `archive_errors` on `read_file()` and `read_bytes()` for ZIP, TAR and 7z
+  members. `"warn"` (default) logs and continues, `"raise"` stops at the first
+  failure and `"raise_after"` raises after yielding all successful documents.
+  All three modes raise if the archive itself is unreadable.
+- Inspect `ArchiveExtractionError.failures` for an ordered sequence of
+  `ArchiveMemberFailure` records with the member path, error type and message.
 - Choose [`read_many` batch error handling](README.md#batch-error-policy) with
   `errors="continue"` (default) or `errors="raise"`. Both log the file path
   and reason before invoking the result callback, at warning or error level
   respectively.
+- Browse an `ExtractedDocument` through `pages`, `slides`, `sheets` and
+  `sections`. Look up pages and slides by number with `get_page()` and
+  `get_slide()`, or sheets by exact name with `get_sheet()`.
+- Filter content with `iter_units(kind=...)` or follow the document structure
+  with `iter_sections()`, `iter_headings()` and `iter_links()`.
+- Access `document.images`, `document.tables` and `document.annotations` in
+  document order. Check for content with `is_empty`, `has_images`, `has_tables`,
+  `has_annotations` and `has_attachments`.
+- Export an `ExtractedDocument` directly with `to_dict()`, `to_json()` or
+  `to_markdown()`. Dictionary and JSON exports use the existing version 2
+  schema and omit binary data unless you pass `binary="base64"`.
+- Iterate over table rows with `Table.iter_rows()` or export them with
+  `to_csv()`, `to_markdown()` or `to_dicts()`. `Table.headers` generates unique
+  names for blank or duplicate headers. `to_dicts()` fills missing cells
+  with `None` and supports headerless tables with `has_header=False`.
 - Use [tables of contents](README.md#navigate-by-table-of-contents) as sequences
   of top-level entries with `len(toc)`, iteration, typed slices and reverse
-  traversal. Empty tables now evaluate to false.
+  traversal. Empty tables now evaluate to false. Use
+  `document.iter_toc_entries(recursive=True)` to visit nested entries across
+  all tables of contents in reading order.
 - Share [`ExtractionOptions`](README.md#sharing-extraction-options) across
   file, byte, folder and attachment reads. Both attachment iterators accept
   per-call settings for parsing raw payloads at every nesting level.
 - Read [Apple Keynote presentations](README.md#keynote-presentations) from
   zipped `.key` files (IWA and legacy APXL) or `application/vnd.apple.keynote`
-  input. Each slide exposes its text, images and presenter notes. Use
-  `extract_annotations=True` to include notes in slide text.
+  input. Read presentation metadata, slide text, presenter notes and images
+  from slides and their layouts. Use `extract_annotations=True` to include
+  notes in slide text.
 - [Group annotations and read their text](README.md#annotations-speaker-notes-and-comments)
   on units and documents with `annotations_by_kind()` and `annotation_text()`.
   Filter `iter_annotations()` by annotation kind or owning unit kind.
 - Extract [SVG labels and drawing metadata](README.md#svg-drawings) from
-  `.svg` files and `image/svg+xml` input.
+  `.svg` files and `image/svg+xml` input. Labels remain available with
+  `ignore_images=True`, including inside archives.
 - List built-in extensions and MIME types with
   [`sharepoint2text --list-formats`](doc/cli.md#supported-formats) or the
   Python functions `supported_extensions()` and `supported_mime_types()`.
 - Export Markdown with `--markdown` or stream [JSON Lines](doc/cli.md#json-lines)
   per document (`--jsonl`) or content unit (`--jsonl-unit`). Both JSON Lines
   modes support `--include-binary`.
-- Folder exports report each failed file on stderr and keep successful
-  results. Use [`--strict`](doc/cli.md#batch-errors) to exit with status 1
-  after processing if any selected file failed.
+- Folder exports report failed files and archive members on stderr and keep
+  successful results. Use [`--strict`](doc/cli.md#batch-errors) to exit with
+  status 1 after processing if any selected file or archive member failed.
 - Pass `filename` to [`read_bytes()`](README.md#read-from-bytes) to preserve
   source paths, including archive member paths. An explicit `extension`
   overrides the filename suffix. An unknown suffix falls back to `mime_type`.
@@ -65,11 +90,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report whether Excel sheets are hidden and read XLSB core metadata.
 
 ### Changed
+- `read_many()` now reports a partially extracted archive as one failed
+  `BatchFileResult` with an `ArchiveExtractionError` in `error`. The default
+  `errors="continue"` keeps successful documents and reports all member
+  failures together. `errors="raise"` stops at the first failed member.
 - Combine [`--include-binary` and `--no-images`](doc/cli.md#binary-payloads)
   to keep email attachment bytes while skipping image extraction in JSON output.
 - Catch [`InvalidConfigurationError`](README.md#handling-configuration-errors)
   for invalid reader, attachment traversal and serialization settings. It
   remains a `ValueError` subclass. Non-string `binary` modes now raise `TypeError`.
+- `read_file()`, `read_bytes()` and `read_many()` reject negative
+  [`max_file_size` values](README.md#file-size-limits) at call time with
+  `InvalidConfigurationError`. Use `0` to disable the input-size check.
 - Callers using the unreleased `slide.speaker_notes` property or
   `sharepoint2text.speaker_notes(unit)` helper should switch to
   `unit.annotation_text(kind="note", unit_kind="slide")`. The ordered annotation
@@ -101,6 +133,15 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identifiers. Recoverable parsing failures and fallbacks now emit warnings.
 
 ### Fixed
+- Wrap parser failures for corrupt Office, OpenDocument and EPUB packages in
+  `ExtractionError` subclasses, preserving the original exception in `__cause__`.
+  By default, `read_many()` continues with the next file. The CLI reports
+  the error without a traceback.
+- Read each independent 7z stream at its own offset so later members return
+  their own content even when earlier members are skipped.
+- Preserve introductory text and headings in DOCX and DOCM `full_text` with
+  `extract_annotations=True`. Comments follow the complete document body
+  and also appear at the end of the last unit.
 - Protect input files from accidental overwrites through CLI `--output`,
   including symbolic links and hard links. [Folder exports](doc/cli.md#file-and-folder-destinations)
   require a destination outside the input folder. Recursive exports also
@@ -139,6 +180,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   iterator and the CLI exits with status 1.
 
 ### Maintenance
+- Add `fonttools>=4.69.1` as a runtime dependency for PDF font handling
+  in `pypdf`.
 - Consolidate PDF footnote and table-of-contents handling in `pdf_extractor.py`.
 - Exclude `.agents/` and `.claude/` from package builds and correct the
   project version in `uv.lock` to match 3.0.0.
