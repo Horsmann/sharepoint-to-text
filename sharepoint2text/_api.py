@@ -6,6 +6,8 @@ in SharePoint repositories. Supports both modern Office Open XML formats and
 legacy binary formats, plus PDF documents.
 """
 
+import errno
+import glob
 import io
 import logging
 import os
@@ -15,7 +17,7 @@ from contextlib import contextmanager
 from dataclasses import dataclass
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
-from typing import Callable, Generator, Iterator, TypeVar
+from typing import BinaryIO, Callable, Generator, Iterator, TypeVar
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionError,
@@ -42,6 +44,9 @@ from sharepoint2text.parsing.router import (
 logger = logging.getLogger(__name__)
 
 _T = TypeVar("_T")
+
+# Fall back to a second path check at lazy open on platforms without O_NOFOLLOW.
+_NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
 
 # Default pypdf decompression limit (bytes). pypdf uses 75 MB internally.
 _PYPDF_DEFAULT_DECOMPRESSION_LIMIT = 75_000_000
@@ -256,7 +261,7 @@ def read_many(
 
     Traverses a folder (optionally recursively) and extracts content from files
     matching the specified suffixes, or all supported files if extract_all_supported
-    is True.
+    is True. Skip symbolic links, including a linked root folder, with a warning.
 
     Args:
         folder_path: Path to the folder to traverse.
@@ -309,6 +314,8 @@ def read_many(
     if on_file_result is not None and not callable(on_file_result):
         raise TypeError("on_file_result must be callable or None")
     folder = Path(folder_path)
+    if _skip_symbolic_link(folder):
+        return iter(())
     if not folder.exists():
         raise FileNotFoundError(f"Folder not found: {folder_path}")
     if not folder.is_dir():
@@ -416,17 +423,35 @@ def _iter_many(
     )
 
 
-def _iter_folder_files(folder: Path, *, recursive: bool) -> Iterator[Path]:
-    """Yield non-directory paths from a folder without eager enumeration."""
-    import glob as glob_module
+def _skip_symbolic_link(path: Path, *, warn: bool = True) -> bool:
+    """Check the input entry itself, including links with missing targets."""
+    if not path.is_symlink():
+        return False
+    if warn:
+        logger.warning("Skipping symbolic link %r", str(path))
+    return True
 
-    pattern = "**/*" if recursive else "*"
-    for relative_path in glob_module.iglob(
-        pattern, root_dir=folder, recursive=recursive
-    ):
-        file_path = folder / relative_path
-        if not file_path.is_dir():
-            yield file_path
+
+def _iter_folder_files(
+    folder: Path, *, recursive: bool, warn_links: bool = True
+) -> Iterator[Path]:
+    """List one directory at a time so links are skipped before descent."""
+    pending = [folder]
+    while pending:
+        directory = pending.pop()
+        if _skip_symbolic_link(directory, warn=warn_links):
+            continue
+        children: list[Path] = []
+        for name in glob.iglob("*", root_dir=directory):
+            path = directory / name
+            if _skip_symbolic_link(path, warn=warn_links):
+                continue
+            if path.is_dir():
+                if recursive:
+                    children.append(path)
+            else:
+                yield path
+        pending.extend(reversed(children))
 
 
 def _should_process_file(
@@ -549,7 +574,8 @@ def read_file(
     Read and extract content from a file.
 
     Automatically detects the file type based on extension and uses
-    the appropriate extractor.
+    the appropriate extractor. Skip symbolic links with a warning and return
+    an empty iterator, even when the link target is missing.
 
     Args:
         path: Path to the file to read.
@@ -595,6 +621,8 @@ def read_file(
     """
     _validate_zip_bomb_limits(zip_bomb_limits)
     source_path = Path(path)
+    if _skip_symbolic_link(source_path):
+        return iter(())
     _validate_file_size(source_path.stat().st_size, max_file_size)
     extractor = _get_extractor(
         str(source_path),
@@ -626,6 +654,24 @@ def _validate_file_size(file_size: int, max_file_size: int) -> None:
         )
 
 
+def _open_no_follow(path: str, flags: int) -> int:
+    """Refuse a final-component symlink atomically where the OS supports it."""
+    return os.open(path, flags | _NO_FOLLOW)
+
+
+def _open_input(path: Path) -> BinaryIO | None:
+    """Check again at lazy open in case the original input has been replaced."""
+    if not _NO_FOLLOW and _skip_symbolic_link(path):
+        return None
+    try:
+        return open(path, "rb", opener=_open_no_follow)
+    except OSError as exc:
+        if exc.errno != errno.ELOOP:
+            raise
+        logger.warning("Skipping symbolic link %r", str(path))
+        return None
+
+
 def _iter_file(
     path: Path,
     extractor: ExtractorFunction,
@@ -642,7 +688,10 @@ def _iter_file(
             "custom_zip_limits": zip_bomb_limits is not None,
         },
     )
-    with open(path, "rb") as file_like:
+    file_like = _open_input(path)
+    if file_like is None:
+        return
+    with file_like:
         try:
             records = extractor(file_like, str(path))
             if resolved_file_type == "pdf":

@@ -13,7 +13,7 @@ from pathlib import Path
 from typing import Iterator, Sequence, TextIO
 
 import sharepoint2text
-from sharepoint2text._api import _iter_folder_files
+from sharepoint2text._api import _iter_folder_files, _skip_symbolic_link
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     _ZIP_BOMB_CHECKS_DISABLED,
     DEFAULT_ZIP_BOMB_LIMITS,
@@ -208,7 +208,7 @@ def _add_input_source_arguments(group: argparse._ArgumentGroup) -> None:
         "--file",
         type=Path,
         metavar="FILE",
-        help="Extract one existing supported file.",
+        help="Extract one existing supported file. Symbolic links are skipped.",
     )
     input_group.add_argument(
         "-d",
@@ -217,7 +217,7 @@ def _add_input_source_arguments(group: argparse._ArgumentGroup) -> None:
         metavar="FOLDER",
         help=(
             "Extract supported files from a directory. Descends into "
-            "subdirectories by default."
+            "subdirectories by default and skips symbolic links."
         ),
     )
 
@@ -755,7 +755,10 @@ class _FolderOutputGuard:
                     if entry.name.startswith("."):
                         continue
                     if entry.is_symlink():
-                        target = Path(entry.path).resolve()
+                        # A cyclic link has no reachable output to protect.
+                        target = Path(os.path.realpath(entry.path))
+                        if target.is_symlink():
+                            continue
                         if target in targets or target == self.resolved_folder:
                             continue
                         if self.recursive or not entry.is_dir():
@@ -768,7 +771,9 @@ class _FolderOutputGuard:
     def _input_file_ids(self) -> set[tuple[int, int]]:
         """Index file identities once, only when replacing an existing output."""
         identities = set()
-        for path in _iter_folder_files(self.folder, recursive=self.recursive):
+        for path in _iter_folder_files(
+            self.folder, recursive=self.recursive, warn_links=False
+        ):
             try:
                 identities.add(_file_id(path))
             except FileNotFoundError:
@@ -1034,6 +1039,8 @@ def main(argv: Sequence[str] | None = None) -> int:
             },
         )
 
+        if _skip_symbolic_link(args.folder or args.file):
+            return 1
         report = _BatchReport()
         _run_extraction(args, max_file_size_bytes, report)
         return 1 if args.strict and report.failures else 0
