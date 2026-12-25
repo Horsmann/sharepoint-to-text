@@ -4,6 +4,7 @@ from unittest import TestCase
 from unittest.mock import patch
 
 from pypdf import PageObject, PdfReader, PdfWriter
+from pypdf.errors import LimitReachedError
 from pypdf.generic import (
     ContentStream,
     DecodedStreamObject,
@@ -15,20 +16,25 @@ from pypdf.generic import (
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
+from sharepoint2text.parsing.extractors.html_extractor import read_html
 from sharepoint2text.parsing.extractors.pdf.pdf_extractor import (
     extract_tables_of_contents,
     read_pdf,
 )
+from sharepoint2text.parsing.extractors.pdf.tables import table_extractor
 from sharepoint2text.parsing.models import (
     ContentUnit,
     ExtractedDocument,
+    Table,
     document_from_dict,
     document_to_dict,
+    render_markdown,
 )
 from sharepoint2text.tests.extractors.utils import (
     normalize_text,
     read_file_to_file_like,
 )
+from sharepoint2text.tests.test_pdf_table_backbone import _GRID, _TEXT, _cropped_page
 
 logger = logging.getLogger(__name__)
 
@@ -1845,3 +1851,143 @@ def test_pdf_borderless_table_after_blank_page() -> None:
     table = document.units[1].tables[0]
     tc.assertEqual([["Item", "Code"], ["Hat", "001"], ["Bag", "002"]], table.rows)
     tc.assertEqual([table], list(document.iter_tables()))
+
+
+def test_pdf_empty_edge_bands() -> None:
+    """Keep dense content with empty outer rows and reject sparse interiors."""
+    for bands in (
+        b"10 136 m 160 136 l 10 152 m 160 152 l 10 168 m 160 168 l S ",
+        b"10 72 m 160 72 l 10 56 m 160 56 l 10 40 m 160 40 l S ",
+    ):
+        with tc.subTest(bands=bands):
+            page = _cropped_page(_GRID + bands + _TEXT)
+            tc.assertEqual(
+                [Table(rows=[["Item", "Code"], ["Hat", "001"]])],
+                table_extractor.extract_page_tables(page),
+            )
+    sparse = _TEXT.replace(b"-70 -16", b"-70 -64")
+    tc.assertEqual(
+        [], table_extractor.extract_page_tables(_cropped_page(_GRID + bands + sparse))
+    )
+
+
+def test_pdf_caption_below() -> None:
+    """Prefer a heading above and only accept an adjacent label below."""
+    below = b"BT /F1 10 Tf 20 74 Td (Table 1: Stock) Tj ET "
+    above = b"BT /F1 10 Tf 20 134 Td (Table 2: Items) Tj ET "
+    for extra, expected in (
+        (below, "Table 1: Stock"),
+        (above + below, "Table 2: Items"),
+        (below.replace(b"Table 1: ", b""), None),
+        (below.replace(b"74", b"30"), None),
+        (b"BT /F1 10 Tf 20 81 Td (Notes) Tj ET " + below, None),
+    ):
+        with tc.subTest(extra=extra):
+            (table,) = table_extractor.extract_page_tables(
+                _cropped_page(_GRID + _TEXT + extra)
+            )
+            tc.assertEqual(expected, table.caption)
+
+
+def test_pdf_candidate_failure() -> None:
+    """Keep valid neighbors around an unreadable candidate and propagate limits."""
+    page = _cropped_page(_GRID + _TEXT)
+    first = Table(rows=[["First"]])
+    last = Table(rows=[["Last"]])
+    grids = [([10, 80, 160], [top - 32, top - 16, top]) for top in (168, 120, 72)]
+    with (
+        patch.object(table_extractor, "_rule_grids", return_value=grids),
+        patch.object(
+            table_extractor,
+            "_make_table",
+            side_effect=[first, ValueError("invalid candidate"), last],
+        ),
+    ):
+        tc.assertEqual([first, last], table_extractor.extract_page_tables(page))
+    with patch.object(
+        table_extractor, "_make_table", side_effect=LimitReachedError("limit")
+    ):
+        with tc.assertRaises(LimitReachedError):
+            table_extractor.extract_page_tables(page)
+
+
+def test_pdf_detection_pass_failure() -> None:
+    """Retain ruled tables if form detection or borderless detection fails."""
+    page = _cropped_page(_GRID + _TEXT)
+    for detector in ("_form_table", "_text_grids"):
+        with (
+            tc.subTest(detector=detector),
+            patch.object(
+                table_extractor, detector, side_effect=ValueError("invalid layout")
+            ),
+        ):
+            tc.assertEqual(
+                [Table(rows=[["Item", "Code"], ["Hat", "001"]])],
+                table_extractor.extract_page_tables(page),
+            )
+
+
+def test_html_table_caption() -> None:
+    """Preserve direct captions with inline formatting and ignore blank captions."""
+    html = (
+        b"<table><caption> Stock  <b>list</b> </caption><tr><td>Hat</td></tr></table>"
+        b"<table><caption> </caption><tr><td>Bag</td></tr></table>"
+    )
+    document = next(read_html(BytesIO(html)))
+    tc.assertEqual(
+        [Table(rows=[["Hat"]], caption="Stock list"), Table(rows=[["Bag"]])],
+        list(document.iter_tables()),
+    )
+
+
+def test_html_nested_tables() -> None:
+    """Keep nested tables separate while preserving the parent cell's trailing text."""
+    html = (
+        b"<table><thead><tr><th>Label</th></tr></thead><tbody><tr><td>Before "
+        b"<div><table><caption>Details</caption><tr><td>Inner</td></tr></table></div>"
+        b" After</td></tr></tbody></table>"
+    )
+    document = next(read_html(BytesIO(html)))
+    tc.assertEqual(
+        [
+            Table(rows=[["Label"], ["Before After"]]),
+            Table(rows=[["Inner"]], caption="Details"),
+        ],
+        list(document.iter_tables()),
+    )
+    tc.assertEqual("Label\nBefore After\n\nInner", document.units[0].text)
+
+
+def _markdown(table: Table) -> str:
+    """Render a single table without surrounding document text."""
+    return render_markdown(
+        ExtractedDocument(
+            format="html",
+            units=[ContentUnit(number=1, kind="document", text="", tables=[table])],
+        )
+    )
+
+
+def test_markdown_table_cells() -> None:
+    """Escape pipes and line breaks before padding without mutating cells."""
+    table = Table(rows=[["A|B"], ["a\r\nb"], ["c\rd"], ["e\nf"]])
+    tc.assertEqual(
+        "## Tables\n\n| A\\|B   |\n|--------|\n| a<br>b |\n| c<br>d |\n| e<br>f |",
+        _markdown(table),
+    )
+    tc.assertEqual([["A|B"], ["a\r\nb"], ["c\rd"], ["e\nf"]], table.rows)
+
+
+def test_markdown_table_labels() -> None:
+    """Render captions as headings and distinct names as subtitles."""
+    for name, caption, expected in (
+        ("Q1", "Stock", "### Stock\n\n*Q1*"),
+        ("Q1", None, "### Q1"),
+        (None, "Stock", "### Stock"),
+        ("Stock", "Stock", "### Stock"),
+    ):
+        with tc.subTest(name=name, caption=caption):
+            tc.assertEqual(
+                f"## Tables\n\n{expected}\n\n| Hat |\n|-----|",
+                _markdown(Table(rows=[["Hat"]], name=name, caption=caption)),
+            )
