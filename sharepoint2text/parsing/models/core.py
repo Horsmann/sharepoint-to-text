@@ -3,10 +3,10 @@
 from __future__ import annotations
 
 from abc import ABC, abstractmethod
-from collections.abc import Iterable
+from collections.abc import Iterable, Sequence
 from dataclasses import dataclass, field
 from math import isfinite
-from typing import Iterator, Literal
+from typing import Iterator, Literal, overload
 
 from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.extractors.util.zip_bomb import ZipBombLimits
@@ -343,8 +343,11 @@ class TocEntry:
 
 
 @dataclass(slots=True)
-class TableOfContents:
-    """Group the entries of one table of contents.
+class TableOfContents(Sequence[TocEntry]):
+    """Expose the top-level entries of one table of contents as a sequence.
+
+    Follow each entry's ``sections`` to visit its children. Changes to ``entries``
+    are reflected in the sequence.
 
     Attributes:
         name: Displayed title, or an empty string when unavailable.
@@ -354,17 +357,39 @@ class TableOfContents:
     name: str = ""
     entries: list[TocEntry] = field(default_factory=list)
 
-    def __getitem__(self, index: int) -> TocEntry:
-        """Return a top-level entry by position.
+    def __len__(self) -> int:
+        """Return the number of top-level entries."""
+        return len(self.entries)
+
+    def __iter__(self) -> Iterator[TocEntry]:
+        """Iterate over top-level entries in reading order."""
+        return iter(self.entries)
+
+    @overload
+    def __getitem__(self, index: int) -> TocEntry: ...
+
+    @overload
+    def __getitem__(self, index: slice) -> list[TocEntry]: ...
+
+    def __getitem__(self, index: int | slice) -> TocEntry | list[TocEntry]:
+        """Return a top-level entry or a slice of the table.
 
         Args:
-            index: Zero-based position in the table.
+            index: Zero-based position, negative position from the end, or slice.
 
         Returns:
-            The selected entry.
+            The selected entry or a new list referencing the selected entries.
 
         Raises:
-            IndexError: If the position is outside the table.
+            IndexError: If an integer position is outside the table.
+            ValueError: If the slice step is zero.
+
+        Example:
+            >>> toc = TableOfContents(entries=[TocEntry("Overview"), TocEntry("Index")])
+            >>> toc[-1].name
+            'Index'
+            >>> [chapter.name for chapter in toc[:1]]
+            ['Overview']
         """
         return self.entries[index]
 

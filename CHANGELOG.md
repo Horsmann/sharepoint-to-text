@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Use [tables of contents](README.md#navigate-by-table-of-contents) as sequences
+  of top-level entries with `len(toc)`, iteration, typed slices and reverse
+  traversal. Empty tables now evaluate to false.
 - Share [`ExtractionOptions`](README.md#sharing-extraction-options) across
   file, byte, folder and attachment reads. Both attachment iterators accept
   per-call settings for parsing raw payloads at every nesting level.
