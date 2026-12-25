@@ -128,6 +128,47 @@ def test_osx_keynote__2() -> None:
     )
 
 
+def test_osx_keynote__3() -> None:
+    """Verify the White theme metadata and the sample's single title slide."""
+    (deck,) = sp.read_file("sharepoint2text/tests/resources/osx_formats/sample.key")
+    tc.assertEqual(1, len(deck.units))
+    tc.assertDictEqual(
+        {
+            "title": None,
+            "author": None,
+            "subject": None,
+            "keywords": [],
+            "language": "de",
+            "created": None,
+            "modified": None,
+            "properties": {
+                "key.locale": "de_DE",
+                "key.theme_identifier": "White",
+                "key.slide_width": 1920.0,
+                "key.slide_height": 1080.0,
+                "key.document_identifier": "9DBE3374-F86F-497F-A259-20B39088BB20",
+                "key.document_uuid": "9DBE3374-F86F-497F-A259-20B39088BB20",
+                "key.version_uuid": "1E1BCE9F-F4A5-4366-B975-4C2AC98A1717",
+                "key.private_uuid": "EDAAF98A-15FA-4447-8483-12DA90B6A06B",
+                "key.stable_document_uuid": "9DBE3374-F86F-497F-A259-20B39088BB20",
+                "key.share_uuid": "9DBE3374-F86F-497F-A259-20B39088BB20",
+                "key.revision": "0::1E1BCE9F-F4A5-4366-B975-4C2AC98A1717",
+                "key.file_format_version": "14.1.1",
+                "key.is_multi_page": False,
+                "key.build_version_history": [
+                    "Template: White (13.2)",
+                    "M14.1-7040.0.73-4",
+                ],
+            },
+        },
+        asdict(deck.metadata),
+    )
+    tc.assertEqual(
+        sp.ContentUnit(number=1, kind="slide", title="Title", text="Title"),
+        deck.units[0],
+    )
+
+
 def test_keynote_metadata_without_images() -> None:
     """Preserve Captum metadata when skipping images and serializing the result."""
     (with_images,) = sp.read_file(_CAPTUM)
