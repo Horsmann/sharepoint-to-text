@@ -9,6 +9,7 @@ from sharepoint2text.parsing.extractors.ms_modern.docx_extractor import read_doc
 from sharepoint2text.parsing.extractors.ms_modern.pptx_extractor import read_pptx
 from sharepoint2text.parsing.extractors.ms_modern.xlsx_extractor import read_xlsx
 from sharepoint2text.parsing.models import (
+    Annotation,
     ExtractedDocument,
     ImageAsset,
     render_markdown,
@@ -537,6 +538,27 @@ def test_read_pptx_5_full() -> None:
     tc.assertEqual(0, len(pptx.units[13].images))
     # 14
     tc.assertEqual(0, len(pptx.units[14].images))
+
+
+def test_read_pptx_slide_5_speaker_notes() -> None:
+    """Extract the complete speaker note from slide 5 without its slide number."""
+    path = (
+        "sharepoint2text/tests/resources/modern_ms/powerpoint/"
+        "Digital Transformation Video.pptx"
+    )
+    expected_note = (
+        "Education example\n\n"
+        "New World: Product is interactive online content, customer is end user.  "
+        "Result is a personal learning plan. Engagement and retention\n\n"
+        "New Needs: Personalization, customer tracking, new channels direct to "
+        "consumer by passing existing institutions"
+    )
+
+    (pptx,) = read_pptx(read_file_to_file_like(path=path), ignore_images=True)
+    slide = pptx.units[4]
+
+    tc.assertEqual(5, slide.number)
+    tc.assertEqual([Annotation(kind="note", text=expected_note)], slide.annotations)
 
 
 def test_read_pptx__image_flag() -> None:
