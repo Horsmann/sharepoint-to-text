@@ -1,6 +1,10 @@
 """Follow Keynote's object graph from the show to slide content."""
 
+import math
+import struct
 from collections.abc import Iterable, Iterator
+
+from sharepoint2text.parsing.models import DocumentMetadata
 
 from ._iwa import _Fields, _records
 from ._slide import _Slide
@@ -12,6 +16,12 @@ _STORAGE, _SHAPE, _IMAGE, _GROUP, _PACKAGE_METADATA = 2001, 2011, 3005, 3008, 11
 _ROOT_ID = 1
 _DOCUMENT_SHOW, _SHOW_TREE, _TREE_NODES = 2, 3, 2
 _NODE_CHILDREN, _NODE_SLIDES = 1, 2
+# KN.DocumentArchive embeds TSA.DocumentArchive, which embeds TSK.DocumentArchive.
+_DOCUMENT_SUPER, _TSA_SUPER = 3, 1
+_CREATION_LANGUAGE, _LOCALE = 3, 4
+_SHOW_THEME, _SHOW_SIZE = 2, 4
+_THEME, _THEME_SUPER, _THEME_IDENTIFIER = 10, 1, 3
+_SIZE_FIELDS = {1: "key.slide_width", 2: "key.slide_height"}
 # Field numbers are local to the corresponding protobuf message.
 _METADATA_ASSETS, _ASSET_ID, _ASSET_PATH = 4, 1, 4
 _GROUP_CHILDREN, _PLACEHOLDER_SHAPE = 2, 1
@@ -42,7 +52,7 @@ class _Presentation:
         """Map data IDs to stored paths, ignoring pre-import names in field 3."""
         for entry in metadata.blocks.get(_METADATA_ASSETS, ()):
             asset = _Fields(entry)
-            name = asset.blocks.get(_ASSET_PATH, [b""])[0].decode("utf-8")
+            name = asset._first(_ASSET_PATH).decode("utf-8")
             if name:
                 self.assets[asset.numbers[_ASSET_ID]] = "Data/" + name
 
@@ -55,10 +65,33 @@ class _Presentation:
             )
         return _Fields(body)
 
-    def _slides(self) -> Iterator[_Fields]:
+    def _metadata(self, document: _Fields, show: _Fields) -> DocumentMetadata:
+        """Read creation language, formatting locale, theme and canvas size."""
+        app = _Fields(document._first(_DOCUMENT_SUPER))
+        settings = _Fields(app._first(_TSA_SUPER))
+        language = app._first(_CREATION_LANGUAGE).decode("utf-8")
+        metadata = DocumentMetadata(language=language or None)
+        if locale := settings._first(_LOCALE).decode("utf-8"):
+            metadata.properties["key.locale"] = locale
+
+        for theme_id in show._references(_SHOW_THEME):
+            if theme_id in self.objects:
+                theme = self._get(theme_id, _THEME)
+                style = _Fields(theme._first(_THEME_SUPER))
+                if name := style._first(_THEME_IDENTIFIER).decode("utf-8"):
+                    metadata.properties["key.theme_identifier"] = name
+                    break
+
+        size = _Fields(show._first(_SHOW_SIZE))
+        for field, key in _SIZE_FIELDS.items():
+            if field in size.fixed32:
+                dimension = struct.unpack("<f", size.fixed32[field])[0]
+                if math.isfinite(dimension) and dimension > 0:
+                    metadata.properties[key] = dimension
+        return metadata
+
+    def _slides(self, show: _Fields) -> Iterator[_Fields]:
         """Traverse the show's inline slide tree in presentation order."""
-        document = self._get(_ROOT_ID, _DOCUMENT)
-        show = self._get(document._references(_DOCUMENT_SHOW)[0], _SHOW)
         tree = _Fields(show.blocks[_SHOW_TREE][0])
         pending = tree._references(_TREE_NODES)[::-1]
         seen: set[int] = set()
@@ -160,10 +193,15 @@ class _Presentation:
         return result
 
 
-def _iwa_slides(
+def _iwa_presentation(
     indexes: Iterable[bytes], include_hidden: bool, with_images: bool
-) -> Iterator[_Slide]:
-    """Read slides from modern Keynote index members."""
+) -> tuple[DocumentMetadata, Iterator[_Slide]]:
+    """Read settings and slides from the same modern Keynote object graph."""
     deck = _Presentation(indexes)
-    for slide in deck._slides():
-        yield deck._content(slide, include_hidden, with_images)
+    document = deck._get(_ROOT_ID, _DOCUMENT)
+    show = deck._get(document._references(_DOCUMENT_SHOW)[0], _SHOW)
+    slides = (
+        deck._content(slide, include_hidden, with_images)
+        for slide in deck._slides(show)
+    )
+    return deck._metadata(document, show), slides

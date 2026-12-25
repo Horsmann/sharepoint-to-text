@@ -645,6 +645,13 @@ unit behavior.
 
 ### Keynote presentations
 
+For modern presentations, `metadata.language` records Keynote's creation
+language, which can differ from the language of the slides. Look in
+`metadata.properties` for the locale, theme, slide dimensions, document
+identifiers, revision and build history under `key.*` names. Legacy APXL
+files can also supply a title, author, subject and keywords. The extractor
+leaves missing fields empty and keeps metadata when images are skipped.
+
 Each slide contains visible text in stored object order, including grouped
 shapes. Speaker notes are available in `unit.annotations`. Set
 `extract_annotations=True` to append them to the text. Images inherited

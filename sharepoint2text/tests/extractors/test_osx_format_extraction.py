@@ -2,6 +2,8 @@
 
 import gzip
 import io
+import plistlib
+from dataclasses import asdict
 from unittest import TestCase
 from zipfile import ZipFile
 
@@ -52,11 +54,50 @@ def test_osx_keynote__1() -> None:
 
 
 def test_osx_keynote__2() -> None:
-    """Verify the slide count and text of all four Microservices Workshop slides."""
+    """Verify the Microservices Workshop metadata and all four slides."""
     (deck,) = sp.read_file(
         "sharepoint2text/tests/resources/osx_formats/Microservices Workshop.key"
     )
     tc.assertEqual(4, len(deck.units))
+    tc.assertDictEqual(
+        {
+            "title": None,
+            "author": None,
+            "subject": None,
+            "keywords": [],
+            "language": "de",
+            "created": None,
+            "modified": None,
+            "properties": {
+                "key.locale": "de_DE",
+                "key.theme_identifier": "Default",
+                "key.slide_width": 720.0,
+                "key.slide_height": 405.0,
+                "key.document_identifier": "BA3A1226-F8F6-47EF-A48F-7161E8A2FD04",
+                "key.document_uuid": "BA3A1226-F8F6-47EF-A48F-7161E8A2FD04",
+                "key.version_uuid": "664AE043-2346-4589-9C00-7E5458388EAA",
+                "key.private_uuid": "26492BDF-447A-432E-B84B-47FBE6C45661",
+                "key.stable_document_uuid": "458BEB3A-A3FC-44A1-9087-A88B6964465E",
+                "key.share_uuid": "BA3A1226-F8F6-47EF-A48F-7161E8A2FD04",
+                "key.revision": "0::664AE043-2346-4589-9C00-7E5458388EAA",
+                "key.file_format_version": "14.1.1",
+                "key.is_multi_page": True,
+                "key.build_version_history": [
+                    "pptx",
+                    "M6.2-1861-1",
+                    "M6.2.2-1878-1",
+                    "M6.5.3-2151-2",
+                    "M6.6-2550-2",
+                    "M6.6.1-2560-1",
+                    "M6.6.2-2571-1",
+                    "M14.1-7040.0.73-4",
+                ],
+            },
+        },
+        asdict(deck.metadata),
+    )
+
+    # Unit 1
     tc.assertEqual(
         "Microservices Workshop: Why, what, and how to get there "
         "Adrian Cockcroft @adrianco Technology Fellow - Battery Ventures "
@@ -64,6 +105,8 @@ def test_osx_keynote__2() -> None:
         normalize_text(deck.units[0].text),
     )
     tc.assertEqual("Setting the Scene", deck.units[1].text)
+
+    # Unit 2
     tc.assertEqual(
         "Why am I here? @adrianco’s job at the intersection of cloud and "
         "Enterprise IT, looking for disruption and opportunities. "
@@ -71,6 +114,9 @@ def test_osx_keynote__2() -> None:
         "Disruptions in 2016 coming from server-less computing and teraservices.",
         normalize_text(deck.units[2].text),
     )
+    tc.assertEqual(4, len(deck.units[2].images))
+
+    # Unit 3
     tc.assertEqual(
         "Typical reactions to my Netflix talks… "
         "“You guys are crazy! Can’t believe it” – 2009 "
@@ -79,6 +125,19 @@ def test_osx_keynote__2() -> None:
         "“We’d like to do that but can’t” – 2012 "
         "“We’re on our way using Netflix OSS code” – 2013",
         normalize_text(deck.units[3].text),
+    )
+
+
+def test_keynote_metadata_without_images() -> None:
+    """Preserve Captum metadata when skipping images and serializing the result."""
+    (with_images,) = sp.read_file(_CAPTUM)
+    (deck,) = sp.read_file(_CAPTUM, ignore_images=True)
+    tc.assertEqual(with_images.metadata, deck.metadata)
+    tc.assertEqual("PTDC", deck.metadata.properties["key.theme_identifier"])
+    tc.assertEqual(960.0, deck.metadata.properties["key.slide_width"])
+    tc.assertEqual(540.0, deck.metadata.properties["key.slide_height"])
+    tc.assertEqual(
+        deck.metadata, sp.document_from_json(sp.document_to_json(deck)).metadata
     )
 
 
@@ -179,6 +238,53 @@ def test_keynote_legacy_indexes() -> None:
             tc.assertEqual(b"photo", first.images[0].data)
             tc.assertEqual(b"back", first.images[1].data)
             tc.assertEqual(sp.ContentUnit(number=2, kind="slide"), second)
+
+
+def test_keynote_legacy_metadata() -> None:
+    """Read authored APXL properties separately from slide text."""
+    index = _LEGACY.replace(
+        b"<key:slide-list>",
+        b"""
+        <sf:metadata>
+            <sf:title><sf:string sfa:string="The deck"/></sf:title>
+            <sf:authors><sf:string sfa:string="Presenter"/></sf:authors>
+            <sf:subject>Project</sf:subject>
+            <sf:keywords><sf:string sfa:string="one, two; three"/></sf:keywords>
+        </sf:metadata>
+        <key:slide-list>""",
+    )
+    data = _package(**{"index.apxl.gz": gzip.compress(index)})
+    (deck,) = sp.read_bytes(data, extension="key", ignore_images=True)
+    tc.assertEqual(
+        sp.DocumentMetadata(
+            title="The deck",
+            author="Presenter",
+            subject="Project",
+            keywords=["one", "two", "three"],
+        ),
+        deck.metadata,
+    )
+
+
+def test_keynote_optional_metadata() -> None:
+    """Keep slides readable with absent, malformed or mistyped optional metadata."""
+    for entries in (
+        {},
+        {
+            "Metadata/Properties.plist": b"invalid",
+            "Metadata/BuildVersionHistory.plist": b"<plist><array>",
+            "Metadata/DocumentIdentifier": b"\xff",
+        },
+        {
+            "Metadata/Properties.plist": plistlib.dumps({"revision": b"binary"}),
+            "Metadata/BuildVersionHistory.plist": plistlib.dumps({"unexpected": 1}),
+        },
+    ):
+        with tc.subTest(entries=entries):
+            data = _package(**{"index.apxl": _LEGACY, **entries})
+            (deck,) = sp.read_bytes(data, extension="key", ignore_images=True)
+            tc.assertEqual(sp.DocumentMetadata(), deck.metadata)
+            tc.assertEqual("Visible\nABC\tD\nE\nF", deck.full_text)
 
 
 def test_keynote_invalid_package() -> None:

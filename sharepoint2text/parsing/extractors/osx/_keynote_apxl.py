@@ -5,6 +5,7 @@ import io
 from collections.abc import Iterator
 
 from sharepoint2text.parsing import _defused_xml as ET
+from sharepoint2text.parsing.models import DocumentMetadata
 
 from ._slide import _Slide
 
@@ -94,10 +95,33 @@ def _content(slide: ET.Element, include_hidden: bool) -> _Slide:
     return result
 
 
-def _apxl_slides(
+def _metadata(root: ET.Element) -> DocumentMetadata:
+    """Read descriptive fields from the presentation's metadata element."""
+    element = root.find(_SF + "metadata")
+    if element is None:
+        return DocumentMetadata()
+    values: dict[str, str] = {}
+    for node in element:
+        # Older documents store the value in an sf:string child.
+        value = node.find(_SF + "string")
+        if value is None:
+            value = node
+        text = value.get(_SFA + "string", value.text or "").strip()
+        if text:
+            values[node.tag] = text
+    keywords = values.get(_SF + "keywords", "").replace(";", ",")
+    return DocumentMetadata(
+        title=values.get(_SF + "title"),
+        author=values.get(_SF + "authors"),
+        subject=values.get(_SF + "subject"),
+        keywords=[item.strip() for item in keywords.split(",") if item.strip()],
+    )
+
+
+def _apxl_presentation(
     data: bytes, include_hidden: bool, with_images: bool
-) -> Iterator[_Slide]:
-    """Read slides and resolve master images only when requested."""
+) -> tuple[DocumentMetadata, Iterator[_Slide]]:
+    """Parse the XML index once for both metadata and slide content."""
     root: ET.Element
     if data.startswith(b"\x1f\x8b"):
         with gzip.GzipFile(fileobj=io.BytesIO(data)) as stream:
@@ -107,7 +131,13 @@ def _apxl_slides(
     slide_list = root.find(_KEY + "slide-list")
     if slide_list is None:
         raise ValueError("Missing slide list in Keynote XML index")
+    return _metadata(root), _apxl_slides(root, slide_list, include_hidden, with_images)
 
+
+def _apxl_slides(
+    root: ET.Element, slide_list: ET.Element, include_hidden: bool, with_images: bool
+) -> Iterator[_Slide]:
+    """Read slides and resolve master images only when requested."""
     if with_images:
         objects = {node.attrib[_ID]: node for node in root.iter() if _ID in node.attrib}
     for slide in slide_list.iter(_KEY + "slide"):

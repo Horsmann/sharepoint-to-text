@@ -14,7 +14,8 @@ _REFERENCE_ID = 1
 # Protobuf wire types and byte widths for non-delimited values.
 _VARINT = 0
 _LENGTH_DELIMITED = 2
-_FIXED_WIDTH = {1: 8, 5: 4}
+_FIXED64, _FIXED32 = 1, 5
+_FIXED_WIDTH = {_FIXED64: 8, _FIXED32: 4}
 _VARINT_BITS = 7
 _MAX_BITS = 64
 # The low two bits of a Snappy tag select a literal or a copy encoding.
@@ -105,6 +106,7 @@ class _Fields:
         """Separate byte fields and integer fields by their field numbers."""
         self.blocks: dict[int, list[bytes]] = {}
         self.numbers: dict[int, int] = {}
+        self.fixed32: dict[int, bytes] = {}
         source = _Reader(data)
         while source:
             number, wire = divmod(source._varint(), 8)
@@ -117,9 +119,15 @@ class _Fields:
                     source._take(source._varint())
                 )
             elif wire in _FIXED_WIDTH:
-                source._take(_FIXED_WIDTH[wire])
+                value = source._take(_FIXED_WIDTH[wire])
+                if wire == _FIXED32:
+                    self.fixed32[number] = value
             else:
                 raise ValueError(f"Unsupported protobuf wire type {wire}")
+
+    def _first(self, field: int) -> bytes:
+        """Return the first optional length-delimited value or empty bytes."""
+        return self.blocks.get(field, [b""])[0]
 
     def _references(self, field: int) -> list[int]:
         """Resolve the object IDs in repeated TSP.Reference messages."""

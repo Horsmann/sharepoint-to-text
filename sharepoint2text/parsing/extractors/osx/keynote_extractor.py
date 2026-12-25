@@ -1,4 +1,4 @@
-"""Extract slide text, speaker notes and images from zipped Keynote files.
+"""Extract metadata, slide text, speaker notes and images from zipped Keynote files.
 
 Read modern IWA indexes or legacy APXL. Preserve the stored object order,
 including grouped shapes. Tables and charts are not rendered.
@@ -7,7 +7,7 @@ including grouped shapes. Tables and charts are not rendered.
 import io
 import mimetypes
 import zlib
-from collections.abc import Callable, Generator, Iterable, Iterator
+from collections.abc import Generator, Iterator
 from pathlib import PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
@@ -21,12 +21,14 @@ from sharepoint2text.parsing.extractors.util.zip_bomb import open_zipfile
 from sharepoint2text.parsing.models import (
     Annotation,
     ContentUnit,
+    DocumentMetadata,
     ExtractedDocument,
     ImageAsset,
 )
 
-from ._keynote_apxl import _apxl_slides
-from ._keynote_iwa import _iwa_slides
+from ._keynote_apxl import _apxl_presentation
+from ._keynote_iwa import _iwa_presentation
+from ._keynote_properties import _package_properties
 from ._slide import _Slide
 
 _KEYNOTE_MIME = "application/vnd.apple.keynote"
@@ -36,23 +38,22 @@ _IMAGE_INDEXES = ("Index/Metadata.iwa", "Index/MasterSlide", "Index/TemplateSlid
 _ZIP_ENCRYPTED = 1
 
 
-def _read_slides(
-    names: Iterable[str],
-    read: Callable[[str], bytes],
-    *,
-    with_images: bool,
-    include_hidden: bool = False,
-) -> Iterator[_Slide]:
+def _read_presentation(
+    package: ZipFile, *, with_images: bool
+) -> tuple[DocumentMetadata, Iterator[_Slide]]:
     """Select the index format and skip media catalogs for text-only reads."""
-    members = tuple(names)
+    if any(entry.flag_bits & _ZIP_ENCRYPTED for entry in package.infolist()):
+        raise ExtractionFileEncryptedError("Keynote file is encrypted")
+    members = package.namelist()
     for name in _APXL_INDEXES:
         if name in members:
-            yield from _apxl_slides(read(name), include_hidden, with_images)
-            return
+            return _apxl_presentation(
+                package.read(name), include_hidden=False, with_images=with_images
+            )
     if _DOCUMENT_INDEX not in members:
         raise ValueError("Missing Keynote document index")
     indexes = (
-        read(name)
+        package.read(name)
         for name in members
         if name.endswith(".iwa")
         and (
@@ -61,7 +62,7 @@ def _read_slides(
             or (with_images and name.startswith(_IMAGE_INDEXES))
         )
     )
-    yield from _iwa_slides(indexes, include_hidden, with_images)
+    return _iwa_presentation(indexes, include_hidden=False, with_images=with_images)
 
 
 def _image(
@@ -83,14 +84,9 @@ def _image(
 
 
 def _units(
-    package: ZipFile, ignore_images: bool, extract_annotations: bool
+    package: ZipFile, slides: Iterator[_Slide], extract_annotations: bool
 ) -> list[ContentUnit]:
     """Build ordered slide units with presentation-wide image numbers."""
-    if any(entry.flag_bits & _ZIP_ENCRYPTED for entry in package.infolist()):
-        raise ExtractionFileEncryptedError("Keynote file is encrypted")
-    slides = _read_slides(
-        package.namelist(), package.read, with_images=not ignore_images
-    )
     cache: dict[str, bytes] = {}
     image_number = 0
     units = []
@@ -127,7 +123,7 @@ def read_keynote(
         extract_annotations: Append presenter notes to slide text.
 
     Yields:
-        The presentation with speaker notes stored as slide annotations.
+        The presentation with document metadata and speaker notes as annotations.
 
     Raises:
         ExtractionFailedError: If the package or its indexes are malformed.
@@ -139,7 +135,11 @@ def read_keynote(
     """
     try:
         with open_zipfile(file_like, source="Keynote") as package:
-            units = _units(package, ignore_images, extract_annotations)
+            metadata, slides = _read_presentation(
+                package, with_images=not ignore_images
+            )
+            metadata.properties.update(_package_properties(package))
+            units = _units(package, slides, extract_annotations)
     except (
         BadZipFile,
         EOFError,
@@ -157,5 +157,6 @@ def read_keynote(
     yield ExtractedDocument(
         format="key",
         source=source_metadata(path, media_type=_KEYNOTE_MIME),
+        metadata=metadata,
         units=units,
     )
