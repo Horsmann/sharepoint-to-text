@@ -8,6 +8,10 @@ during document extraction.
 from typing import Optional
 
 
+class InvalidConfigurationError(ValueError):
+    """Report invalid API option values or incompatible combinations of options."""
+
+
 class ExtractionError(Exception):
     """Base exception for sharepoint2text errors."""
 

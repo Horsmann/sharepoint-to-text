@@ -2,7 +2,6 @@
 
 from sharepoint2text._api import (
     BatchFileResult,
-    InvalidConfigurationError,
     __version__,
     is_supported_file,
     read_bytes,
@@ -18,6 +17,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionLegacyMicrosoftParsingError,
     ExtractionPathTraversalError,
     ExtractionZipBombError,
+    InvalidConfigurationError,
 )
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     ZipBombLimits,

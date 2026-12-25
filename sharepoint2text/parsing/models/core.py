@@ -8,6 +8,7 @@ from dataclasses import dataclass, field
 from math import isfinite
 from typing import Iterator, Literal
 
+from sharepoint2text.parsing.exceptions import InvalidConfigurationError
 from sharepoint2text.parsing.extractors.util.zip_bomb import ZipBombLimits
 from sharepoint2text.parsing.options import (
     _UNSET,
@@ -484,7 +485,7 @@ class ExtractedDocument(_AnnotationAccess):
             Original attachment records, including unsupported or missing payloads.
 
         Raises:
-            ValueError: If max_depth or max_file_size is negative.
+            InvalidConfigurationError: If max_depth or max_file_size is negative.
             TypeError: If options or zip_bomb_limits has an invalid type.
             ExtractionError: If a supported payload cannot be extracted.
 
@@ -538,7 +539,7 @@ class ExtractedDocument(_AnnotationAccess):
             Missing data and unsupported types are skipped.
 
         Raises:
-            ValueError: If max_depth or max_file_size is negative.
+            InvalidConfigurationError: If max_depth or max_file_size is negative.
             TypeError: If options or zip_bomb_limits has an invalid type.
             ExtractionError: If a supported payload cannot be extracted.
 
@@ -600,7 +601,7 @@ def _walk_attachments(
 ) -> Iterator[Attachment | ExtractedDocument]:
     """Walk only the active ancestry, allowing a shared child in separate branches."""
     if depth < 0:
-        raise ValueError("max_depth must be non-negative")
+        raise InvalidConfigurationError("max_depth must be non-negative")
     if depth == 0:
         return
     ancestors = ancestors | {id(document)}

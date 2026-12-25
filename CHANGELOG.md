@@ -58,6 +58,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report whether Excel sheets are hidden and read XLSB core metadata.
 
 ### Changed
+- Catch [`InvalidConfigurationError`](README.md#handling-configuration-errors)
+  for invalid reader, attachment traversal and serialization settings. It
+  remains a `ValueError` subclass. Non-string `binary` modes now raise `TypeError`.
 - Callers using the unreleased `slide.speaker_notes` property or
   `sharepoint2text.speaker_notes(unit)` helper should switch to
   `unit.annotation_text(kind="note", unit_kind="slide")`. The ordered annotation

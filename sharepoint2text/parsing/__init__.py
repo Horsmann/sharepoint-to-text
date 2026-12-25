@@ -9,6 +9,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionLegacyMicrosoftParsingError,
     ExtractionPathTraversalError,
     ExtractionZipBombError,
+    InvalidConfigurationError,
 )
 from sharepoint2text.parsing.router import is_supported_file
 
@@ -21,5 +22,6 @@ __all__ = [
     "ExtractionLegacyMicrosoftParsingError",
     "ExtractionPathTraversalError",
     "ExtractionZipBombError",
+    "InvalidConfigurationError",
     "is_supported_file",
 ]

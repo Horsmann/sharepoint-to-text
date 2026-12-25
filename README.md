@@ -568,6 +568,25 @@ To restrict the folder example to selected formats, replace
 The batch callback covers top-level files. Errors raised while iterating
 attachments propagate directly to the caller.
 
+### Handling configuration errors
+
+Catch `sharepoint2text.InvalidConfigurationError` for invalid option values
+or combinations. It subclasses `ValueError`, so existing `except ValueError`
+handlers still catch it. For example, folder reads require exactly one of
+a non-empty `suffixes` list or `extract_all_supported=True`.
+
+| Exception | Example |
+|---|---|
+| `InvalidConfigurationError` | Negative size or depth limit, missing format hint, or unsupported `binary` mode |
+| `TypeError` | Passing a dictionary as `options` or a non-string `binary` mode |
+| `ExtractionFileFormatNotSupportedError` | Supplying an extension with no supported extractor or fallback |
+| `ExtractionFileTooLargeError` | Reading a file larger than a valid positive `max_file_size` |
+| `ValueError` | Decoding malformed JSON or a payload that exceeds `max_binary_bytes` |
+
+Readers validate settings when called. Attachment iterators validate settings
+when iteration starts. Catch `InvalidConfigurationError` before a broader
+`ValueError` handler if you want to report configuration and data errors separately.
+
 ### File-size limits
 
 `read_file`, `read_bytes`, and `read_many` default to a 100 MiB input-size
