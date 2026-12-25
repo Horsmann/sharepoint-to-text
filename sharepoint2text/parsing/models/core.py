@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+from abc import ABC, abstractmethod
+from collections.abc import Iterable
 from dataclasses import dataclass, field
 from math import isfinite
 from typing import Iterator, Literal
@@ -166,8 +168,90 @@ class Annotation:
     properties: dict[str, JsonValue] = field(default_factory=dict)
 
 
+class _AnnotationAccess(ABC):
+    """Provide the same annotation queries for a single unit and a document."""
+
+    __slots__ = ()
+
+    @abstractmethod
+    def _annotation_units(self) -> Iterable[ContentUnit]:
+        """Return the units whose annotations belong to this query."""
+
+    def iter_annotations(
+        self, *, kind: str | None = None, unit_kind: UnitKind | None = None
+    ) -> Iterator[Annotation]:
+        """Yield matching annotations in unit order and then in stored record order.
+
+        Args:
+            kind: Exact annotation kind to select, or None for all kinds.
+            unit_kind: Restrict the owning units to this kind, or None for all.
+
+        Yields:
+            Original records, including those with empty text.
+
+        Example:
+            >>> unit = ContentUnit(number=1, kind="sheet")
+            >>> unit.annotations.append(Annotation("comment", "Check", target="A2"))
+            >>> [item.target for item in unit.iter_annotations(kind="comment")]
+            ['A2']
+        """
+        for unit in self._annotation_units():
+            if unit_kind is not None and unit.kind != unit_kind:
+                continue
+            for annotation in unit.annotations:
+                if kind is None or annotation.kind == kind:
+                    yield annotation
+
+    def annotations_by_kind(
+        self, *, unit_kind: UnitKind | None = None
+    ) -> dict[str, list[Annotation]]:
+        """Group the original annotation records by their exact kind.
+
+        Args:
+            unit_kind: Restrict the owning units to this kind, or None for all.
+
+        Returns:
+            A fresh dictionary of lists in first-seen order, empty if no records
+            match. Editing a list leaves the stored annotation order intact.
+
+        Example:
+            >>> unit = ContentUnit(number=1, kind="slide")
+            >>> unit.annotations.append(Annotation("note", "Pause"))
+            >>> unit.annotations_by_kind()["note"][0].text
+            'Pause'
+        """
+        groups: dict[str, list[Annotation]] = {}
+        for annotation in self.iter_annotations(unit_kind=unit_kind):
+            groups.setdefault(annotation.kind, []).append(annotation)
+        return groups
+
+    def annotation_text(
+        self, *, kind: str | None = None, unit_kind: UnitKind | None = None
+    ) -> str | None:
+        """Join nonblank annotation texts in their original order.
+
+        Args:
+            kind: Exact annotation kind to select, or None for all kinds.
+            unit_kind: Restrict the owning units to this kind, or None for all.
+
+        Returns:
+            Texts separated by a newline with original whitespace preserved,
+            or None when no matching record has nonblank text.
+
+        Example:
+            >>> slide = ContentUnit(number=1, kind="slide")
+            >>> slide.annotations.append(Annotation("note", "Pause for questions."))
+            >>> slide.annotation_text(kind="note")
+            'Pause for questions.'
+        """
+        records = self.iter_annotations(kind=kind, unit_kind=unit_kind)
+        return (
+            "\n".join(record.text for record in records if record.text.strip()) or None
+        )
+
+
 @dataclass(slots=True)
-class ContentUnit:
+class ContentUnit(_AnnotationAccess):
     """Represent an ordered, independently consumable part of a document.
 
     Attributes:
@@ -200,6 +284,10 @@ class ContentUnit:
         """
         if self.number < 1:
             raise ValueError("Unit numbers must start at 1")
+
+    def _annotation_units(self) -> Iterable[ContentUnit]:
+        """Limit annotation queries to this unit."""
+        return (self,)
 
 
 @dataclass(slots=True)
@@ -271,7 +359,7 @@ class TableOfContents:
 
 
 @dataclass(slots=True)
-class ExtractedDocument:
+class ExtractedDocument(_AnnotationAccess):
     """Provide the normalized extraction result returned to consumers.
 
     Attributes:
@@ -335,14 +423,9 @@ class ExtractedDocument:
         for unit in self.units:
             yield from unit.tables
 
-    def iter_annotations(self) -> Iterator[Annotation]:
-        """Yield all document annotations without copying their records.
-
-        Yields:
-            Unit-owned annotations in canonical document order.
-        """
-        for unit in self.units:
-            yield from unit.annotations
+    def _annotation_units(self) -> Iterable[ContentUnit]:
+        """Visit the document's units in their stored order."""
+        return self.units
 
     def iter_attachments(
         self, *, recursive: bool = False, max_depth: int = _DEFAULT_ATTACHMENT_DEPTH

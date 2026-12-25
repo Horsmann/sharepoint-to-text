@@ -5,6 +5,7 @@ from __future__ import annotations
 from collections.abc import Callable
 from pathlib import Path
 from typing import cast
+from unittest import TestCase
 
 import pytest
 
@@ -33,16 +34,16 @@ _REAL_FORMAT_SAMPLES = [
     "html/sample.mhtml",
     "pdf/sample.pdf",
     "epub/sample.epub",
-    "modern_ms/sample.docm",
-    "modern_ms/mwe.xlsx",
-    "modern_ms/slide_titles.pptx",
+    "modern_ms/word/sample.docm",
+    "modern_ms/excel/mwe.xlsx",
+    "modern_ms/powerpoint/slide_titles.pptx",
     "legacy_ms/headings.doc",
     "legacy_ms/mwe.xls",
     "legacy_ms/slide_headlines.ppt",
     "legacy_ms/2025.144.un.rtf",
-    "open_office/sample_document.odt",
-    "open_office/sample_spreadsheet.ods",
-    "open_office/sample_presentation.odp",
+    "open_office/text_odt/sample_document.odt",
+    "open_office/spreadsheet_ods/sample_spreadsheet.ods",
+    "open_office/presentation_odp/sample_presentation.odp",
     "open_office/drawing.odg",
     "open_office/formular.odf",
     "mails/basic_email.eml",
@@ -93,6 +94,24 @@ def test_core_invariants_and_canonical_iteration() -> None:
         ContentUnit(number=0, kind="page")
     with pytest.raises(ValueError, match="Image numbers"):
         ImageAsset(number=0)
+
+
+def test_speaker_notes_only_join_slide_notes() -> None:
+    """Keep note order and whitespace while excluding comments and page notes."""
+    tc = TestCase()
+    annotations = [
+        Annotation(kind="note", text="First paragraph."),
+        Annotation(kind="comment", text="Reviewer feedback"),
+        Annotation(kind="note", text=" \n"),
+        Annotation(kind="note", text="Second paragraph.\n"),
+    ]
+    slide = ContentUnit(number=1, kind="slide", annotations=annotations)
+    tc.assertEqual(
+        "First paragraph.\nSecond paragraph.\n",
+        slide.annotation_text(kind="note", unit_kind="slide"),
+    )
+    page = ContentUnit(number=1, kind="page", annotations=annotations)
+    tc.assertIsNone(page.annotation_text(kind="note", unit_kind="slide"))
 
 
 def test_document_iterators_yield_unit_records_in_order() -> None:

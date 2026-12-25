@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- [Group annotations and read their text](README.md#annotations-speaker-notes-and-comments)
+  on units and documents with `annotations_by_kind()` and `annotation_text()`.
+  Filter `iter_annotations()` by annotation kind or owning unit kind.
 - Extract [SVG labels and drawing metadata](README.md#svg-drawings) from
   `.svg` files and `image/svg+xml` input.
 - List built-in extensions and MIME types with
@@ -47,6 +50,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Report whether Excel sheets are hidden and read XLSB core metadata.
 
 ### Changed
+- Callers using the unreleased `slide.speaker_notes` property or
+  `sharepoint2text.speaker_notes(unit)` helper should switch to
+  `unit.annotation_text(kind="note", unit_kind="slide")`. The ordered annotation
+  list and JSON schema are unchanged.
+- ODP keeps comments out of slide text, table cells and presenter notes.
+  Use `extract_annotations=True` to append comments and notes to slide text.
 - Mirrored CLI exports stream messages from each mailbox into one file
   without buffering the entire mailbox.
 - [HTML and EPUB tables](README.md#extracted-tables) retain their own captions.

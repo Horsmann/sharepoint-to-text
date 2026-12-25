@@ -11,7 +11,7 @@ import sharepoint2text as sp
 from sharepoint2text.tests.test_epub_toc import _book
 
 tc = TestCase()
-MODERN = Path(__file__).parent / "resources/modern_ms"
+POWERPOINT = Path(__file__).parent / "resources/modern_ms/powerpoint"
 NOTES = b"""<p:notes xmlns:p="http://schemas.openxmlformats.org/presentationml/2006/main"
  xmlns:a="http://schemas.openxmlformats.org/drawingml/2006/main"><p:cSld><p:spTree>
  <p:sp><p:nvSpPr><p:nvPr><p:ph type="sldNum"/></p:nvPr></p:nvSpPr>
@@ -29,7 +29,7 @@ def _presentation(name: str, target: str) -> bytes:
         '<Relationship Id="notes" Type="http://schemas.openxmlformats.org/officeDocument/'
         f'2006/relationships/notesSlide" Target="{target}"/></Relationships>'
     )
-    with ZipFile(MODERN / name) as source, ZipFile(result, "w") as archive:
+    with ZipFile(POWERPOINT / name) as source, ZipFile(result, "w") as archive:
         for path in source.namelist():
             data = source.read(path)
             if path == "ppt/slides/_rels/slide1.xml.rels":

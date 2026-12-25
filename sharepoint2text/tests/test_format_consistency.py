@@ -28,14 +28,22 @@ def test_public_toc_types() -> None:
 @pytest.mark.parametrize(
     ("filename", "media_type", "expected"),
     [
-        ("sample.docm", "application/vnd.ms-word.document.macroEnabled.12", "docm"),
-        ("sample.xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12", "xlsm"),
         (
-            "sample.pptm",
+            "word/sample.docm",
+            "application/vnd.ms-word.document.macroEnabled.12",
+            "docm",
+        ),
+        ("excel/sample.xlsm", "application/vnd.ms-excel.sheet.macroEnabled.12", "xlsm"),
+        (
+            "powerpoint/sample.pptm",
             "application/vnd.ms-powerpoint.presentation.macroEnabled.12",
             "pptm",
         ),
-        ("excel.xlsb", "application/vnd.ms-excel.sheet.binary.macroEnabled.12", "xlsb"),
+        (
+            "excel/excel.xlsb",
+            "application/vnd.ms-excel.sheet.binary.macroEnabled.12",
+            "xlsb",
+        ),
     ],
 )
 def test_office_mime_routing(filename: str, media_type: str, expected: str) -> None:
@@ -64,12 +72,12 @@ def test_parameterized_mime_fallback_and_extension_precedence() -> None:
 
 def test_word_identifies_macro_enabled_documents() -> None:
     """Preserve DOCM identity for disk and case-insensitive bytes routing."""
-    path = MODERN / "sample.docm"
+    path = MODERN / "word/sample.docm"
     (document,) = sp.read_file(path)
     tc.assertEqual("docm", document.format)
     (document,) = sp.read_bytes(path.read_bytes(), extension="FILE.DOCM")
     tc.assertEqual("docm", document.format)
-    (regular,) = sp.read_file(MODERN / "word_structure.docx")
+    (regular,) = sp.read_file(MODERN / "word/word_structure.docx")
     tc.assertEqual("docx", regular.format)
 
 
@@ -117,7 +125,7 @@ def test_xls_sheet_name_and_visibility() -> None:
 
 def test_binary_excel_metadata_and_visibility() -> None:
     """Read workbook core properties and visibility for binary Excel sheets."""
-    (document,) = sp.read_file(MODERN / "excel.xlsb")
+    (document,) = sp.read_file(MODERN / "excel/excel.xlsb")
     tc.assertEqual("William Hart", document.metadata.author)
     tc.assertEqual("2008-02-19T00:48:51", document.metadata.created)
     tc.assertEqual(
@@ -128,7 +136,7 @@ def test_binary_excel_metadata_and_visibility() -> None:
 
 def _archived_word_document(extension: str) -> io.BytesIO:
     """Wrap the annotated Word fixture in the selected container."""
-    raw = (MODERN / "sample_with_comment_and_table.docx").read_bytes()
+    raw = (MODERN / "word/sample_with_comment_and_table.docx").read_bytes()
     source = io.BytesIO()
     if extension == "zip":
         with zipfile.ZipFile(source, "w") as archive:
@@ -202,7 +210,7 @@ def test_mail_prefers_plain_text_alternative() -> None:
     tc.assertEqual("<p>HTML version</p>", document.properties["eml.body_html"])
 
 
-@pytest.mark.parametrize("filename", ["mwe.xlsx", "sample.xlsm"])
+@pytest.mark.parametrize("filename", ["excel/mwe.xlsx", "excel/sample.xlsm"])
 def test_empty_core_properties_do_not_invent_metadata(filename: str) -> None:
     """Leave missing authors and timestamps empty across repeated reads."""
     (document,) = sp.read_file(MODERN / filename)
@@ -215,7 +223,7 @@ def test_xlsb_hidden_sheets_and_missing_metadata() -> None:
     # The fixture has three BrtBundleSh records, each with a 36-byte payload.
     sheet_record = b"\x9c\x01\x24"
     with (
-        zipfile.ZipFile(MODERN / "excel.xlsb") as original,
+        zipfile.ZipFile(MODERN / "excel/excel.xlsb") as original,
         zipfile.ZipFile(source, "w") as modified,
     ):
         for name in original.namelist():
@@ -247,7 +255,7 @@ def test_presentation_comments_in_a_zip() -> None:
     """Include slide comments when annotations are requested on an archive."""
     source = io.BytesIO()
     with zipfile.ZipFile(source, "w") as archive:
-        archive.write(MODERN / "pptx_formula_image.pptx", "slides.pptx")
+        archive.write(MODERN / "powerpoint/pptx_formula_image.pptx", "slides.pptx")
 
     (document,) = sp.read_bytes(source, extension="zip", extract_annotations=True)
 

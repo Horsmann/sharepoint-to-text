@@ -79,7 +79,7 @@ def test_password_protected__odp() -> None:
 
 
 def test_read_open_office__document() -> None:
-    path = "sharepoint2text/tests/resources/open_office/sample_document.odt"
+    path = "sharepoint2text/tests/resources/open_office/text_odt/sample_document.odt"
     odt: ExtractedDocument = next(
         read_odt(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -228,7 +228,7 @@ def test_read_open_office__formular_aoo() -> None:
 
 
 def test_read_open_office__presentation_with_notes() -> None:
-    path = "sharepoint2text/tests/resources/open_office/slide_with_notes.odp"
+    path = "sharepoint2text/tests/resources/open_office/presentation_odp/slide_with_notes.odp"
     odp: ExtractedDocument = next(
         read_odp(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -240,7 +240,7 @@ def test_read_open_office__presentation_with_notes() -> None:
 
 
 def test_read_open_office__presentation_with_table() -> None:
-    path = "sharepoint2text/tests/resources/open_office/odp_with_table.odp"
+    path = "sharepoint2text/tests/resources/open_office/presentation_odp/odp_with_table.odp"
     odp: ExtractedDocument = next(
         read_odp(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -285,7 +285,7 @@ def test_read_open_office__formula_odf() -> None:
 
 
 def test_read_open_office__heading_units() -> None:
-    path = "sharepoint2text/tests/resources/open_office/headings.odt"
+    path = "sharepoint2text/tests/resources/open_office/text_odt/headings.odt"
     odt: ExtractedDocument = next(
         read_odt(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -338,7 +338,7 @@ def test_read_open_office__heading_units() -> None:
 
 
 def test_read_open_office__presentation() -> None:
-    path = "sharepoint2text/tests/resources/open_office/sample_presentation.odp"
+    path = "sharepoint2text/tests/resources/open_office/presentation_odp/sample_presentation.odp"
     odp: ExtractedDocument = next(
         read_odp(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -426,7 +426,7 @@ def test_read_open_office__presentation() -> None:
 
 
 def test_read_open_office__spreadsheet() -> None:
-    path = "sharepoint2text/tests/resources/open_office/sample_spreadsheet.ods"
+    path = "sharepoint2text/tests/resources/open_office/spreadsheet_ods/sample_spreadsheet.ods"
     ods: ExtractedDocument = next(
         read_ods(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -534,7 +534,7 @@ def test_read_open_office__spreadsheet_2() -> None:
     dataframes. This requires that None/Nulls are not accidentally pruned. The rows must have
     the same number of columns for this to work
     """
-    path = "sharepoint2text/tests/resources/modern_ms/empty_row_columns.ods"
+    path = "sharepoint2text/tests/resources/open_office/spreadsheet_ods/empty_row_columns.ods"
     ods: ExtractedDocument = next(read_ods(file_like=read_file_to_file_like(path=path)))
 
     tc.assertEqual(3, len(ods.units))
@@ -564,7 +564,7 @@ def test_read_open_office__spreadsheet_2() -> None:
 
 def test_open_office__document_image_interface() -> None:
     """Verify ODT image content through the canonical image model."""
-    path = "sharepoint2text/tests/resources/open_office/image_extraction.odt"
+    path = "sharepoint2text/tests/resources/open_office/text_odt/image_extraction.odt"
     odt: ExtractedDocument = next(
         read_odt(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -605,7 +605,7 @@ def test_open_office__document_image_interface() -> None:
 
 def test_open_office__document_image_interface__no_images() -> None:
     """Verify that excluding images leaves canonical ODT image collections empty."""
-    path = "sharepoint2text/tests/resources/open_office/image_extraction.odt"
+    path = "sharepoint2text/tests/resources/open_office/text_odt/image_extraction.odt"
     odt: ExtractedDocument = next(
         read_odt(
             file_like=read_file_to_file_like(path=path), path=path, ignore_images=True
@@ -617,7 +617,7 @@ def test_open_office__document_image_interface__no_images() -> None:
 
 def test_open_office__presentation_image_interface() -> None:
     """Verify ODP image content through the canonical image model."""
-    path = "sharepoint2text/tests/resources/open_office/image_extraction.odp"
+    path = "sharepoint2text/tests/resources/open_office/presentation_odp/image_extraction.odp"
     odp: ExtractedDocument = next(
         read_odp(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -662,7 +662,7 @@ def test_open_office__presentation_image_interface() -> None:
 
 def test_open_office__presentation_image_interface__no_image_flag() -> None:
     """Verify that excluding images leaves canonical ODP image collections empty."""
-    path = "sharepoint2text/tests/resources/open_office/image_extraction.odp"
+    path = "sharepoint2text/tests/resources/open_office/presentation_odp/image_extraction.odp"
     odp: ExtractedDocument = next(
         read_odp(
             file_like=read_file_to_file_like(path=path), path=path, ignore_images=True
@@ -673,7 +673,7 @@ def test_open_office__presentation_image_interface__no_image_flag() -> None:
 
 def test_open_office__spreadsheet_image_interface() -> None:
     """Verify ODS image content through the canonical image model."""
-    path = "sharepoint2text/tests/resources/open_office/image_extraction.ods"
+    path = "sharepoint2text/tests/resources/open_office/spreadsheet_ods/image_extraction.ods"
     ods: ExtractedDocument = next(
         read_ods(file_like=read_file_to_file_like(path=path), path=path)
     )
@@ -694,7 +694,7 @@ def test_open_office__spreadsheet_image_interface() -> None:
 
 def test_open_office__spreadsheet_image_interface__no_images() -> None:
     """Verify that excluding images leaves canonical ODS image collections empty."""
-    path = "sharepoint2text/tests/resources/open_office/image_extraction.ods"
+    path = "sharepoint2text/tests/resources/open_office/spreadsheet_ods/image_extraction.ods"
     ods: ExtractedDocument = next(
         read_ods(
             file_like=read_file_to_file_like(path=path), path=path, ignore_images=True
@@ -704,7 +704,7 @@ def test_open_office__spreadsheet_image_interface__no_images() -> None:
 
 
 def test_read_odt__unit_structure() -> None:
-    path = "sharepoint2text/tests/resources/open_office/word_structure.odt"
+    path = "sharepoint2text/tests/resources/open_office/text_odt/word_structure.odt"
     doc: ExtractedDocument = next(read_odt(file_like=read_file_to_file_like(path=path)))
 
     units = list(doc.units)
@@ -738,7 +738,7 @@ def test_read_odt__unit_structure() -> None:
 
 
 def test_read_odt_units() -> None:
-    path = "sharepoint2text/tests/resources/open_office/slide_headlines.odp"
+    path = "sharepoint2text/tests/resources/open_office/presentation_odp/slide_headlines.odp"
     odt: ExtractedDocument = next(read_odp(read_file_to_file_like(path=path)))
 
     units = list(odt.units)
@@ -753,7 +753,7 @@ def test_read_odt_units() -> None:
 
 def test_odt_toc_content() -> None:
     """Verify every entry, nested section, and footnote in the LibreOffice TOC."""
-    path = "sharepoint2text/tests/resources/open_office/odt-libre-toc.odt"
+    path = "sharepoint2text/tests/resources/open_office/text_odt/odt-libre-toc.odt"
     odt: ExtractedDocument = next(read_odt(read_file_to_file_like(path=path)))
 
     tc.assertEqual(1, len(odt.tables_of_contents))

@@ -45,7 +45,7 @@ def test_jsonl_mailbox(capsys: pytest.CaptureFixture[str]) -> None:
 
 def test_jsonl_unit_uses_local_text(tmp_path: Path) -> None:
     """Emit individual units to a combined output without the parent's text override."""
-    path = RESOURCES / "modern_ms/headings.docx"
+    path = RESOURCES / "modern_ms/word/headings.docx"
     output = tmp_path / "units.jsonl"
     tc.assertEqual(
         0, main(["--file", str(path), "--jsonl-unit", "--output", str(output)])

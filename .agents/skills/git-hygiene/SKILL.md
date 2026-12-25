@@ -1,7 +1,6 @@
-
 ---
 name: git-hygiene
-description: Enforce disciplined Git practices, focused changes, safe staging, clean working trees, and explicit user control over commits.
+description: Use whenever a task creates, modifies, or deletes repository files. Stage and verify all final task changes, including new files, while preserving unrelated work and leaving commits to the user.
 ---
 
 # Git Hygiene
@@ -18,7 +17,7 @@ Leave the completed changes staged and ready for human review.
 
 ## Before Making Changes
 
-- Inspect the repository using `git status --short`.
+- Record the initial state with `git status --short --untracked-files=all` so existing untracked files are distinguishable from new task files.
 - Understand the existing working tree and staged changes.
 - Respect all pre-existing user changes.
 - Never assume the working tree is clean.
@@ -37,31 +36,29 @@ Every change must have a concrete justification.
 
 ## Mandatory Staging
 
-Before completing the task:
+Always stage every new file created for the final deliverable, including
+tests, fixtures, documentation, and files inside new directories. Track
+these paths as you create them. Untracked files are absent from `git diff`.
 
-1. Inspect the final changes.
-2. Remove temporary and unnecessary artifacts created by the task.
-3. Stage all final task-related files.
-4. Stage task-related modifications and deletions.
-5. Verify the staged changes using `git diff --cached`.
-6. Verify the final repository state using `git status --short`.
-
-Stage files explicitly by their paths.
-
-Prefer:
-
-    git add -- src/service.py tests/test_service.py
-
-Do not blindly execute:
-
-    git add .
-    git add -A
-    git commit -a
+1. Review `git status --short --untracked-files=all` against the initial state
+   and the list of files created during the task. Remove temporary artifacts.
+2. Stage each final new file and all task-related edits and deletions by
+   explicit path, for example `git add -- src/service.py tests/test_service.py`.
+   Avoid blanket staging with `git add .` or `git add -A`.
+3. Run the required validation with new files staged so hooks include them.
+   If a hook or later edit changes a file, review and stage the final version
+   and repeat the affected checks.
+4. Review `git diff --cached --name-status` and `git diff --cached`. Confirm
+   every new deliverable is in the index. Run
+   `git status --short --untracked-files=all` again. For a new task file,
+   `??` means it was missed and `AM` means later edits remain unstaged.
+   Resolve either state before finishing or report the specific blocker.
 
 Stage only changes belonging to the requested task.
 
 When a file contains both user changes and task-related changes,
-stage only the task-related portions where possible.
+stage only the task-related portions. If they cannot be separated safely,
+leave the file untouched in the index and report its path.
 
 Never force-add ignored files without explicit authorization.
 
