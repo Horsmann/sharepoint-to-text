@@ -943,6 +943,7 @@ errors propagate to the caller.
 | Modern Office | `.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xlsb`, `.pptx`, `.pptm` and template/show aliases |
 | Legacy Office | `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pot`, `.pps`, `.rtf` |
 | OpenDocument | `.odt`, `.ods`, `.odp`, `.odg`, `.odf`, `.ott`, `.ots`, `.otp` |
+| Apple Numbers | `.numbers` (zipped IWA spreadsheets with version 5 cells) |
 | Apple Keynote | `.key` (zipped IWA and legacy APXL presentations) |
 | Email | `.eml`, `.msg`, `.mbox` |
 | Plain/data | `.txt`, `.md`, `.csv`, `.tsv`, `.json`, `.yaml`, `.yml`, `.xml`, `.log`, `.ini`, `.cfg`, `.conf`, `.properties` |
@@ -953,6 +954,18 @@ errors propagate to the caller.
 
 See [doc/format-matrix.md](doc/format-matrix.md) for result cardinality and
 unit behavior.
+
+### Numbers spreadsheets
+
+Each sheet becomes a `sheet` unit with its name in `unit.title`. Sheet text
+includes table names and tab-separated cell values. Each named table in
+`unit.tables` preserves blank cells as `None`, dates as ISO strings, and
+formula results as cached by Numbers. Error cells appear as `#ERROR!`.
+The reader accepts up to 10 million cells per table.
+
+For sheets with charts, `unit.properties["numbers.charts"]` contains cached
+categories and named series with their values. Embedded images appear in
+`unit.images` unless you pass `ignore_images=True`.
 
 ### Keynote presentations
 

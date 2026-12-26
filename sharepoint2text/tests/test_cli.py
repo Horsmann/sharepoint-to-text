@@ -589,6 +589,8 @@ EXPECTED_FORMATS = """Supported extensions and registered MIME types
 .mht, .mhtml
 .msg
   application/vnd.ms-outlook
+.numbers
+  application/vnd.apple.numbers
 .odf
   application/vnd.oasis.opendocument.formula
 .odg
