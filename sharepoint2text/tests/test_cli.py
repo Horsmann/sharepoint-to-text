@@ -34,7 +34,7 @@ from sharepoint2text.parsing.models import (
     Table,
     document_to_dict,
 )
-from sharepoint2text.tests.test_epub_toc import _book
+from sharepoint2text.tests.extractors.test_web_formats_extractions import _book
 
 PLAIN_PATH = Path("sharepoint2text/tests/resources/plain_text/plain.txt").resolve()
 MISLABELED_DOCX_PATH = Path(
