@@ -1,10 +1,16 @@
 import logging
+import struct
 import typing
+from pathlib import Path
 from unittest import TestCase
+from unittest.mock import patch
 
+import sharepoint2text as sp
+from sharepoint2text import read_file
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
+from sharepoint2text.parsing.extractors.ms_legacy import xls_extractor
 from sharepoint2text.parsing.extractors.ms_legacy.doc_extractor import read_doc
 from sharepoint2text.parsing.extractors.ms_legacy.ppt_extractor import read_ppt
 from sharepoint2text.parsing.extractors.ms_legacy.rtf_extractor import read_rtf
@@ -19,6 +25,8 @@ logger = logging.getLogger(__name__)
 
 tc = TestCase()
 tc.maxDiff = None
+
+RESOURCES = Path(__file__).parents[1] / "resources"
 
 
 ####################
@@ -644,3 +652,58 @@ def test_password_protected__doc() -> None:
     path = "sharepoint2text/tests/resources/legacy_ms/password_protected/doc-password-protected-pw123.doc"
     with tc.assertRaises(ExtractionFileEncryptedError):
         list(read_doc(file_like=read_file_to_file_like(path=path), path=path))
+
+
+def test_legacy_excel_comment_only_sheet() -> None:
+    """Read a BIFF4 worksheet with a single NOTE record and no cell values."""
+    data = (
+        bytes.fromhex("0904 0600 0000 1000 0000 1c00 0b00 0200 1b00 0500")
+        + b"Check"
+        + bytes.fromhex("0a00 0000")
+    )
+    (doc,) = sp.read_bytes(data, extension="xls", extract_annotations=True)
+    tc.assertEqual(
+        [sp.Annotation("comment", "Check", None, "AB3")], list(doc.iter_annotations())
+    )
+    tc.assertEqual("[Comment: AB3: Check]", doc.full_text)
+
+
+def test_image_free_xls_never_unpacks_an_image_record() -> None:
+    """Avoid interpreting unrelated workbook data as OfficeArt headers."""
+    path = RESOURCES / "legacy_ms/mwe.xls"
+    with patch.object(
+        xls_extractor, "_RECORD_HEADER", wraps=xls_extractor._RECORD_HEADER
+    ) as header:
+        (document,) = read_file(path)
+
+    tc.assertEqual([], list(document.iter_images()))
+    tc.assertEqual([["colA", "colB"], [1, 2]], document.units[0].tables[0].rows)
+    tc.assertEqual(0, header.unpack_from.call_count)
+
+
+def test_xls_recovers_after_invalid_records_and_skips_embedded_signatures() -> None:
+    """Skip truncated headers, invalid lengths and apparent records inside images."""
+    header = struct.Struct("<HHI")
+    png = 0xF01E
+    jpeg = 0xF01D
+    single_uid = bytes(17)
+    double_uid = bytes(33)
+    nested = header.pack(0, jpeg, 20) + single_uid + b"bad"
+    payload = b"start" + nested
+    data = (
+        b"\x1e\xf0"
+        + header.pack(0, png, 0)
+        + header.pack(0, jpeg, 0xFFFFFFFF)
+        + header.pack(0, png, len(single_uid))
+        + single_uid
+        + header.pack(0, png, len(single_uid) + len(payload))
+        + single_uid
+        + payload
+        + header.pack(0x46B0, jpeg, len(double_uid) + 3)
+        + double_uid
+        + b"end"
+        + b"\x00\x00\x1e\xf0"
+    )
+    tc.assertEqual(
+        [(png, payload), (jpeg, b"end")], list(xls_extractor._iter_blips(data))
+    )

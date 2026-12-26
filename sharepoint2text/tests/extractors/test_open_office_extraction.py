@@ -29,6 +29,8 @@ logger = logging.getLogger(__name__)
 tc = TestCase()
 tc.maxDiff = None
 
+RESOURCES = Path(__file__).parents[1] / "resources"
+
 
 def _annotations(owner: ExtractedDocument | ContentUnit, kind: str) -> list[Annotation]:
     records = (
@@ -874,3 +876,23 @@ def test_missing_notes_relationship_target() -> None:
     data = _presentation("pptx_table.pptx", "../notesSlides/missing.xml")
     (doc,) = sp.read_bytes(data, filename="deck.pptx")
     tc.assertEqual([], list(doc.iter_annotations()))
+
+
+def test_open_document_comments_keep_cell_data_clean() -> None:
+    """Keep original dates, cell addresses and comments out of table values."""
+    path = RESOURCES / "open_office/spreadsheet_ods/sample_spreadsheet.ods"
+    (doc,) = sp.read_file(path)
+    unit = doc.units[0]
+    tc.assertEqual("Widget A", unit.tables[0].rows[1][0])
+    tc.assertEqual(["A2", "A8"], [note.target for note in unit.annotations])
+    (annotated,) = sp.read_file(path, extract_annotations=True)
+    tc.assertEqual(unit.tables, annotated.units[0].tables)
+    tc.assertEqual(
+        "Sales Data\nProduct\tQ1\tQ2\tQ3\tQ4\tTotal\nWidget A\t1500\t1800\t2100\t2400\t7800"
+        "\nWidget B\t800\t950\t1100\t1250\t4100\nWidget C\t2200\t2500\t2800\t3100\t10600"
+        "\nWidget D\t450\t520\t600\t680\t2250\nTotal\t4950\t5770\t6600\t7430\t24750"
+        "\nNotes: All figures are in USD thousands. Data subject to final audit."
+        "\n[Comment: A2 (User): This is our best-selling product line.]"
+        "\n[Comment: A8 (User): Remember to update these figures after the quarterly review meeting.]",
+        annotated.units[0].text,
+    )
