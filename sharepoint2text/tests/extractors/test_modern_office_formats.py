@@ -1,17 +1,33 @@
-import logging
-import typing
-from unittest import TestCase
+"""Verify modern Office extraction, cell comments, and Word tables of contents."""
 
+import logging
+import struct
+import typing
+from io import BytesIO
+from pathlib import Path
+from unittest import TestCase
+from zipfile import ZipFile
+
+import pytest
+from openpyxl import Workbook
+from openpyxl.comments import Comment
+
+import sharepoint2text as sp
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors.ms_modern.docx_extractor import read_docx
+from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import W_NS
 from sharepoint2text.parsing.extractors.ms_modern.pptx_extractor import read_pptx
 from sharepoint2text.parsing.extractors.ms_modern.xlsx_extractor import read_xlsx
 from sharepoint2text.parsing.models import (
     Annotation,
     ExtractedDocument,
     ImageAsset,
+    TableOfContents,
+    TocEntry,
+    document_from_dict,
+    document_to_dict,
     render_markdown,
 )
 from sharepoint2text.tests.extractors.utils import read_file_to_file_like
@@ -20,6 +36,8 @@ logger = logging.getLogger(__name__)
 
 tc = TestCase()
 tc.maxDiff = None
+
+RESOURCES = Path(__file__).parents[1] / "resources"
 
 _PptxImageMetadata = tuple[int, int, str, int | None, int | None]
 
@@ -1241,3 +1259,291 @@ def test_extract_annotations__api_integration() -> None:
     # Verify consistency
     concatenated = "\n".join(unit.text for unit in pptx.units if unit.text).strip()
     tc.assertEqual(pptx.full_text, concatenated)
+
+
+# Cell comments
+
+
+@pytest.mark.parametrize("extension", ["xlsx", "xlsm"])
+def test_excel_sheet_comments(extension: str) -> None:
+    """Keep authored comments on the owning sheet even for an empty cell."""
+    wb = Workbook()
+    wb.active.title = "Summary"
+    sheet = wb.create_sheet("Sales")
+    sheet["A1"] = "Name"
+    sheet["A2"] = "Ann"
+    sheet["A2"].comment = Comment("Review", "Sam")
+    sheet["AB4"].comment = Comment("Missing", "Jo")
+    data = BytesIO()
+    wb.save(data)
+    for enabled in (False, True):
+        with tc.subTest(enabled=enabled):
+            (doc,) = sp.read_bytes(
+                data,
+                extension=extension,
+                extract_annotations=enabled,
+                ignore_images=True,
+            )
+            tc.assertEqual([], doc.units[0].annotations)
+            tc.assertEqual(
+                [
+                    sp.Annotation("comment", "Review", "Sam", "A2"),
+                    sp.Annotation("comment", "Missing", "Jo", "AB4"),
+                ],
+                doc.units[1].annotations,
+            )
+            tc.assertEqual([["Name"], ["Ann"]], doc.units[1].tables[0].rows)
+            suffix = (
+                "\n[Comment: A2 (Sam): Review]\n[Comment: AB4 (Jo): Missing]"
+                if enabled
+                else ""
+            )
+            tc.assertEqual("Sales\nName\n Ann" + suffix, doc.units[1].text)
+
+
+def test_open_document_comments_keep_cell_data_clean() -> None:
+    """Keep original dates, cell addresses and comments out of table values."""
+    path = RESOURCES / "open_office/spreadsheet_ods/sample_spreadsheet.ods"
+    (doc,) = sp.read_file(path)
+    unit = doc.units[0]
+    tc.assertEqual("Widget A", unit.tables[0].rows[1][0])
+    tc.assertEqual(["A2", "A8"], [note.target for note in unit.annotations])
+    (annotated,) = sp.read_file(path, extract_annotations=True)
+    tc.assertEqual(unit.tables, annotated.units[0].tables)
+    tc.assertEqual(
+        "Sales Data\nProduct\tQ1\tQ2\tQ3\tQ4\tTotal\nWidget A\t1500\t1800\t2100\t2400\t7800"
+        "\nWidget B\t800\t950\t1100\t1250\t4100\nWidget C\t2200\t2500\t2800\t3100\t10600"
+        "\nWidget D\t450\t520\t600\t680\t2250\nTotal\t4950\t5770\t6600\t7430\t24750"
+        "\nNotes: All figures are in USD thousands. Data subject to final audit."
+        "\n[Comment: A2 (User): This is our best-selling product line.]"
+        "\n[Comment: A8 (User): Remember to update these figures after the quarterly review meeting.]",
+        annotated.units[0].text,
+    )
+
+
+def test_legacy_excel_comment_only_sheet() -> None:
+    """Read a BIFF4 worksheet with a single NOTE record and no cell values."""
+    data = (
+        bytes.fromhex("0904 0600 0000 1000 0000 1c00 0b00 0200 1b00 0500")
+        + b"Check"
+        + bytes.fromhex("0a00 0000")
+    )
+    (doc,) = sp.read_bytes(data, extension="xls", extract_annotations=True)
+    tc.assertEqual(
+        [sp.Annotation("comment", "Check", None, "AB3")], list(doc.iter_annotations())
+    )
+    tc.assertEqual("[Comment: AB3: Check]", doc.full_text)
+
+
+def test_binary_excel_comment_relationship() -> None:
+    """Read BrtCommentAuthor, BrtBeginComment and BrtCommentText on the second sheet."""
+    body = struct.pack("<IIIII", 0, 2, 2, 27, 27) + bytes(16)
+    author = struct.pack("<I", 3) + "Sam".encode("utf-16le")
+    text = struct.pack("<BI", 0, 5) + "Check".encode("utf-16le")
+    records = b"".join(
+        struct.pack("<HB", tag, len(payload)) + payload
+        for tag, payload in [
+            (0x4F8, author),
+            (0x4FB, body),
+            (0x4FD, text),
+            (0x4FC, b""),
+        ]
+    )
+    data = BytesIO()
+    rel = (
+        b'<Relationship Id="comment" Type="http://schemas.openxmlformats.org/'
+        b'officeDocument/2006/relationships/comments" Target="../comments7.bin"/></Relationships>'
+    )
+    with (
+        ZipFile(RESOURCES / "modern_ms/excel/excel.xlsb") as source,
+        ZipFile(data, "w") as archive,
+    ):
+        for path in source.namelist():
+            content = source.read(path)
+            if path == "xl/worksheets/_rels/sheet2.bin.rels":
+                content = content.replace(b"</Relationships>", rel)
+            archive.writestr(path, content)
+        archive.writestr("xl/comments7.bin", records)
+    (doc,) = sp.read_bytes(data, extension="xlsb")
+    tc.assertEqual([], doc.units[0].annotations)
+    tc.assertEqual(
+        [sp.Annotation("comment", "Check", "Sam", "AB3")], doc.units[1].annotations
+    )
+    tc.assertEqual([], doc.units[2].annotations)
+
+
+# Word tables of contents
+
+
+def _document(body: str) -> ExtractedDocument:
+    """Read a minimal DOCX with a localized style identifier."""
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>',
+        )
+        archive.writestr(
+            "word/styles.xml",
+            f"""<w:styles xmlns:w="{W_NS}">
+            <w:style w:styleId="子"><w:name w:val="toc 2"/></w:style>
+        </w:styles>""",
+        )
+    return next(read_docx(stream))
+
+
+def test_toc_entry_name_round_trip() -> None:
+    """Preserve a named entry through document serialization."""
+    document = _document("")
+    document.tables_of_contents.append(
+        TableOfContents(entries=[TocEntry(name="Overview")])
+    )
+    restored = document_from_dict(document_to_dict(document))
+    assert restored.tables_of_contents[0].entries[0].name == "Overview"
+
+
+def test_nested_toc_fields() -> None:
+    """Preserve split field codes, localized titles and page labels through JSON."""
+    document = _document(
+        """
+        <w:sdt><w:sdtContent>
+        <w:p><w:r><w:t>目次</w:t><w:fldChar w:fldCharType="begin"/>
+        <w:instrText> TO</w:instrText><w:instrText>C </w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>第一章</w:t><w:tab/>
+        <w:t>概要</w:t><w:tab/><w:t>iv</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="子"/></w:pPr>
+        <w:r><w:t>2026 年</w:t><w:tab/></w:r>
+        <w:fldSimple w:instr="PAGEREF anchor"><w:r><w:t>v</w:t></w:r></w:fldSimple>
+        <w:r><w:fldChar w:fldCharType="end"/><w:t>outside</w:t></w:r></w:p>
+        </w:sdtContent></w:sdt>
+        <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+    """
+    )
+    (root,) = document.tables_of_contents[0].entries
+    assert (root.level, root.name, root.start_page) == ("第一章", "概要", "iv")
+    (child,) = root.sections
+    assert (child.level, child.name, child.start_page) == ("", "2026 年", "v")
+    assert (
+        document_from_dict(document_to_dict(document)).tables_of_contents
+        == document.tables_of_contents
+    )
+
+
+def test_toc_requires_word_field() -> None:
+    """Ignore paragraphs that only resemble table of contents entries."""
+    document = _document(
+        """
+        <w:p><w:pPr><w:pStyle w:val="子"/></w:pPr>
+        <w:r><w:t>1.2</w:t><w:tab/><w:t>本文</w:t><w:tab/><w:t>3</w:t></w:r></w:p>
+    """
+    )
+    assert document.tables_of_contents == []
+
+
+def test_independent_toc_fields() -> None:
+    """Reset nesting across fields and honor hidden pages and custom separators."""
+    document = _document(
+        r"""
+        <w:p><w:fldSimple w:instr="TOC \n"><w:r>
+        <w:t>١</w:t><w:tab/><w:t>تمهيد</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:pPr><w:pStyle w:val="子"/></w:pPr>
+        <w:fldSimple w:instr='TOC \p " — "'><w:r>
+        <w:t>内容 — １２</w:t></w:r></w:fldSimple></w:p>
+    """
+    )
+    first_table, second_table = document.tables_of_contents
+    (first,) = first_table.entries
+    (second,) = second_table.entries
+    assert (first.level, first.name, first.start_page) == ("١", "تمهيد", "")
+    assert (second.level, second.name, second.start_page) == ("", "内容", "１２")
+
+
+def test_toc_section_text() -> None:
+    """Include nested headings and tables up to the next peer heading."""
+    document = _document(
+        """
+        <w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>TOC</w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:tab/>
+        <w:t>Start</w:t><w:tab/><w:t>2</w:t></w:r></w:p>
+        <w:p><w:r><w:t>1.1</w:t><w:tab/><w:t>Detail</w:t><w:tab/><w:t>2</w:t></w:r></w:p>
+        <w:p><w:r><w:t>2</w:t><w:tab/><w:t>End</w:t><w:tab/><w:t>3</w:t>
+        <w:fldChar w:fldCharType="end"/></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Start</w:t></w:r></w:p>
+        <w:p/>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Detail</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Some text</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        <w:p/>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>End</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Last</w:t></w:r></w:p>
+        """
+    )
+    first, last = document.tables_of_contents[0].entries
+    assert first.text == "1. Start\n\n1.1. Detail\nSome\u00a0text\nCell"
+    assert first.sections[0].text == "1.1. Detail\nSome\u00a0text\nCell"
+    assert last.text == "2. End\nLast"
+    assert (
+        document_from_dict(document_to_dict(document)).tables_of_contents
+        == document.tables_of_contents
+    )
+
+
+def test_toc_bookmarked_custom_heading() -> None:
+    """Match a bookmarked custom heading while ignoring earlier prose."""
+    document = _document(
+        """
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Appendix</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:t>Appendix</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Custom"/></w:pPr>
+        <w:bookmarkStart w:id="1" w:name="_Toc123"/><w:r><w:t>Appendix</w:t></w:r>
+        <w:bookmarkEnd w:id="1"/></w:p>
+        <w:p><w:r><w:t>Notes</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Other</w:t></w:r></w:p>
+        """
+    )
+    assert document.tables_of_contents[0].entries[0].text == "Appendix\nNotes"
+
+
+def test_named_tables_of_contents() -> None:
+    """Keep inline and preceding titles separate from entries and ordinary prose."""
+    document = _document(
+        """
+        <w:p><w:r><w:t>目次</w:t></w:r>
+        <w:fldSimple w:instr="TOC"><w:r><w:t>One</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:pPr><w:pStyle w:val="TOCHeading"/></w:pPr><w:r><w:t>Index</w:t></w:r></w:p>
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Two</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:t>Ordinary prose</w:t></w:r></w:p>
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Three</w:t></w:r></w:fldSimple></w:p>
+        """
+    )
+    tables = document.tables_of_contents
+    assert [table.name for table in tables] == ["目次", "Index", ""]
+    assert [[entry.name for entry in table.entries] for table in tables] == [
+        ["One"],
+        ["Two"],
+        ["Three"],
+    ]
+    payload = document_to_dict(document)
+    body = payload["document"]
+    assert isinstance(body, dict) and "toc" not in body
+    assert "tables_of_contents" in body
+    assert document_from_dict(payload).tables_of_contents == tables
+
+
+def test_toc_start_page_json() -> None:
+    """Expose the cached starting page label under the same name in JSON and Python."""
+    document = _document(
+        '<w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Intro</w:t><w:tab/>'
+        "<w:t>iv</w:t></w:r></w:fldSimple></w:p>"
+    )
+    payload = document_to_dict(document)
+    body = payload["document"]
+    assert isinstance(body, dict)
+    tables = body["tables_of_contents"]
+    assert isinstance(tables, list) and isinstance(tables[0], dict)
+    entries = tables[0]["entries"]
+    assert isinstance(entries, list) and isinstance(entries[0], dict)
+    assert entries[0]["start_page"] == "iv"
+    assert "page" not in entries[0]
+    restored = document_from_dict(payload)
+    assert restored.tables_of_contents[0].entries[0].start_page == "iv"

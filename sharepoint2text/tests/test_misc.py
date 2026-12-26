@@ -1,7 +1,9 @@
-"""Verify annotation access across units and Office formats."""
+"""Verify document queries, exports, annotations, and attachment traversal."""
 
+from email.message import EmailMessage
 from io import BytesIO
 from pathlib import Path
+from typing import Any, cast
 from unittest import TestCase
 from zipfile import ZipFile
 
@@ -32,6 +34,216 @@ _PRESENTATION_NOTES = (
         "What is model interpretability ?",
     ),
 )
+
+
+# Document queries and exports
+
+
+def test_unit_selection_and_lookup() -> None:
+    """Use stored numbers and exact sheet titles, keeping source order."""
+    page = sp.ContentUnit(4, "page")
+    sheet = sp.ContentUnit(1, "sheet", title="Revenue")
+    section = sp.ContentUnit(2, "section", title="Revenue")
+    slide = sp.ContentUnit(4, "slide")
+    other = sp.ContentUnit(7, "page")
+    units = [section, page, sheet, slide, other]
+    doc = sp.ExtractedDocument("mixed", units=units)
+    tc.assertEqual(units, list(doc.iter_units()))
+    tc.assertEqual([page, other], list(doc.iter_units(kind="page")))
+    tc.assertEqual([page, other], doc.pages)
+    tc.assertEqual([sheet], doc.sheets)
+    tc.assertEqual([section], doc.sections)
+    tc.assertEqual([section], list(doc.iter_sections()))
+    tc.assertEqual([slide], doc.slides)
+    tc.assertIs(page, doc.get_page(4))
+    tc.assertIs(other, doc.get_page(7))
+    tc.assertIs(slide, doc.get_slide(4))
+    tc.assertIs(sheet, doc.get_sheet("Revenue"))
+    tc.assertIsNone(doc.get_sheet("revenue"))
+    tc.assertIsNone(doc.get_slide(1))
+    tc.assertIsNone(doc.get_page(1))
+    tc.assertIsNone(doc.get_page(0))
+    tc.assertIsNone(doc.get_page(-1))
+
+
+def test_selections_are_fresh_lists_of_original_records() -> None:
+    """Keep edits to a selection independent of the canonical unit lists."""
+    image = sp.ImageAsset(1)
+    table = sp.Table([["A"]])
+    link = sp.Annotation("hyperlink", "Read", target="https://example.org")
+    note = sp.Annotation("note", "Check")
+    page = sp.ContentUnit(1, "page", images=[image], annotations=[note])
+    other = sp.ContentUnit(2, "page", tables=[table], annotations=[link])
+    doc = sp.ExtractedDocument("pdf", units=[page, other])
+    tc.assertTrue(doc.has_images)
+    tc.assertTrue(doc.has_tables)
+    tc.assertTrue(doc.has_annotations)
+    tc.assertFalse(doc.has_attachments)
+    doc.pages.clear()
+    doc.images.clear()
+    doc.tables.clear()
+    doc.annotations.clear()
+    tc.assertIs(page, doc.pages[0])
+    tc.assertIs(image, doc.images[0])
+    tc.assertIs(table, doc.tables[0])
+    tc.assertEqual([note, link], doc.annotations)
+    tc.assertIs(link, next(doc.iter_links()))
+    tc.assertEqual([link], list(doc.iter_links()))
+    doc.units.pop()
+    tc.assertFalse(doc.has_tables)
+    tc.assertEqual([note], doc.annotations)
+    tc.assertEqual([], list(doc.iter_links()))
+
+
+def test_document_without_content() -> None:
+    """Ignore metadata and the empty fallback unit when looking for content."""
+    doc = sp.ExtractedDocument("txt", metadata=sp.DocumentMetadata(title="Metadata"))
+    tc.assertTrue(doc.is_empty)
+    tc.assertFalse(doc.has_images)
+    tc.assertFalse(doc.has_tables)
+    tc.assertFalse(doc.has_annotations)
+    tc.assertFalse(doc.has_attachments)
+    tc.assertEqual([], doc.images)
+    tc.assertEqual([], doc.tables)
+    tc.assertEqual([], doc.annotations)
+    tc.assertEqual([], doc.pages)
+    tc.assertEqual([], doc.sections)
+    tc.assertEqual([], doc.sheets)
+    tc.assertEqual([], doc.slides)
+    tc.assertEqual([], list(doc.iter_headings()))
+    tc.assertEqual([], list(doc.iter_toc_entries()))
+    tc.assertEqual([], list(doc.iter_units(kind="sheet")))
+    tc.assertIsNone(doc.get_sheet("Sales"))
+    doc.units[0].text = " \t\n"
+    tc.assertTrue(doc.is_empty)
+    doc.properties["document.full_text"] = "Intro"
+    tc.assertFalse(doc.is_empty)
+
+
+def test_non_text_content_keeps_document_nonempty() -> None:
+    """Recognize independent content even without rendered text."""
+    for unit in (
+        sp.ContentUnit(1, "page", images=[sp.ImageAsset(1)]),
+        sp.ContentUnit(1, "sheet", tables=[sp.Table([[0]])]),
+        sp.ContentUnit(1, "slide", annotations=[sp.Annotation("note", "Hello")]),
+        sp.ContentUnit(1, "section", title="Title"),
+        sp.ContentUnit(1, "section", heading_path=["Heading"]),
+        sp.ContentUnit(1, "document", text="Body"),
+    ):
+        with tc.subTest(unit=unit):
+            tc.assertFalse(sp.ExtractedDocument("test", units=[unit]).is_empty)
+    mail = sp.ExtractedDocument("eml", attachments=[sp.Attachment("notes.txt")])
+    tc.assertTrue(mail.has_attachments)
+    tc.assertFalse(mail.is_empty)
+    toc = sp.TableOfContents(entries=[sp.TocEntry("Introduction")])
+    tc.assertFalse(sp.ExtractedDocument("docx", tables_of_contents=[toc]).is_empty)
+
+
+def test_heading_paths_preserve_intermediate_headings() -> None:
+    """Include the Word parent heading that has no separate body unit."""
+    (doc,) = sp.read_file(_RESOURCES / "modern_ms/word/headings.docx")
+    tc.assertEqual(
+        [
+            "Sample Document",
+            "Headings",
+            "Lists",
+            "Links",
+            "Images",
+            "Tables",
+            "Simple Tables",
+            "Complex Tables",
+            "Columns",
+        ],
+        list(doc.iter_headings()),
+    )
+
+
+def test_heading_fallbacks() -> None:
+    """Keep repeated headings and ignore blank labels and sheet names."""
+    doc = sp.ExtractedDocument(
+        "mixed",
+        units=[
+            sp.ContentUnit(1, "section", title="Intro"),
+            sp.ContentUnit(2, "chapter", title="Intro"),
+            sp.ContentUnit(3, "section", title=" "),
+            sp.ContentUnit(4, "sheet", title="Revenue"),
+            sp.ContentUnit(5, "section", heading_path=["A", "B"]),
+            sp.ContentUnit(6, "section", heading_path=["A", "B"]),
+        ],
+    )
+    tc.assertEqual(["Intro", "Intro", "A", "B", "B"], list(doc.iter_headings()))
+
+
+def test_toc_entry_traversal() -> None:
+    """Visit multiple outlines and nested entries in reading order."""
+    detail = sp.TocEntry("Detail")
+    child = sp.TocEntry("Child", sections=[detail])
+    root = sp.TocEntry("Root", sections=[child])
+    sibling = sp.TocEntry("Next")
+    appendix = sp.TocEntry("Appendix")
+    doc = sp.ExtractedDocument(
+        "pdf",
+        tables_of_contents=[
+            sp.TableOfContents(entries=[root, sibling]),
+            sp.TableOfContents(entries=[appendix]),
+        ],
+    )
+    tc.assertEqual([root, sibling, appendix], list(doc.iter_toc_entries()))
+    visited = list(doc.iter_toc_entries(recursive=True))
+    tc.assertEqual([root, child, detail, sibling, appendix], visited)
+    tc.assertIs(detail, visited[2])
+
+
+def test_document_exports_use_the_existing_wire_format() -> None:
+    """Preserve the versioned schema and binary omission and inclusion modes."""
+    doc = sp.ExtractedDocument(
+        "txt",
+        units=[sp.ContentUnit(1, "document", text="Café")],
+        attachments=[sp.Attachment("notes.txt", data=b"Hello")],
+    )
+    tc.assertEqual(sp.document_to_dict(doc), doc.to_dict())
+    tc.assertEqual(sp.document_to_json(doc), doc.to_json())
+    tc.assertIsNone(sp.document_from_json(doc.to_json()).attachments[0].data)
+    tc.assertEqual(doc, sp.document_from_dict(doc.to_dict(binary="base64")))
+    tc.assertEqual(doc, sp.document_from_json(doc.to_json(binary="base64")))
+    tc.assertEqual("Café", doc.to_markdown())
+    tc.assertEqual(sp.render_markdown(doc), doc.to_markdown())
+    for export in (doc.to_json, doc.to_dict):
+        with tc.assertRaises(sp.InvalidConfigurationError) as raised:
+            export(binary=cast(Any, "hex"))
+        tc.assertEqual("Unsupported binary mode: hex", str(raised.exception))
+        with tc.assertRaises(TypeError) as invalid:
+            export(binary=cast(Any, None))
+        tc.assertEqual("binary must be a string", str(invalid.exception))
+
+
+def test_real_sheet_lookup_and_export() -> None:
+    """Use normalized sheet units from an extracted workbook."""
+    (doc,) = sp.read_file(_RESOURCES / "modern_ms/excel/mwe.xlsx")
+    sheet = doc.get_sheet("Blatt 1")
+    tc.assertIs(doc.units[0], sheet)
+    tc.assertEqual([{"ColA": 1, "ColB": 2}], doc.tables[0].to_dicts())
+    tc.assertEqual(sp.render_markdown(doc), doc.to_markdown())
+
+
+def test_toc_traversal_skips_cycles_but_preserves_shared_entries() -> None:
+    """Stop at a repeated ancestor while allowing the same child in a new branch."""
+    from itertools import islice
+
+    shared = sp.TocEntry("Shared")
+    first = sp.TocEntry("First", sections=[shared])
+    second = sp.TocEntry("Second", sections=[shared])
+    first.sections.append(first)
+    toc = sp.TableOfContents(entries=[first, second])
+    doc = sp.ExtractedDocument("pdf", tables_of_contents=[toc])
+    entries = doc.iter_toc_entries(recursive=True)
+    tc.assertEqual(
+        ["First", "Shared", "Second", "Shared"],
+        [entry.name for entry in islice(entries, 5)],
+    )
+
+
+# Annotations
 
 
 def test_docx_annotations_preserve_headings_without_comments() -> None:
@@ -315,4 +527,128 @@ def test_odp_comments_inside_presenter_notes_and_tables() -> None:
     )
     tc.assertEqual(
         "[Comment: Check]\n[Comment: Review]\n[Note: Talk now]", deck.full_text
+    )
+
+
+# Attachment traversal
+
+
+def _message() -> sp.ExtractedDocument:
+    """Build nested raw mail containing a plain-text attachment."""
+    child = EmailMessage()
+    child.set_content("Body")
+    child.add_attachment(
+        b"Details",
+        maintype="application",
+        subtype="octet-stream",
+        filename="Detail.TXT",
+    )
+    return sp.ExtractedDocument(
+        format="eml",
+        attachments=[
+            sp.Attachment("Unknown.xyzzy", data=b"unknown"),
+            sp.Attachment("Missing.txt"),
+            sp.Attachment("Child.EML", data=child.as_bytes()),
+            sp.Attachment("Readme", media_type="text/plain", data=b"Done"),
+        ],
+    )
+
+
+def test_attachment_iterators_default_to_direct_children() -> None:
+    """Keep nested attachments opt-in even when the depth limit allows them."""
+    mail = _message()
+
+    tc.assertEqual(mail.attachments, list(mail.iter_attachments()))
+    tc.assertEqual(
+        ["Child.EML", "Readme"],
+        [doc.source.filename for doc in mail.iter_attachment_documents()],
+    )
+    tc.assertEqual(
+        ["Child.EML", "Readme"],
+        [doc.source.filename for doc in mail.iter_attachment_documents(max_depth=2)],
+    )
+
+
+def test_attachment_order_and_depth() -> None:
+    """Preserve direct records, traverse supported children and skip absent payloads."""
+    mail = _message()
+    tc.assertEqual(mail.attachments, list(mail.iter_attachments()))
+    tc.assertEqual(
+        ["Unknown.xyzzy", "Missing.txt", "Child.EML", "Detail.TXT", "Readme"],
+        [item.filename for item in mail.iter_attachments(recursive=True)],
+    )
+    tc.assertEqual(
+        mail.attachments, list(mail.iter_attachments(recursive=True, max_depth=1))
+    )
+    tc.assertEqual(
+        ["Child.EML", "Readme"],
+        [
+            doc.source.filename
+            for doc in mail.iter_attachment_documents(recursive=False)
+        ],
+    )
+    tc.assertEqual(
+        ["Body", "Details", "Done"],
+        [doc.full_text for doc in mail.iter_attachment_documents(recursive=True)],
+    )
+    tc.assertEqual(
+        ["Body", "Done"],
+        [doc.full_text for doc in mail.iter_attachment_documents(max_depth=1)],
+    )
+    tc.assertIsNone(mail.attachments[2].extracted_document)
+
+
+def test_preparsed_documents_and_cycles() -> None:
+    """Reuse existing documents, even without payloads, and terminate cycles."""
+    parent = sp.ExtractedDocument(format="msg")
+    child = sp.ExtractedDocument(format="eml")
+    parent.attachments.append(sp.Attachment("child.eml", extracted_document=child))
+    child.attachments.append(sp.Attachment("parent.msg", extracted_document=parent))
+    tc.assertEqual([child], list(parent.iter_attachment_documents(recursive=True)))
+    tc.assertEqual(
+        ["child.eml", "parent.msg"],
+        [item.filename for item in parent.iter_attachments(recursive=True)],
+    )
+
+
+def test_multiple_documents_in_one_attachment() -> None:
+    """Yield every archive member in order."""
+    data = BytesIO()
+    with ZipFile(data, "w") as archive:
+        archive.writestr("a.txt", b"First")
+        archive.writestr("b.txt", b"Second")
+    mail = sp.ExtractedDocument(
+        format="msg", attachments=[sp.Attachment("Bundle.zip", data=data.getvalue())]
+    )
+    tc.assertEqual(
+        ["First", "Second"], [doc.full_text for doc in mail.iter_attachment_documents()]
+    )
+
+
+def test_traversal_limits_and_errors() -> None:
+    """Stop at a zero depth and propagate real extraction errors lazily."""
+    mail = _message()
+    tc.assertEqual([], list(mail.iter_attachments(recursive=True, max_depth=0)))
+    tc.assertEqual([], list(mail.iter_attachment_documents(max_depth=0)))
+    with tc.assertRaises(ValueError) as raised:
+        list(mail.iter_attachment_documents(max_depth=-1))
+    tc.assertEqual("max_depth must be non-negative", str(raised.exception))
+    mail.attachments = [sp.Attachment("Broken.pdf", data=b"invalid")]
+    with tc.assertRaises(sp.ExtractionFailedError):
+        list(mail.iter_attachment_documents())
+
+
+def test_extensionless_attachments_do_not_stop_traversal() -> None:
+    """Skip unknown dotfiles and extensionless names, including under dotted folders."""
+    mail = sp.ExtractedDocument(
+        format="eml",
+        attachments=[
+            sp.Attachment(".DS_Store", data=b"unknown"),
+            sp.Attachment("a.b/README", data=b"unknown"),
+            sp.Attachment("README", media_type="  ", data=b"unknown"),
+            sp.Attachment("notes.txt", data=b"After"),
+        ],
+    )
+    tc.assertEqual(
+        ["After"], [doc.full_text for doc in mail.iter_attachment_documents()]
     )
