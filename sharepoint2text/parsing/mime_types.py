@@ -22,6 +22,7 @@ MIME_TYPE_MAPPING = {
     "application/vnd.oasis.opendocument.formula": "odf",
     # Apple iWork
     "application/vnd.apple.keynote": "key",
+    "application/vnd.apple.pages": "pages",
     "application/vnd.apple.numbers": "numbers",
     # Plain text variants
     "text/csv": "csv",

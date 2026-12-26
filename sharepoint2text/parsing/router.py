@@ -58,6 +58,7 @@ _EXTRACTOR_REGISTRY: dict[str, str] = {
     "odf": "odf",
     # Apple iWork
     "key": "key",
+    "pages": "pages",
     "numbers": "numbers",
     # Email formats
     "msg": "msg",
@@ -220,6 +221,12 @@ def _load_registered_extractor(extractor_key: str) -> Any:
             )
 
             return read_odf
+        case "pages":
+            from sharepoint2text.parsing.extractors.osx.pages_extractor import (
+                read_pages,
+            )
+
+            return read_pages
         case "numbers":
             from sharepoint2text.parsing.extractors.osx.numbers_extractor import (
                 read_numbers,
