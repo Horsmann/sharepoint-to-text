@@ -1,239 +1,17 @@
-import logging
-import struct
-import typing
-from pathlib import Path
-from unittest import TestCase
-from unittest.mock import patch
+"""Verify legacy DOC extraction."""
 
-import sharepoint2text as sp
-from sharepoint2text import read_file
-from sharepoint2text.parsing.exceptions import (
-    ExtractionFileEncryptedError,
-)
-from sharepoint2text.parsing.extractors.ms_legacy import xls_extractor
+from unittest import TestCase
+
+from sharepoint2text.parsing.exceptions import ExtractionFileEncryptedError
 from sharepoint2text.parsing.extractors.ms_legacy.doc_extractor import read_doc
-from sharepoint2text.parsing.extractors.ms_legacy.ppt_extractor import read_ppt
-from sharepoint2text.parsing.extractors.ms_legacy.rtf_extractor import read_rtf
-from sharepoint2text.parsing.extractors.ms_legacy.xls_extractor import read_xls
 from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.tests.extractors.utils import (
     normalize_text,
     read_file_to_file_like,
 )
 
-logger = logging.getLogger(__name__)
-
 tc = TestCase()
 tc.maxDiff = None
-
-RESOURCES = Path(__file__).parents[1] / "resources"
-
-
-####################
-# Legacy Microsoft #
-####################
-
-
-def test_read_xls_1() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/pb_2011_1_gen_web.xls"
-
-    xls: ExtractedDocument = next(read_xls(file_like=read_file_to_file_like(path=path)))
-
-    tc.assertEqual(13, len(xls.units))
-    tc.assertEqual("2007-09-19T14:21:02", xls.metadata.created)
-    tc.assertEqual("2011-06-01T13:54:08", xls.metadata.modified)
-    tc.assertEqual("European Commission", xls.metadata.properties["xls.company"])
-
-    # iterator
-    tc.assertEqual(0, len(list(xls.iter_images())))
-    tc.assertEqual(13, len(list(xls.iter_tables())))
-
-    xls_it = iter(xls.units)
-    # test first page
-    s1 = next(xls_it).text
-    expected = (
-        "EUROPEAN UNION\n"
-        "                             European Commission\n"
-        "  Directorate-General for Mobility and Transport\n"
-    )
-    tc.assertEqual(expected, s1[:113])
-
-    # test second page
-    s2 = next(xls_it).text
-    tc.assertIn(
-        "The content of this pocketbook is based on a range of sources including Eurostat",
-        s2,
-    )
-
-    # all text
-    tc.assertIsNotNone(xls.full_text)
-
-    #########
-    # Units #
-    #########
-    units = list(xls.units)
-    tc.assertEqual(1, units[0].number)
-    tc.assertEqual("sheet", units[0].kind)
-    tc.assertEqual("Title", units[0].title)
-
-
-def test_read_xls_2() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/mwe.xls"
-    xls: ExtractedDocument = next(read_xls(file_like=read_file_to_file_like(path=path)))
-    tc.assertEqual(
-        "colA  colB\n   1     2",
-        xls.full_text,
-    )
-
-    tc.assertEqual(0, len(list(xls.iter_images())))
-    tc.assertEqual(1, len(list(xls.iter_tables())))
-    tc.assertEqual((2, 2), list(xls.iter_tables())[0].dimensions)
-
-    #########
-    # Units #
-    #########
-    tc.assertEqual(1, len(list(xls.units)))
-    units = list(xls.units)
-    tc.assertListEqual([["colA", "colB"], [1, 2]], units[0].tables[0].rows)
-    tc.assertEqual((2, 2), units[0].tables[0].dimensions)
-
-
-def test_read_xls_3_images() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/xls_with_images.xls"
-    xls: ExtractedDocument = next(read_xls(file_like=read_file_to_file_like(path=path)))
-
-    images = list(xls.iter_images())
-    tc.assertEqual(1, len(images))
-    tc.assertEqual(1, len(list(xls.iter_images())))
-    tc.assertEqual(1, images[0].number)
-    tc.assertEqual(183928, images[0].properties["xls.size_bytes"])
-    tc.assertEqual("image/jpeg", images[0].media_type)
-    tc.assertEqual(800, images[0].width)
-    tc.assertEqual(450, images[0].height)
-
-    #########
-    # Units #
-    #########
-    tc.assertEqual(3, len(list(xls.units)))
-    units = list(xls.units)
-    tc.assertEqual(183928, len(units[0].images[0].data))
-    tc.assertEqual(1, units[0].images[0].number)
-    tc.assertEqual("image/jpeg", units[0].images[0].media_type)
-    tc.assertEqual(800, units[0].images[0].width)
-    tc.assertEqual(450, units[0].images[0].height)
-
-
-def test_read_ppt() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/eurouni2.ppt"
-    ppt: ExtractedDocument = next(read_ppt(read_file_to_file_like(path=path)))
-
-    tc.assertEqual(48, len(ppt.units))
-    tc.assertEqual(48, len(ppt.units))
-    # test first slide
-    slide_1 = ppt.units[0]
-    tc.assertEqual("European Union", slide_1.title)
-    tc.assertEqual(1, slide_1.number)
-    tc.assertEqual("Institutions and functions", slide_1.text)
-    tc.assertListEqual([], slide_1.annotations)
-
-    # test iterator
-    tc.assertEqual(48, len(list(ppt.units)))
-    tc.assertEqual(6, len(list(ppt.iter_images())))
-    tc.assertEqual(0, len(list(ppt.iter_tables())))
-
-    # test full text
-    tc.assertEqual("European Union", ppt.full_text[:14])
-
-
-def test_read_ppt__presentation_with_notes() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/slide_with_notes.ppt"
-    ppt: ExtractedDocument = next(
-        read_ppt(file_like=read_file_to_file_like(path=path), path=path)
-    )
-
-    tc.assertListEqual(
-        ["This is an example text in the notes section"],
-        [annotation.text for annotation in ppt.units[0].annotations],
-    )
-
-
-def test_read_ppt__image_extraction() -> None:
-    """Test image extraction from legacy PPT files."""
-    path = "sharepoint2text/tests/resources/legacy_ms/ppt_with_images.ppt"
-    ppt: ExtractedDocument = next(read_ppt(read_file_to_file_like(path=path)))
-
-    tc.assertEqual("", ppt.full_text)
-
-    # Basic structure
-    tc.assertEqual(2, len(ppt.units))
-    tc.assertEqual(2, len(ppt.units))
-
-    # Image extraction
-    images = list(ppt.iter_images())
-    tc.assertEqual(2, len(images))
-
-    # First image (PNG)
-    img1 = images[0]
-    tc.assertEqual("image/png", img1.media_type)
-    tc.assertEqual(1, img1.number)
-    tc.assertEqual(1, img1.properties["ppt.slide_number"])
-    tc.assertEqual(1718, img1.width)
-    tc.assertEqual(348, img1.height)
-    tc.assertEqual(83623, img1.properties["ppt.size_bytes"])
-
-    # Verify PNG data starts with correct signature
-    tc.assertEqual(b"\x89PNG\r\n\x1a\n", (img1.data or b"")[:8])
-
-    # Second image (JPEG)
-    img2 = images[1]
-    tc.assertEqual("image/jpeg", img2.media_type)
-    tc.assertEqual(2, img2.number)
-    tc.assertEqual(2, img2.properties["ppt.slide_number"])
-    tc.assertEqual(800, img2.width)
-    tc.assertEqual(450, img2.height)
-    tc.assertEqual(183928, img2.properties["ppt.size_bytes"])
-
-    # Verify JPEG data starts with correct signature
-    tc.assertEqual(b"\xff\xd8\xff", (img2.data or b"")[:3])
-
-    tc.assertEqual(1, img1.number)
-    tc.assertEqual("image/png", img1.media_type)
-    tc.assertEqual(1718, img1.width)
-    tc.assertEqual(348, img1.height)
-
-    #########
-    # Units #
-    #########
-    units = list(ppt.units)
-    tc.assertEqual(2, len(units))
-    tc.assertEqual("", units[0].text)
-    tc.assertEqual(1, len(units[0].images))
-    tc.assertEqual(1, len(units[1].images))
-
-
-def test_read_ppt__image_flag() -> None:
-    """Test legacy .ppt image extraction can be disabled with ignore_images."""
-    path = "sharepoint2text/tests/resources/legacy_ms/ppt_with_images.ppt"
-
-    result_with_images: ExtractedDocument = next(
-        read_ppt(
-            file_like=read_file_to_file_like(path=path),
-            path=path,
-            ignore_images=False,
-        ),
-    )
-    tc.assertEqual(2, len(list(result_with_images.iter_images())))
-    tc.assertEqual(2, sum(len(slide.images) for slide in result_with_images.units))
-
-    result_without_images: ExtractedDocument = next(
-        read_ppt(
-            file_like=read_file_to_file_like(path=path),
-            path=path,
-            ignore_images=True,
-        ),
-    )
-    tc.assertEqual(0, len(list(result_without_images.iter_images())))
-    tc.assertEqual(0, sum(len(slide.images) for slide in result_without_images.units))
 
 
 def test_read_doc() -> None:
@@ -421,6 +199,7 @@ def test_read_doc() -> None:
 
 
 def test_read_doc__image_extraction_1() -> None:
+    """Verify an embedded Word image."""
     path = "sharepoint2text/tests/resources/legacy_ms/legacy_doc_image.doc"
 
     doc: ExtractedDocument = next(read_doc(file_like=read_file_to_file_like(path=path)))
@@ -446,6 +225,7 @@ def test_read_doc__image_extraction_1() -> None:
 
 
 def test_read_doc__image_extraction_2() -> None:
+    """Verify extraction of multiple Word images."""
     path = "sharepoint2text/tests/resources/legacy_ms/legacy_doc_multi_image.doc"
     doc: ExtractedDocument = next(read_doc(file_like=read_file_to_file_like(path=path)))
     images = list(doc.iter_images())
@@ -466,6 +246,7 @@ def test_read_doc__image_extraction_2() -> None:
 
 
 def test_read_doc__incorrectly_suffixed_file() -> None:
+    """Verify text and filename for a document with a misleading extension."""
     path = "sharepoint2text/tests/resources/legacy_ms/ECE-TRANS-2021-24e.DOC"
     doc: ExtractedDocument = next(
         read_doc(file_like=read_file_to_file_like(path=path), path=path)
@@ -477,6 +258,7 @@ def test_read_doc__incorrectly_suffixed_file() -> None:
 
 
 def test_read_doc__heading_units() -> None:
+    """Verify content units created from Word headings."""
     path = "sharepoint2text/tests/resources/legacy_ms/headings.doc"
     doc: ExtractedDocument = next(
         read_doc(file_like=read_file_to_file_like(path=path), path=path)
@@ -523,6 +305,7 @@ def test_read_doc__heading_units() -> None:
 
 
 def test_read_doc__unit_structure() -> None:
+    """Verify the structure of Word content units."""
     path = "sharepoint2text/tests/resources/legacy_ms/word_structure.doc"
     doc: ExtractedDocument = next(read_doc(file_like=read_file_to_file_like(path=path)))
 
@@ -556,154 +339,8 @@ def test_read_doc__unit_structure() -> None:
     tc.assertEqual("The text of chapter 2", unit5.text)
 
 
-def test_read_ppt_units() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/slide_headlines.ppt"
-    pptx: ExtractedDocument = next(read_ppt(read_file_to_file_like(path=path)))
-
-    units = list(pptx.units)
-    tc.assertEqual(2, len(units))
-    tc.assertEqual("My Slide Title", units[0].title)
-    tc.assertEqual(1, units[0].number)
-    tc.assertEqual("", units[0].text)
-    tc.assertEqual("Another Slide", units[1].title)
-    tc.assertEqual("Good day!", units[1].text)
-    tc.assertEqual(2, units[1].number)
-
-
-def test_read_rtf() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/2025.144.un.rtf"
-    rtf_gen: typing.Generator[ExtractedDocument] = read_rtf(
-        file_like=read_file_to_file_like(path=path)
-    )
-
-    rtfs = list(rtf_gen)
-    tc.assertEqual(1, len(rtfs))
-
-    rtf = rtfs[0]
-    full_text = rtf.full_text
-    tc.assertEqual("c1\nSouth Australia", full_text[:18])
-    tc.assertEqual("\non 18 December 2025\nNo 144 of 2025", full_text[-35:])
-
-    tc.assertEqual(0, len(list(rtf.iter_images())))
-    tc.assertEqual(0, len(list(rtf.iter_tables())))
-
-    units = list(rtf.units)
-    tc.assertEqual(1, len(units))
-    tc.assertEqual("c1\n\nSouth Australia", units[0].text[:19])
-    tc.assertEqual(1, units[0].number)
-    tc.assertEqual("page", units[0].kind)
-
-
-def test_read_rtf_tables_1() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/CULT-OJ-2024-10-03-1_DE.rtf"
-    rtf_gen: typing.Generator[ExtractedDocument] = read_rtf(
-        file_like=read_file_to_file_like(path=path), path=path
-    )
-
-    rtfs = list(rtf_gen)
-    tc.assertEqual(1, len(rtfs))
-    tc.assertEqual("Europäisches Parlament\n2024-2029", rtfs[0].full_text[:32])
-    tables = list(rtfs[0].iter_tables())
-    tc.assertEqual(2, len(tables))
-
-    tc.assertEqual((2, 2), tables[0].dimensions)
-    tc.assertEqual((4, 4), tables[1].dimensions)
-
-    tc.assertListEqual(
-        [["Europäisches Parlament\n2024-2029", ""], ["", ""]],
-        list(rtfs[0].units)[0].tables[0].rows,
-    )
-    tc.assertListEqual(
-        [
-            ["Verfasserin der Stellungnahme:", "", "", ""],
-            ["", "Nela Riehl (Verts/ALE)", "", ""],
-            ["Federführend:", "", "", ""],
-            [
-                "",
-                "BUDG",
-                "Victor Negrescu (S&D)\nNiclas Herbst (PPE)",
-                "DT\xa0–\xa0PE763.050v01-00",
-            ],
-        ],
-        list(rtfs[0].units)[0].tables[1].rows,
-    )
-
-
-def test_read_rtf_tables_2() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/02_dept_transport.rtf"
-    rtf_gen: typing.Generator[ExtractedDocument] = read_rtf(
-        file_like=read_file_to_file_like(path=path)
-    )
-
-    rtfs = list(rtf_gen)
-    tc.assertEqual(1, len(rtfs))
-
-    tables = list(rtfs[0].iter_tables())
-    tc.assertEqual(23, len(tables))
-
-
-def test_password_protected__xls() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/password_protected/xls-password-protected-pw123.xls"
-    with tc.assertRaises(ExtractionFileEncryptedError):
-        list(read_xls(file_like=read_file_to_file_like(path=path), path=path))
-
-
 def test_password_protected__doc() -> None:
+    """Verify that encrypted DOC input raises the encryption error."""
     path = "sharepoint2text/tests/resources/legacy_ms/password_protected/doc-password-protected-pw123.doc"
     with tc.assertRaises(ExtractionFileEncryptedError):
         list(read_doc(file_like=read_file_to_file_like(path=path), path=path))
-
-
-def test_legacy_excel_comment_only_sheet() -> None:
-    """Read a BIFF4 worksheet with a single NOTE record and no cell values."""
-    data = (
-        bytes.fromhex("0904 0600 0000 1000 0000 1c00 0b00 0200 1b00 0500")
-        + b"Check"
-        + bytes.fromhex("0a00 0000")
-    )
-    (doc,) = sp.read_bytes(data, extension="xls", extract_annotations=True)
-    tc.assertEqual(
-        [sp.Annotation("comment", "Check", None, "AB3")], list(doc.iter_annotations())
-    )
-    tc.assertEqual("[Comment: AB3: Check]", doc.full_text)
-
-
-def test_image_free_xls_never_unpacks_an_image_record() -> None:
-    """Avoid interpreting unrelated workbook data as OfficeArt headers."""
-    path = RESOURCES / "legacy_ms/mwe.xls"
-    with patch.object(
-        xls_extractor, "_RECORD_HEADER", wraps=xls_extractor._RECORD_HEADER
-    ) as header:
-        (document,) = read_file(path)
-
-    tc.assertEqual([], list(document.iter_images()))
-    tc.assertEqual([["colA", "colB"], [1, 2]], document.units[0].tables[0].rows)
-    tc.assertEqual(0, header.unpack_from.call_count)
-
-
-def test_xls_recovers_after_invalid_records_and_skips_embedded_signatures() -> None:
-    """Skip truncated headers, invalid lengths and apparent records inside images."""
-    header = struct.Struct("<HHI")
-    png = 0xF01E
-    jpeg = 0xF01D
-    single_uid = bytes(17)
-    double_uid = bytes(33)
-    nested = header.pack(0, jpeg, 20) + single_uid + b"bad"
-    payload = b"start" + nested
-    data = (
-        b"\x1e\xf0"
-        + header.pack(0, png, 0)
-        + header.pack(0, jpeg, 0xFFFFFFFF)
-        + header.pack(0, png, len(single_uid))
-        + single_uid
-        + header.pack(0, png, len(single_uid) + len(payload))
-        + single_uid
-        + payload
-        + header.pack(0x46B0, jpeg, len(double_uid) + 3)
-        + double_uid
-        + b"end"
-        + b"\x00\x00\x1e\xf0"
-    )
-    tc.assertEqual(
-        [(png, payload), (jpeg, b"end")], list(xls_extractor._iter_blips(data))
-    )
