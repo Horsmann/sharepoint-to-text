@@ -4,6 +4,7 @@ import typing
 import zipfile
 from unittest import TestCase
 
+import sharepoint2text as sp
 from sharepoint2text.parsing.exceptions import (
     ExtractionFileEncryptedError,
 )
@@ -16,6 +17,7 @@ from sharepoint2text.parsing.extractors.mail.mbox_email_extractor import (
 )
 from sharepoint2text.parsing.extractors.mhtml_extractor import read_mhtml
 from sharepoint2text.parsing.models import ExtractedDocument, SourceMetadata
+from sharepoint2text.tests.test_epub_toc import _book
 
 logger = logging.getLogger(__name__)
 
@@ -288,6 +290,17 @@ def test_read_html__2() -> None:
     )
 
 
+def test_html_table_line_breaks_separate_words() -> None:
+    """Keep words separated across hard line breaks in captions and cells."""
+    (doc,) = sp.read_bytes(
+        b"<table><caption>One<br/>two</caption><tr><td>First<br/>last</td></tr></table>",
+        extension="html",
+    )
+    tc.assertEqual(
+        [sp.Table(rows=[["First last"]], caption="One two")], list(doc.iter_tables())
+    )
+
+
 def test_read_epub__1() -> None:
     """Test EPUB extraction with a sample EPUB file."""
     path = "sharepoint2text/tests/resources/epub/sample.epub"
@@ -444,6 +457,36 @@ def test_read_epub__2() -> None:
     tc.assertEqual("§ 1\n\nGeltungsbereich\n\n(1)", units[3].text[:25])
     # last page
     tc.assertEqual("§ 19\n\nÜbergangsvorschriften", units[-1].text[:27])
+
+
+def test_epub_nested_tables_keep_order_captions_and_cell_tails() -> None:
+    """Keep inner rows separate while preserving inline labels and surrounding prose."""
+    chapter = b"""<html><body><p>Before</p><table><caption> Sales <b>report</b> </caption>
+    <thead><tr><th>Title</th><th>Total</th></tr></thead><tbody>
+    <tr><td>A<b>B</b><table><caption>Details</caption>
+    <tr><td>Inner</td></tr></table>after</td><td>5</td></tr></tbody></table>
+    <table><tr><td>Last</td></tr></table><p>After</p></body></html>"""
+    result = io.BytesIO()
+    with (
+        zipfile.ZipFile(io.BytesIO(_book())) as source,
+        zipfile.ZipFile(result, "w") as archive,
+    ):
+        for path in source.namelist():
+            archive.writestr(
+                path, chapter if path == "Book/Text/part 1.xhtml" else source.read(path)
+            )
+    (doc,) = sp.read_bytes(result, filename="Example.epub")
+    tc.assertEqual(
+        [
+            sp.Table(
+                rows=[["Title", "Total"], ["AB after", "5"]], caption="Sales report"
+            ),
+            sp.Table(rows=[["Inner"]], caption="Details"),
+            sp.Table(rows=[["Last"]]),
+        ],
+        list(doc.iter_tables()),
+    )
+    tc.assertEqual("Before\n\nAfter", doc.full_text)
 
 
 def test_read_mhtml() -> None:
