@@ -8,7 +8,7 @@ Every supported format returns the same `ExtractedDocument` model. The public
 API does not expose format-specific result classes or direct extractor
 functions.
 
-**Upgrading from 3.0.0?** The [3.1.0 migration guide](MIGRATION__3.0.0_to_3.1.0.md)
+**Upgrading from 3.0.0?** The [4.0.0 migration guide](MIGRATION__3.0.0_to_4.0.0.md)
 covers the required move to `options=` and changes to CLI unit output.
 
 ## Installation

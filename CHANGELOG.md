@@ -21,7 +21,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   byte counts. ZIP thresholds must be positive and finite.
 - Move extraction settings into `ExtractionOptions` and pass them through
   `options=`. Individual reader keywords and the positional file-size limit
-  now raise `TypeError`. See the [3.0.0 to 3.1.0 migration guide](MIGRATION__3.0.0_to_3.1.0.md)
+  now raise `TypeError`. See the [3.0.0 to 4.0.0 migration guide](MIGRATION__3.0.0_to_4.0.0.md)
   for Python and CLI examples.
 - [`--json-unit`](doc/cli.md#unit-json) now returns one envelope per document
   instead of one per unit. Iterate over all of `document.units` to read every

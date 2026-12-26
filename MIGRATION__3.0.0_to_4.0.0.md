@@ -1,16 +1,16 @@
-# Migrating from 3.0.0 to 3.1.0
+# Migrating from 3.0.0 to 4.0.0
 
-**3.1.0 is a breaking release.** If you use Python, check how you pass
+**4.0.0 is a breaking release.** If you use Python, check how you pass
 extraction settings and replace every `read_many` call with `read_folder`.
 If you consume CLI output, check any code that assumes one `--json-unit`
-result per page, slide, or sheet. These changes can affect
-applications that normally accept any 3.x release.
+result per page, slide, or sheet.
 
 Pin `sharepoint-to-text==3.0.0` until you can update and test your integration.
-When 3.1.0 is available, upgrade the dependency and regenerate your lockfile.
+When 4.0.0 is available, update any version constraints that exclude 4.x
+and regenerate your lockfile.
 
 ```bash
-uv add "sharepoint-to-text==3.1.0"
+uv add "sharepoint-to-text==4.0.0"
 ```
 
 The Python import remains `import sharepoint2text as sp`. Readers still return
@@ -22,7 +22,7 @@ settings, such as `sp.read_file("report.pdf")`, need no syntax changes.
 Update imports as well as calls. There is no `read_many` alias, and
 `read_folder` rejects both old selection keywords with `TypeError`.
 
-| 3.0.0 | 3.1.0 |
+| 3.0.0 | 4.0.0 |
 |---|---|
 | `sp.read_many("docs", extract_all_supported=True)` | `sp.read_folder("docs")` |
 | `sp.read_many("docs", suffixes=[".pdf"])` | `sp.read_folder("docs", extensions=[".pdf"])` |
@@ -54,13 +54,13 @@ folder = sp.read_many(
 )
 ```
 
-In 3.1.0, the old positional size limit and individual extraction keywords
+In 4.0.0, the old positional size limit and individual extraction keywords
 raise `TypeError`, even when you also pass `options=`. There is no compatibility
 mode. Construct `ExtractionOptions` once and pass it by keyword. Keep
 source hints and folder selection on the reader.
 
 ```python
-# 3.1.0
+# 4.0.0
 import sharepoint2text as sp
 
 options = sp.ExtractionOptions(max_file_size=20 * 1024**2, include_images=False)
@@ -80,7 +80,7 @@ folder = sp.read_folder("reports", extensions=[".pdf"], recursive=False, options
 Rename these two keys before constructing the options object. The old
 names raise `TypeError`.
 
-| 3.0.0 reader argument | 3.1.0 option | Default behavior |
+| 3.0.0 reader argument | 4.0.0 option | Default behavior |
 |---|---|---|
 | `ignore_images=skip` | `include_images=not skip` | Extract images (`True`). |
 | `extract_annotations=enabled` | `annotations_in_text=enabled` | Keep annotations out of text (`False`). |
@@ -142,7 +142,7 @@ Keep `include_attachments=True` on the parent if you need the payloads.
 ### Separate input size from PDF decompression
 
 In 3.0.0, increasing or disabling the input limit could also relax pypdf's
-stream limits. In 3.1.0, `max_file_size=0` only disables the input check.
+stream limits. In 4.0.0, `max_file_size=0` only disables the input check.
 Leave `pdf_decompression_limit` unset to preserve the active pypdf limits.
 If a trusted PDF requires a larger stream limit, set it separately in bytes.
 
@@ -193,7 +193,7 @@ The CLI still accepts extraction flags such as `--no-images` and
 `--max-file-size-mb`. Keep your existing shell flags.
 
 **Change loops that consume `--json-unit`.** In 3.0.0 a three-page PDF yielded
-three array elements, each containing a single unit. In 3.1.0 it yields one
+three array elements, each containing a single unit. In 4.0.0 it yields one
 element containing all three units. Code that only reads `units[0]` would
 silently drop the other pages.
 
@@ -216,7 +216,7 @@ for envelope in json.loads(Path("units.json").read_text(encoding="utf-8")):
   the `document.full_text` and `epub.toc` properties and keeps metadata,
   attachments, and tables of contents once per document.
 - Both output modes still use version 2 envelopes. Allow the new
-  `tables_of_contents` field in strict JSON validators. The 3.1.0 decoder
+  `tables_of_contents` field in strict JSON validators. The 4.0.0 decoder
   accepts older envelopes without it.
 - Put folder output outside the input tree. Use a distinct output file for
   single-file reads. Mirrored exports can add numeric suffixes to avoid
