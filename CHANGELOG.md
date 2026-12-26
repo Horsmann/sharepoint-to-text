@@ -22,9 +22,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Move extraction settings into `ExtractionOptions` and pass them through
   `options=`. Individual reader keywords and the positional file-size limit
   now raise `TypeError`. See the [3.0.0 to 3.1.0 migration guide](MIGRATION__3.0.0_to_3.1.0.md)
-  for Python examples and changes to `--json-unit` output.
+  for Python and CLI examples.
+- [`--json-unit`](doc/cli.md#unit-json) now returns one envelope per document
+  instead of one per unit. Iterate over all of `document.units` to read every
+  page, slide or sheet. Metadata, attachments and tables of contents appear
+  once per document. Unit mode omits `document.full_text` and `epub.toc`.
 
 ### Added
+- Read modern Apple Pages documents from zipped `.pages` files (IWA) or
+  `application/vnd.apple.pages` input. Extract body text, titles, the heading
+  hierarchy, generated tables of contents, tables, cached chart data and
+  embedded images. With `include_images=False`, image markers keep their
+  positions in the text.
 - Extract modern Apple Numbers (`.numbers`) workbooks with named tables,
   cached chart data and embedded images.
 - Set `archive_errors` on `ExtractionOptions` for ZIP, TAR and 7z
@@ -91,7 +100,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   to five levels by default.
 - [Navigate by chapter and section](README.md#navigate-by-table-of-contents)
   through `ExtractedDocument.tables_of_contents`. Read generated tables of
-  contents in DOCX and ODT, PDF bookmarks, and EPUB 3 navigation or EPUB 2
+  contents in DOCX, ODT and Pages, PDF bookmarks, and EPUB 3 navigation or EPUB 2
   NCX links. Manually typed contents lists alone do not create entries.
 - Import `TableOfContents` and `TocEntry` from `sharepoint2text` to work with
   nested sections, page labels, section text and footnotes where available.
@@ -173,9 +182,6 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve subdirectories for relative input paths and number colliding
   filenames in mirrored exports, such as `report.txt` and `report.2.txt`.
 - Treat folder names such as `report[1]` literally in `read_folder` and the CLI.
-- Group [`--json-unit`](doc/cli.md#unit-json) output by document. Iterate over
-  `document.units` for individual units. Metadata, attachments and tables of
-  contents appear once. Unit mode omits `document.full_text` and `epub.toc`.
 - Remove `--jsonl` and `--jsonl-unit`. Use `--json` and `--json-unit` to
   read arrays of document envelopes.
 - Read each SharePoint folder page once and follow drive pagination.
