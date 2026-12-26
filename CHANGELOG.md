@@ -8,6 +8,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Breaking changes
+- Replace `ignore_images` with `include_images` and invert the value. Rename
+  `extract_annotations` to `annotations_in_text`. Both behaviors keep their
+  previous defaults.
 - Input size limits no longer change PDF decompression limits. Use
   `ExtractionOptions(pdf_decompression_limit=...)` to set a per-stream byte
   limit. The default preserves the active pypdf settings.
@@ -57,14 +60,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read [Apple Keynote presentations](README.md#keynote-presentations) from
   zipped `.key` files (IWA and legacy APXL) or `application/vnd.apple.keynote`
   input. Read presentation metadata, slide text, presenter notes and images
-  from slides and their layouts. Use `extract_annotations=True` to include
+  from slides and their layouts. Use `annotations_in_text=True` to include
   notes in slide text.
 - [Group annotations and read their text](README.md#annotations-speaker-notes-and-comments)
   on units and documents with `annotations_by_kind()` and `annotation_text()`.
   Filter `iter_annotations()` by annotation kind or owning unit kind.
 - Extract [SVG labels and drawing metadata](README.md#svg-drawings) from
   `.svg` files and `image/svg+xml` input. Labels remain available with
-  `ignore_images=True`, including inside archives.
+  `include_images=False`, including inside archives.
 - List built-in extensions and MIME types with
   [`sharepoint2text --list-formats`](doc/cli.md#supported-formats) or the
   Python functions `supported_extensions()` and `supported_mime_types()`.
@@ -99,7 +102,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and does not perform OCR on scans or screenshots.
 - Read PPTX and PPTM speaker notes as slide annotations and traditional
   Excel and ODS comments as sheet annotations with A1 cell addresses.
-  Use `extract_annotations=True` or `--extract-annotations` to include
+  Use `annotations_in_text=True` or `--extract-annotations` to include
   notes and comments in extracted text.
 - Report whether Excel sheets are hidden and read XLSB core metadata.
 
@@ -121,7 +124,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unit.annotation_text(kind="note", unit_kind="slide")`. The ordered annotation
   list and JSON schema are unchanged.
 - ODP keeps comments out of slide text, table cells and presenter notes.
-  Use `extract_annotations=True` to append comments and notes to slide text.
+  Use `annotations_in_text=True` to append comments and notes to slide text.
 - Mirrored CLI exports stream messages from each mailbox into one file
   without buffering the entire mailbox.
 - [HTML and EPUB tables](README.md#extracted-tables) retain their own captions.
@@ -156,7 +159,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read each independent 7z stream at its own offset so later members return
   their own content even when earlier members are skipped.
 - Preserve introductory text and headings in DOCX and DOCM `full_text` with
-  `extract_annotations=True`. Comments follow the complete document body
+  `annotations_in_text=True`. Comments follow the complete document body
   and also appear at the end of the last unit.
 - Protect input files from accidental overwrites through CLI `--output`,
   including symbolic links and hard links. [Folder exports](doc/cli.md#file-and-folder-destinations)
@@ -185,7 +188,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worksheets when the saved dimensions are out of date.
 - Keep ODS comments separate from cell values and account for merged
   cells when determining column positions.
-- Honor `extract_annotations` for documents inside ZIP, TAR and 7z archives.
+- Honor `annotations_in_text` for documents inside ZIP, TAR and 7z archives.
 - Render HTML email bodies as readable text when no visible plain-text
   alternative exists. Preserve the original HTML in EML, MSG and MBOX.
 - Preserve word boundaries across hard line breaks in HTML and EPUB tables.

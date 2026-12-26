@@ -321,7 +321,7 @@ def test_archive_skips_images() -> None:
         read_archive(
             file_like=read_file_to_file_like(path=path),
             path=path,
-            options=ExtractionOptions(ignore_images=True),
+            options=ExtractionOptions(include_images=False),
         )
     )
     tc.assertEqual(2, len(results))
@@ -335,7 +335,7 @@ def test_archive_skips_images() -> None:
         read_archive(
             file_like=read_file_to_file_like(path=path),
             path=path,
-            options=ExtractionOptions(ignore_images=False),
+            options=ExtractionOptions(include_images=True),
         )
     )
     tc.assertEqual(2, len(results))

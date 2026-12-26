@@ -134,13 +134,36 @@ def test_lazy_buffer_size_uses_all_bytes_at_iteration() -> None:
                 tc.assertEqual("abcd", document.full_text)
 
 
+def test_old_extraction_option_names_are_rejected() -> None:
+    """Reject the former names even when passed through a settings dictionary."""
+    for name in ("ignore_images", "extract_annotations"):
+        with tc.subTest(name=name), tc.assertRaises(TypeError):
+            sp.ExtractionOptions(**{name: True})
+
+
+def test_image_and_annotation_options_are_independent() -> None:
+    """Keep annotation records available regardless of text and image choices."""
+    (original,) = sp.read_file(_WORD)
+    tc.assertEqual(6, len(original.annotations))
+    for images in (False, True):
+        for annotations in (False, True):
+            with tc.subTest(images=images, annotations=annotations):
+                options = sp.ExtractionOptions(
+                    include_images=images, annotations_in_text=annotations
+                )
+                (document,) = sp.read_file(_WORD, options=options)
+                tc.assertEqual(_ANNOTATED if annotations else _BODY, document.full_text)
+                tc.assertEqual(original.annotations, document.annotations)
+                tc.assertEqual(original.images if images else [], document.images)
+
+
 def test_extraction_flags_require_booleans() -> None:
     """Reject truthy strings, numbers, and missing flag values."""
     for name in (
-        "ignore_images",
+        "include_images",
         "force_plain_text",
         "include_attachments",
-        "extract_annotations",
+        "annotations_in_text",
     ):
         for value in ("false", "", " ", 0, 1, None):
             with (
@@ -291,22 +314,22 @@ def test_derived_options_preserve_unrelated_settings() -> None:
     limits = sp.ZipBombLimits(max_entries=1)
     original = sp.ExtractionOptions(
         max_file_size=1,
-        ignore_images=True,
+        include_images=False,
         zip_bomb_limits=limits,
-        extract_annotations=True,
+        annotations_in_text=True,
         include_attachments=False,
     )
     updated = replace(
-        original, max_file_size=0, ignore_images=False, zip_bomb_limits=None
+        original, max_file_size=0, include_images=True, zip_bomb_limits=None
     )
     tc.assertEqual(
         sp.ExtractionOptions(
-            max_file_size=0, extract_annotations=True, include_attachments=False
+            max_file_size=0, annotations_in_text=True, include_attachments=False
         ),
         updated,
     )
     tc.assertEqual(1, original.max_file_size)
-    tc.assertTrue(original.ignore_images)
+    tc.assertFalse(original.include_images)
     tc.assertIs(limits, original.zip_bomb_limits)
     with tc.assertRaises(sp.InvalidConfigurationError) as raised:
         replace(original, max_file_size=-1)
@@ -425,7 +448,7 @@ def test_reuse_options_across_readers(tmp_path: Path) -> None:
     path = tmp_path / "report.docx"
     data = _WORD.read_bytes()
     path.write_bytes(data)
-    options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
+    options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
 
     (file_doc,) = sp.read_file(path, options=options)
     (bytes_doc,) = sp.read_bytes(data, filename=path, options=options)
@@ -439,7 +462,7 @@ def test_reuse_options_across_readers(tmp_path: Path) -> None:
 def test_nested_attachments_use_options_only_when_supplied() -> None:
     """Propagate settings to grandchildren without saving them on the message."""
     mail = _nested_mail()
-    options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
+    options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
     child, word = mail.iter_attachment_documents(recursive=True, options=options)
     tc.assertEqual("Child", child.full_text)
     tc.assertEqual(_ANNOTATED, word.full_text)
@@ -459,13 +482,13 @@ def test_nested_attachments_use_options_only_when_supplied() -> None:
 def test_derived_attachment_options_preserve_other_settings() -> None:
     """Allow explicit default values to override individual shared settings."""
     mail = _nested_mail()
-    options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
+    options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
     _, word = mail.iter_attachment_documents(
-        recursive=True, options=replace(options, ignore_images=False)
+        recursive=True, options=replace(options, include_images=True)
     )
     tc.assertEqual(_ANNOTATED, word.full_text)
     tc.assertEqual(1, len(list(word.iter_images())))
-    tc.assertTrue(options.ignore_images)
+    tc.assertFalse(options.include_images)
 
     (child,) = mail.iter_attachment_documents(
         recursive=True, options=sp.ExtractionOptions(include_attachments=False)
@@ -542,10 +565,10 @@ def test_default_options_match_existing_reader_defaults() -> None:
     """Keep the original settings when no configuration is supplied."""
     defaults = sp.ExtractionOptions()
     tc.assertEqual(104_857_600, defaults.max_file_size)
-    tc.assertFalse(defaults.ignore_images)
+    tc.assertTrue(defaults.include_images)
     tc.assertFalse(defaults.force_plain_text)
     tc.assertTrue(defaults.include_attachments)
-    tc.assertFalse(defaults.extract_annotations)
+    tc.assertFalse(defaults.annotations_in_text)
     tc.assertIsNone(defaults.zip_bomb_limits)
     (original,) = sp.read_file(_WORD)
     (explicit,) = sp.read_file(_WORD, options=defaults)

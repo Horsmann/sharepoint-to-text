@@ -340,13 +340,13 @@ def _is_7z_symlink(file_info: FileInfo) -> bool:
     return file_info.is_symlink
 
 
-def _should_skip_file(filename: str, ignore_images: bool = False) -> bool:
+def _should_skip_file(filename: str, include_images: bool = True) -> bool:
     """
     Fast file filtering with early returns.
 
     Args:
         filename: Full path in archive.
-        ignore_images: If True, skip image files.
+        include_images: If False, skip image files.
 
     Returns:
         True if file should be skipped, False otherwise.
@@ -362,7 +362,7 @@ def _should_skip_file(filename: str, ignore_images: bool = False) -> bool:
         return True
 
     # Skip images if flag is set
-    if ignore_images and _is_image_file(basename):
+    if not include_images and _is_image_file(basename):
         return True
 
     # Check unsupported file types (cached)
@@ -463,7 +463,7 @@ def _spooled_entry_buffer(source_stream: IO[bytes]) -> Iterator[IO[bytes]]:
 
 
 def _zip_members(
-    archive: zipfile.ZipFile, ignore_images: bool
+    archive: zipfile.ZipFile, include_images: bool
 ) -> list[zipfile.ZipInfo]:
     """Check all encryption flags before yielding any ZIP results."""
     selected = []
@@ -477,7 +477,7 @@ def _zip_members(
             raise ExtractionFileEncryptedError(
                 "Encrypted/password-protected ZIP archives are not supported"
             )
-        if not _should_skip_file(info.filename, ignore_images=ignore_images):
+        if not _should_skip_file(info.filename, include_images=include_images):
             selected.append(info)
     return selected
 
@@ -488,7 +488,7 @@ def _extract_from_zip_optimized(
     """Read each selected ZIP entry with independent failure handling."""
     try:
         with open_zipfile(file_like, source=members.path or "<in-memory>") as archive:
-            for info in _zip_members(archive, members.options.ignore_images):
+            for info in _zip_members(archive, members.options.include_images):
                 with members._reading(info.filename):
                     try:
                         entry = archive.open(info, "r")
@@ -508,7 +508,7 @@ def _extract_from_zip_optimized(
 
 
 def _tar_members(
-    archive: tarfile.TarFile, ignore_images: bool
+    archive: tarfile.TarFile, include_images: bool
 ) -> Iterator[tarfile.TarInfo]:
     """Enforce TAR limits while iterating, including on filtered members."""
     total_uncompressed = 0
@@ -536,7 +536,7 @@ def _tar_members(
                 max_size=MAX_TAR_TOTAL_UNCOMPRESSED_BYTES,
                 actual_size=total_uncompressed,
             )
-        if not _should_skip_file(member.name, ignore_images=ignore_images):
+        if not _should_skip_file(member.name, include_images=include_images):
             yield member
 
 
@@ -546,7 +546,7 @@ def _extract_from_tar_optimized(
     """Read supported members from compressed or uncompressed TAR files."""
     try:
         with tarfile.open(fileobj=file_like, mode="r:*") as archive:
-            for member in _tar_members(archive, members.options.ignore_images):
+            for member in _tar_members(archive, members.options.include_images):
                 with members._reading(member.name):
                     entry = archive.extractfile(member)
                     if entry is None:
@@ -559,7 +559,7 @@ def _extract_from_tar_optimized(
         ) from error
 
 
-def _seven_zip_members(archive: SevenZipFile, ignore_images: bool) -> Iterator[str]:
+def _seven_zip_members(archive: SevenZipFile, include_images: bool) -> Iterator[str]:
     """Select regular 7z entries after enforcing extraction limits."""
     total_entries = 0
     total_uncompressed = 0
@@ -588,7 +588,7 @@ def _seven_zip_members(archive: SevenZipFile, ignore_images: bool) -> Iterator[s
                 max_size=MAX_7Z_MEMORY_USAGE,
                 actual_size=total_uncompressed,
             )
-        if not _should_skip_file(info.filename, ignore_images=ignore_images):
+        if not _should_skip_file(info.filename, include_images=include_images):
             yield info.filename
 
 
@@ -611,7 +611,7 @@ def _extract_from_7z_optimized(
                 raise ExtractionFileEncryptedError(
                     "Encrypted/password-protected 7z archives are not supported"
                 )
-            names = list(_seven_zip_members(archive, members.options.ignore_images))
+            names = list(_seven_zip_members(archive, members.options.include_images))
             if not names:
                 return
             with tempfile.TemporaryDirectory() as temp_dir:

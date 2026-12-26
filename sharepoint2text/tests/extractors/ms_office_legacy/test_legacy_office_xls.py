@@ -126,7 +126,7 @@ def test_legacy_excel_comment_only_sheet() -> None:
         + bytes.fromhex("0a00 0000")
     )
     (doc,) = sp.read_bytes(
-        data, extension="xls", options=sp.ExtractionOptions(extract_annotations=True)
+        data, extension="xls", options=sp.ExtractionOptions(annotations_in_text=True)
     )
     tc.assertEqual(
         [sp.Annotation("comment", "Check", None, "AB3")], list(doc.iter_annotations())

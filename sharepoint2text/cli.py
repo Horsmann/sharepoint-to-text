@@ -381,9 +381,9 @@ def _add_image_extraction_argument(group: argparse._ArgumentGroup) -> None:
     """
     group.add_argument(
         "--no-images",
-        dest="no_images",
-        default=_DEFAULT_OPTIONS.ignore_images,
-        action="store_true",
+        dest="include_images",
+        default=_DEFAULT_OPTIONS.include_images,
+        action="store_false",
         help=(
             "Skip image extraction entirely to reduce processing time. "
             "No image records will be included in the output."
@@ -419,8 +419,8 @@ def _add_annotation_extraction_argument(group: argparse._ArgumentGroup) -> None:
     group.add_argument(
         "-a",
         "--extract-annotations",
-        dest="extract_annotations",
-        default=_DEFAULT_OPTIONS.extract_annotations,
+        dest="annotations_in_text",
+        default=_DEFAULT_OPTIONS.annotations_in_text,
         action="store_true",
         help=(
             "Include supported comments, speaker notes and cell comments in text, "
@@ -850,10 +850,10 @@ def _extraction_options(args: argparse.Namespace) -> ExtractionOptions:
     multiplier = args.zip_bomb_limit_multiplier
     return ExtractionOptions(
         max_file_size=int(args.max_file_size_mb * _BYTES_PER_MIB),
-        ignore_images=args.no_images,
+        include_images=args.include_images,
         force_plain_text=args.force_plain_text,
         include_attachments=not args.no_attachments,
-        extract_annotations=args.extract_annotations,
+        annotations_in_text=args.annotations_in_text,
         zip_bomb_limits=(
             _DEFAULT_OPTIONS.zip_bomb_limits
             if multiplier == _DEFAULT_ZIP_BOMB_LIMIT_MULTIPLIER

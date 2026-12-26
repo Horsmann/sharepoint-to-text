@@ -520,7 +520,7 @@ def test_archive_annotation_options_are_per_call(extension: str) -> None:
                 source,
                 extension=extension,
                 options=sp.ExtractionOptions(
-                    extract_annotations=enabled, ignore_images=True
+                    annotations_in_text=enabled, include_images=False
                 ),
             )
             tc.assertEqual(text + (comment if enabled else ""), document.full_text)
@@ -613,7 +613,7 @@ def test_presentation_comments_in_a_zip() -> None:
         archive.write(MODERN / "powerpoint/pptx_formula_image.pptx", "slides.pptx")
 
     (document,) = sp.read_bytes(
-        source, extension="zip", options=sp.ExtractionOptions(extract_annotations=True)
+        source, extension="zip", options=sp.ExtractionOptions(annotations_in_text=True)
     )
 
     tc.assertEqual(

@@ -287,7 +287,7 @@ def test_numbers_skip_missing_media() -> None:
     (book,) = sp.read_bytes(
         data,
         mime_type="application/vnd.apple.numbers",
-        options=sp.ExtractionOptions(ignore_images=True),
+        options=sp.ExtractionOptions(include_images=False),
     )
     tc.assertEqual([], list(book.iter_images()))
     tc.assertEqual("Sales\nQ1\nItem\t\t12.5\nEmpty", book.full_text)

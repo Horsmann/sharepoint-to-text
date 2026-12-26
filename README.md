@@ -270,14 +270,14 @@ document = next(sharepoint2text.read_file("illustrated.docx"))
 for image in document.iter_images():
     print(image.filename, image.media_type, len(image.data or b""))
 
-options = sharepoint2text.ExtractionOptions(ignore_images=True)
+options = sharepoint2text.ExtractionOptions(include_images=False)
 document_without_images = next(
     sharepoint2text.read_file("illustrated.docx", options=options)
 )
 assert list(document_without_images.iter_images()) == []
 ```
 
-`ignore_images=True` skips image extraction, so image records, dimensions, and
+`include_images=False` skips image extraction, so image records, dimensions, and
 binary data are unavailable. Pass the same options to `read_bytes` or `read_many`.
 
 ## Public Data Model
@@ -369,7 +369,7 @@ to the unit-based result and can discard text that only the stored version conta
 ### Annotations, speaker notes and comments
 
 Read `unit.annotations` to get the ordered `Annotation` records, even with
-the default `extract_annotations=False`. Set `extract_annotations=True` to
+the default `annotations_in_text=False`. Set `annotations_in_text=True` to
 also include supported comments and presenter notes in the extracted text.
 If you index both text and annotations, leave the option off to avoid
 counting those comments and notes twice.
@@ -416,7 +416,7 @@ saved JSON need no changes.
 #### Which annotations appear in text?
 
 The [CLI option `--extract-annotations`](doc/cli.md#annotations) and the Python
-option `extract_annotations=True` also apply to supported archive members.
+option `annotations_in_text=True` also apply to supported archive members.
 
 | Format | Where to find the records | What the option adds to text |
 |---|---|---|
@@ -476,7 +476,7 @@ Pass `options` by keyword or omit it for the defaults.
 ```python
 import sharepoint2text
 
-options = sharepoint2text.ExtractionOptions(ignore_images=True)
+options = sharepoint2text.ExtractionOptions(include_images=False)
 sharepoint2text.read_file(path, options=options)
 sharepoint2text.read_bytes(data, filename="report.pdf", options=options)
 sharepoint2text.read_many(
@@ -504,8 +504,8 @@ attachments, pass the object to both calls.
 import sharepoint2text as sp
 
 options = sp.ExtractionOptions(
-    ignore_images=True,
-    extract_annotations=True,
+    include_images=False,
+    annotations_in_text=True,
     max_file_size=10 * 1024 * 1024,
 )
 
@@ -521,7 +521,7 @@ original object intact.
 ```python
 from dataclasses import replace
 
-with_images = replace(options, ignore_images=False)
+with_images = replace(options, include_images=True)
 for child in message.iter_attachment_documents(options=with_images):
     print(child.source.path, child.has_images)
 ```
@@ -530,10 +530,10 @@ for child in message.iter_attachment_documents(options=with_images):
 |---|---|---|
 | `max_file_size` | 100 MiB | Limit each input in bytes. Zero disables the limit. |
 | `pdf_decompression_limit` | `None` | Preserve active pypdf stream limits. A positive integer sets a per-stream byte limit. Zero disables these limits. |
-| `ignore_images` | `False` | Set to `True` to skip image extraction. |
+| `include_images` | `True` | Set to `False` to skip image extraction. |
 | `force_plain_text` | `False` | Treat each payload as text, bypassing format detection. |
 | `include_attachments` | `True` | Set to `False` to omit attachments from newly parsed messages, stopping further descent through them. |
-| `extract_annotations` | `False` | Include supported annotations in text when enabled. |
+| `annotations_in_text` | `False` | Include supported annotations in text when enabled. |
 | `zip_bomb_limits` | `None` | Use library ZIP limits unless custom `ZipBombLimits` are supplied. |
 | `archive_errors` | `"warn"` | Log failed members and continue. Use `"raise"` to stop immediately or `"raise_after"` to raise after yielding successful documents. See [batch behavior](#batch-error-policy). |
 
@@ -558,10 +558,10 @@ GiB = 1024**3
 options = sp.ExtractionOptions(
     max_file_size=250 * MiB,
     pdf_decompression_limit=None,  # Keep the active pypdf limits.
-    ignore_images=False,
+    include_images=True,
     force_plain_text=False,  # Detect each format, including ZIP and email.
     include_attachments=True,
-    extract_annotations=True,
+    annotations_in_text=True,
     archive_errors="raise_after",
     zip_bomb_limits=sp.ZipBombLimits(
         max_entries=100_000,                    # Default 50,000
@@ -848,7 +848,7 @@ markdown = render_markdown(document)
 
 The following version-2 envelope shows a slide with a speaker note.
 JSON keeps annotations in `document.units[].annotations` with either setting
-of `extract_annotations`. Optional fields such as `author` and `target` are
+of `annotations_in_text`. Optional fields such as `author` and `target` are
 omitted when their value is `None`.
 
 ```json
@@ -987,7 +987,7 @@ The reader accepts up to 10 million cells per table.
 
 For sheets with charts, `unit.properties["numbers.charts"]` contains cached
 categories and named series with their values. Embedded images appear in
-`unit.images` unless you pass `ignore_images=True`.
+`unit.images` unless you pass `include_images=False`.
 
 ### Keynote presentations
 
@@ -1000,10 +1000,10 @@ leaves missing fields empty and keeps metadata when images are skipped.
 
 Each slide contains visible text in stored object order, including grouped
 shapes. Read `slide.annotation_text(kind="note")` for the presenter commentary
-or `None` when the slide has no notes. Set `extract_annotations=True` to append the
+or `None` when the slide has no notes. Set `annotations_in_text=True` to append the
 notes to `slide.text` and include them in `document.full_text`. Images inherited
 from the layout have `image.properties["key.layout"]` set to `True`.
-Use `ignore_images=True` to skip both slide and layout images. Keynote
+Use `include_images=False` to skip both slide and layout images. Keynote
 tables and charts are outside the current extraction scope.
 
 ### SVG drawings
@@ -1140,7 +1140,7 @@ for permission setup, environment configuration, and installation options.
 - Encrypted inputs raise extraction errors.
 - Size and decompression safety limits remain enabled by default.
 
-Set `ignore_images=True` when image content is unnecessary. Process
+Set `include_images=False` when image content is unnecessary. Process
 `document.units` incrementally when structure matters.
 
 ## Development Validation

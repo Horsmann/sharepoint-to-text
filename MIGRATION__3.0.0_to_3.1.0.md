@@ -43,7 +43,7 @@ source hints and folder selection on the reader.
 # 3.1.0
 import sharepoint2text as sp
 
-options = sp.ExtractionOptions(max_file_size=20 * 1024**2, ignore_images=True)
+options = sp.ExtractionOptions(max_file_size=20 * 1024**2, include_images=False)
 files = sp.read_file("report.pdf", options=options)
 memory = sp.read_bytes(data, extension="pdf", options=options)
 folder = sp.read_many("reports", [".pdf"], recursive=False, options=options)
@@ -51,11 +51,23 @@ folder = sp.read_many("reports", [".pdf"], recursive=False, options=options)
 
 | Where to pass the argument | Names |
 |---|---|
-| `ExtractionOptions(...)` | `max_file_size`, `ignore_images`, `force_plain_text`, `include_attachments`, `extract_annotations`, `zip_bomb_limits`, and the new `archive_errors` and `pdf_decompression_limit` |
+| `ExtractionOptions(...)` | `max_file_size`, `include_images`, `force_plain_text`, `include_attachments`, `annotations_in_text`, `zip_bomb_limits`, and the new `archive_errors` and `pdf_decompression_limit` |
 | `read_file(...)` | `path`, `options` |
 | `read_bytes(...)` | `data`, `extension`, `mime_type`, optional new `filename`, `options` |
 | `read_many(...)` | `folder_path`, `suffixes` or `extract_all_supported=True`, `recursive`, `on_file_result`, new `errors`, `options` |
 | Attachment iterators | `recursive`, `max_depth`, `options` |
+
+Rename these two keys before constructing the options object. The old
+names raise `TypeError`.
+
+| 3.0.0 reader argument | 3.1.0 option | Default behavior |
+|---|---|---|
+| `ignore_images=skip` | `include_images=not skip` | Extract images (`True`). |
+| `extract_annotations=enabled` | `annotations_in_text=enabled` | Keep annotations out of text (`False`). |
+
+For example, `ignore_images=True` becomes `include_images=False`. Structured
+annotation records remain available with either setting. The CLI flags
+`--no-images` and `--extract-annotations` are unchanged.
 
 If a wrapper forwards `**kwargs`, split the extraction fields from the
 reader arguments. For a dictionary containing only extraction settings, use
@@ -95,8 +107,8 @@ from dataclasses import replace
 
 import sharepoint2text as sp
 
-options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
-with_images = replace(options, ignore_images=False)
+options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
+with_images = replace(options, include_images=True)
 message, = sp.read_file("message.eml", options=options)
 for child in message.iter_attachment_documents(recursive=True, options=with_images):
     print(child.source.path, child.full_text)

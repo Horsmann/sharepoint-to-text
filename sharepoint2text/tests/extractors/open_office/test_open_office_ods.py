@@ -210,7 +210,7 @@ def test_open_document_comments_keep_cell_data_clean() -> None:
     tc.assertEqual("Widget A", unit.tables[0].rows[1][0])
     tc.assertEqual(["A2", "A8"], [note.target for note in unit.annotations])
     (annotated,) = sp.read_file(
-        path, options=sp.ExtractionOptions(extract_annotations=True)
+        path, options=sp.ExtractionOptions(annotations_in_text=True)
     )
     tc.assertEqual(unit.tables, annotated.units[0].tables)
     tc.assertEqual(

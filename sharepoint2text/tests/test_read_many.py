@@ -534,7 +534,7 @@ def test_read_many_with_ignore_images() -> None:
         read_many(
             RESOURCES_PATH / "modern_ms",
             suffixes=[".docx"],
-            options=ExtractionOptions(ignore_images=True),
+            options=ExtractionOptions(include_images=False),
             recursive=True,
         )
     )

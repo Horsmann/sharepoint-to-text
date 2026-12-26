@@ -329,14 +329,14 @@ def _get_extractor_for_type(
         if archive_name is not None:
             partial_kwargs["archive_name"] = archive_name
     else:
-        if options.ignore_images:
+        if not options.include_images:
             partial_kwargs["ignore_images"] = True
         if (
             file_type in _ATTACHMENT_AWARE_FILE_TYPES
             and not options.include_attachments
         ):
             partial_kwargs["include_attachments"] = False
-        if file_type in _ANNOTATION_OPTION_FILE_TYPES and options.extract_annotations:
+        if file_type in _ANNOTATION_OPTION_FILE_TYPES and options.annotations_in_text:
             partial_kwargs["extract_annotations"] = True
     if partial_kwargs:
         return cast(ExtractorFunction, functools.partial(extractor, **partial_kwargs))

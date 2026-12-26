@@ -17,7 +17,7 @@ def test_extract_annotations__api_integration() -> None:
         "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
     )
 
-    options = sharepoint2text.ExtractionOptions(extract_annotations=True)
+    options = sharepoint2text.ExtractionOptions(annotations_in_text=True)
 
     # DOCX via read_file API
     docx: ExtractedDocument = next(

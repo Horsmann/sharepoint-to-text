@@ -518,7 +518,7 @@ def read_file(
         >>> import sharepoint2text
         >>> for result in sharepoint2text.read_file("document.docx"):
         ...     print(result.full_text)
-        >>> options = sharepoint2text.ExtractionOptions(ignore_images=True)
+        >>> options = sharepoint2text.ExtractionOptions(include_images=False)
         >>> for result in sharepoint2text.read_file("document.docx", options=options):
         ...     print(result.full_text)
     """

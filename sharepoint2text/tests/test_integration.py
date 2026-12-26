@@ -72,7 +72,7 @@ def test_read_bytes_skips_image_extraction_when_requested() -> None:
         read_bytes(
             path.read_bytes(),
             extension="docx",
-            options=sharepoint2text.ExtractionOptions(ignore_images=True),
+            options=sharepoint2text.ExtractionOptions(include_images=False),
         )
     )
 
