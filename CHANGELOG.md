@@ -55,9 +55,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - List built-in extensions and MIME types with
   [`sharepoint2text --list-formats`](doc/cli.md#supported-formats) or the
   Python functions `supported_extensions()` and `supported_mime_types()`.
-- Export Markdown with `--markdown` or stream [JSON Lines](doc/cli.md#json-lines)
-  per document (`--jsonl`) or content unit (`--jsonl-unit`). Both JSON Lines
-  modes support `--include-binary`.
+- Export Markdown with `--markdown`.
 - Export only [tables of contents](doc/cli.md#tables-of-contents) with
   `--toc`. Each table occupies one JSON line by default. Add `--json`
   to write an array.
@@ -154,9 +152,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Preserve subdirectories for relative input paths and number colliding
   filenames in mirrored exports, such as `report.txt` and `report.2.txt`.
 - Treat folder names such as `report[1]` literally in `read_many` and the CLI.
-- Keep `--json-unit` and `--jsonl-unit` text local to the selected unit.
-  Unit exports leave `tables_of_contents` empty and omit `epub.toc` links
-  to avoid repeating document navigation and chapter text in every record.
+- Group [`--json-unit`](doc/cli.md#unit-json) output by document. Iterate over
+  `document.units` for individual units. Metadata, attachments and tables of
+  contents appear once. Unit mode omits `document.full_text` and `epub.toc`.
+- Remove `--jsonl` and `--jsonl-unit`. Use `--json` and `--json-unit` to
+  read arrays of document envelopes.
 - Read each SharePoint folder page once and follow drive pagination.
   Preserve drive-relative paths and correctly encode nested folder names
   containing spaces or special characters.

@@ -1,4 +1,4 @@
-"""Verify Markdown, newline-delimited envelopes and partial batch failures."""
+"""Verify Markdown, JSON arrays and partial batch failures."""
 
 import json
 from email.message import EmailMessage
@@ -27,50 +27,54 @@ def test_markdown_table(tmp_path: Path, capsys: pytest.CaptureFixture[str]) -> N
     tc.assertEqual("", output.err)
 
 
-def test_jsonl_mailbox(capsys: pytest.CaptureFixture[str]) -> None:
+def test_json_mailbox(capsys: pytest.CaptureFixture[str]) -> None:
     """Produce one independently decodable envelope per message with escaped newlines."""
     path = RESOURCES / "mails/basic_email.mbox"
-    tc.assertEqual(0, main(["--file", str(path), "--jsonl"]))
+    tc.assertEqual(0, main(["--file", str(path), "--json"]))
     output = capsys.readouterr()
-    first, second, trailing = output.out.split("\n")
-    tc.assertEqual("", trailing)
+    first, second = json.loads(output.out)
+    tc.assertEqual("\n", output.out[-1])
     tc.assertEqual("", output.err)
     tc.assertEqual(
         "This is the body of the first test email.\nIt has multiple lines.\n\nBest regards,\nJohn",
-        sp.document_from_json(first).full_text,
+        sp.document_from_dict(first).full_text,
     )
     tc.assertEqual(
-        "Plain text version of the email.", sp.document_from_json(second).full_text
+        "Plain text version of the email.", sp.document_from_dict(second).full_text
     )
 
 
-def test_jsonl_unit_uses_local_text(tmp_path: Path) -> None:
-    """Emit individual units to a combined output without the parent's text override."""
+def test_json_unit_uses_local_text(tmp_path: Path) -> None:
+    """Keep each section's text without the parent text override."""
     path = RESOURCES / "modern_ms/word/headings.docx"
-    output = tmp_path / "units.jsonl"
+    output = tmp_path / "units.json"
     tc.assertEqual(
-        0, main(["--file", str(path), "--jsonl-unit", "--output", str(output)])
+        0, main(["--file", str(path), "--json-unit", "--output", str(output)])
     )
-    records = [sp.document_from_json(line) for line in output.read_text().splitlines()]
-    tc.assertEqual(8, len(records))
-    tc.assertEqual(list(range(1, 9)), [item.units[0].number for item in records])
-    for item in records:
-        tc.assertEqual(1, len(item.units))
-        tc.assertEqual(item.units[0].text, item.full_text)
-        tc.assertNotIn("document.full_text", item.properties)
+    (record,) = json.loads(output.read_text())
+    document = sp.document_from_dict(record)
+    tc.assertEqual(8, len(document.units))
+    tc.assertEqual(list(range(1, 9)), [unit.number for unit in document.units])
+    original = next(sp.read_file(path))
+    tc.assertEqual(
+        [unit.text for unit in original.units],
+        [unit.text for unit in document.units],
+    )
+    tc.assertIsNone(document.units[4].images[0].data)
+    tc.assertNotIn("document.full_text", document.properties)
 
 
-@pytest.mark.parametrize("flag", ["--jsonl", "--jsonl-unit"])
-def test_jsonl_binary(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
-    """Preserve attachment bytes when requested in either JSON Lines mode."""
+@pytest.mark.parametrize("flag", ["--json", "--json-unit"])
+def test_json_binary(flag: str, capsys: pytest.CaptureFixture[str]) -> None:
+    """Preserve attachment bytes when requested in either JSON mode."""
     path = RESOURCES / "mails/msg_with_attachment.eml"
     tc.assertEqual(0, main(["--file", str(path), flag, "--include-binary"]))
-    (line,) = capsys.readouterr().out.splitlines()
-    doc = sp.document_from_json(line)
+    (record,) = json.loads(capsys.readouterr().out)
+    doc = sp.document_from_dict(record)
     tc.assertEqual([249095, 1566612], [len(a.data or b"") for a in doc.attachments])
 
 
-@pytest.mark.parametrize("flag", ["--json", "--json-unit", "--jsonl", "--jsonl-unit"])
+@pytest.mark.parametrize("flag", ["--json", "--json-unit", "-j", "-u"])
 def test_binary_attachments_without_extracted_images(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], flag: str
 ) -> None:
@@ -94,10 +98,7 @@ def test_binary_attachments_without_extracted_images(
     tc.assertEqual(0, main(args))
     output = capsys.readouterr()
     tc.assertEqual("", output.err)
-    if flag in ("--jsonl", "--jsonl-unit"):
-        records = [json.loads(line) for line in output.out.splitlines()]
-    else:
-        records = json.loads(output.out)
+    records = json.loads(output.out)
     tc.assertEqual(2, len(records))
     documents = {
         record["document"]["format"]: sp.document_from_dict(record)
@@ -112,7 +113,7 @@ def test_binary_attachments_without_extracted_images(
 
 @pytest.mark.parametrize(
     ("flag", "suffix"),
-    [("--jsonl", ".jsonl"), ("--jsonl-unit", ".jsonl"), ("--markdown", ".md")],
+    [("--json", ".json"), ("--json-unit", ".json"), ("--markdown", ".md")],
 )
 def test_mirrored_output_formats(tmp_path: Path, flag: str, suffix: str) -> None:
     """Choose the format-specific extension and preserve nested folders."""
@@ -127,7 +128,8 @@ def test_mirrored_output_formats(tmp_path: Path, flag: str, suffix: str) -> None
     if suffix == ".md":
         tc.assertEqual("First\nSecond\n", data)
     else:
-        tc.assertEqual("First\nSecond", sp.document_from_json(data).full_text)
+        (record,) = json.loads(data)
+        tc.assertEqual("First\nSecond", sp.document_from_dict(record).full_text)
 
 
 @pytest.mark.parametrize("strict", [False, True])
@@ -162,7 +164,11 @@ def test_strict_requires_folder(capsys: pytest.CaptureFixture[str]) -> None:
 
 @pytest.mark.parametrize(
     "flags",
-    [["--jsonl", "--json"], ["--jsonl-unit", "--jsonl"], ["--markdown", "--json-unit"]],
+    [
+        ["--markdown", "--json"],
+        ["--json-unit", "--json"],
+        ["--markdown", "--json-unit"],
+    ],
 )
 def test_output_modes_are_exclusive(flags: list[str]) -> None:
     """Reject conflicting output modes during argument parsing."""
@@ -214,16 +220,15 @@ def test_strict_mirrored_failure_preserves_success(tmp_path: Path) -> None:
             "--output",
             str(output),
             "--strict",
-            "--jsonl",
+            "--json",
             "--max-file-size-mb",
             str(4 / 1024**2),
         ]
     )
     tc.assertEqual(1, status)
-    tc.assertEqual([output / "ok.jsonl"], list(output.iterdir()))
-    tc.assertEqual(
-        "ok", sp.document_from_json((output / "ok.jsonl").read_text()).full_text
-    )
+    tc.assertEqual([output / "ok.json"], list(output.iterdir()))
+    (record,) = json.loads((output / "ok.json").read_text())
+    tc.assertEqual("ok", sp.document_from_dict(record).full_text)
 
 
 def test_mirrored_groups_are_lazy() -> None:

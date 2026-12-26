@@ -64,8 +64,6 @@ EXPECTED_CLI_OPTIONS = {
     "-u",
     "--json-unit",
     "--markdown",
-    "--jsonl",
-    "--jsonl-unit",
     "--toc",
     "-o",
     "--output",
@@ -175,7 +173,7 @@ def test_serialize_results_keeps_stable_list_shape() -> None:
     assert all(item["version"] == 2 for item in payload)
 
 
-def test_cli_json_unit_emits_one_v2_envelope_per_unit(capsys: Any) -> None:
+def test_cli_json_unit_emits_one_v2_envelope_per_document(capsys: Any) -> None:
     """Verify unit mode keeps schema and document metadata intact."""
     document = next(sharepoint2text.read_file(PLAIN_PATH))
 
@@ -184,14 +182,14 @@ def test_cli_json_unit_emits_one_v2_envelope_per_unit(capsys: Any) -> None:
     payload = json.loads(captured.out)
 
     assert exit_code == 0
-    assert len(payload) == len(document.units)
+    assert len(payload) == 1
     assert all(item["version"] == 2 for item in payload)
-    assert all(len(_body(item)["units"]) == 1 for item in payload)
+    tc.assertEqual(document.units, sharepoint2text.document_from_dict(payload[0]).units)
     assert all(_body(item)["source"]["filename"] == "plain.txt" for item in payload)
 
 
 def test_json_unit_drops_parent_text_without_mutating_document() -> None:
-    """Keep only the selected unit's text while preserving other properties."""
+    """Keep each unit's text while preserving other properties."""
     document = ExtractedDocument(
         format="docx",
         units=[
@@ -203,13 +201,12 @@ def test_json_unit_drops_parent_text_without_mutating_document() -> None:
 
     payload = _serialize_unit_results([document], include_binary=False)
 
-    tc.assertEqual(2, len(payload))
-    first = sharepoint2text.document_from_dict(payload[0])
-    tc.assertEqual("First", first.full_text)
-    tc.assertEqual({"docx.paragraph_count": 1}, first.properties)
-    second = sharepoint2text.document_from_dict(payload[1])
-    tc.assertEqual("", second.full_text)
-    tc.assertEqual({"docx.paragraph_count": 1}, second.properties)
+    (record,) = payload
+    decoded = sharepoint2text.document_from_dict(record)
+    first, second = decoded.units
+    tc.assertEqual("First", first.text)
+    tc.assertEqual("", second.text)
+    tc.assertEqual({"docx.paragraph_count": 1}, decoded.properties)
     tc.assertEqual("Whole book", document.full_text)
     tc.assertEqual(2, len(document.units))
 
@@ -217,12 +214,13 @@ def test_json_unit_drops_parent_text_without_mutating_document() -> None:
 def test_cli_json_unit_round_trips_individual_sections(
     capsys: pytest.CaptureFixture[str],
 ) -> None:
-    """Decode the streamed DOCX envelopes as independent sections."""
+    """Decode all DOCX sections from one shared envelope."""
     path = "sharepoint2text/tests/resources/modern_ms/word/word_structure.docx"
     status = main(["--file", path, "--json-unit"])
     payload = json.loads(capsys.readouterr().out)
 
     tc.assertEqual(0, status)
+    (record,) = payload
     tc.assertEqual(
         [
             "blabla",
@@ -231,12 +229,12 @@ def test_cli_json_unit_round_trips_individual_sections(
             "This is chapter 2",
             "This is chapter 3",
         ],
-        [sharepoint2text.document_from_dict(item).full_text for item in payload],
+        [unit.text for unit in sharepoint2text.document_from_dict(record).units],
     )
 
 
 def test_json_unit_preserves_document_level_content() -> None:
-    """Verify every self-contained unit envelope retains parent-level records."""
+    """Verify the shared unit envelope retains parent-level records."""
     document = ExtractedDocument(
         format="test",
         units=[
@@ -670,3 +668,37 @@ def test_list_formats_rejects_input(source: str) -> None:
         None.
     """
     tc.assertEqual(2, main(["--list-formats", source, "unused"]))
+
+
+def test_unit_output_groups_units_and_keeps_empty_documents() -> None:
+    """Keep shared records once per source, including sources without units."""
+    pages = [ContentUnit(1, "page", "First"), ContentUnit(2, "page", "Second")]
+    report = ExtractedDocument(
+        "pdf",
+        units=pages,
+        attachments=[Attachment(filename="notes.txt")],
+        tables_of_contents=[sharepoint2text.TableOfContents("Contents")],
+    )
+    empty = ExtractedDocument("txt")
+
+    records = _serialize_unit_results([report, empty], include_binary=False)
+
+    tc.assertEqual([document_to_dict(report), document_to_dict(empty)], records)
+
+
+@pytest.mark.parametrize("flag", ["--jsonl", "--jsonl-unit"])
+def test_removed_json_lines_flags(
+    flag: str, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject obsolete JSON Lines options before extraction.
+
+    Args:
+        flag: Removed CLI option.
+        capsys: Captured command output.
+    """
+    tc.assertEqual(1, main(["-f", str(PLAIN_PATH), flag]))
+    output = capsys.readouterr()
+    tc.assertEqual("", output.out)
+    tc.assertEqual(
+        f"sharepoint2text: warning: unsupported arguments: {flag}\n", output.err
+    )

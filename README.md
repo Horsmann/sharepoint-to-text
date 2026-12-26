@@ -995,34 +995,33 @@ sharepoint2text --file document.docx
 # Version-2 JSON; binary payloads omitted
 sharepoint2text --file document.docx --json
 
-# One version-2 envelope per unit, without the document's table of contents
+# Group pages under one document envelope
 sharepoint2text --file report.pdf --json-unit
 
 # Only tables of contents, one JSON object per line
 sharepoint2text --file report.pdf --toc --output contents.jsonl
 
-# Render Markdown or stream one JSON envelope per unit
+# Render Markdown
 sharepoint2text --file report.pdf --markdown --output report.md
-sharepoint2text --file report.pdf --jsonl-unit --output pages.jsonl
 
 # Retain successful documents and exit 1 if any selected file fails
-sharepoint2text --folder ./docs --jsonl --strict --output documents.jsonl
+sharepoint2text --folder ./docs --json --strict --output documents.json
 
 # Include image and attachment payloads as base64
 sharepoint2text --file report.pdf --json --include-binary
 
 # Keep attachment bytes while skipping image extraction
-sharepoint2text --folder ./docs --jsonl --include-binary --no-images
+sharepoint2text --folder ./docs --json --include-binary --no-images
 
 # Folder extraction
 sharepoint2text --folder ./docs --suffixes .docx,.pdf --output ./extracted/
 ```
 
-For PDF page text, read `document.units[0].text` on each line of
-`--jsonl-unit` output. Both unit modes leave `document.tables_of_contents`
-empty so that chapter text is never repeated across pages. Use
-[`--toc`](doc/cli.md#tables-of-contents) for the contents tree alone or
-`--jsonl` for the whole document including the tree.
+With [`--json-unit`](doc/cli.md#unit-json), iterate over `document.units`
+in each array item and read each page's `text`. Metadata, attachments and
+tables of contents appear once per document. Unit mode omits the document
+text override and flat EPUB navigation links. Use `--json` for all document
+properties or [`--toc`](doc/cli.md#tables-of-contents) for the contents tree alone.
 
 Choose an output directory outside the input folder. Mirrored output keeps
 messages from one mailbox together and numbers colliding filenames such as

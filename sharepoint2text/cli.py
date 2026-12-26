@@ -23,7 +23,6 @@ from sharepoint2text.parsing.extractors.util.zip_bomb import (
 from sharepoint2text.parsing.mime_types import MIME_TYPE_MAPPING
 from sharepoint2text.parsing.models import (
     BinaryMode,
-    ContentUnit,
     ExtractedDocument,
     JsonValue,
     document_to_dict,
@@ -48,7 +47,7 @@ _CLI_DESCRIPTION = """\
 Extract normalized text and structure from supported files.
 
 Choose one input source or use --list-formats. Plain text is written by
-default. Choose Markdown, JSON or JSON Lines. Use --toc to write only
+default. Choose Markdown or JSON. Use --toc to write only
 tables of contents."""
 
 _CLI_EPILOG = """\
@@ -272,8 +271,7 @@ def _add_output_arguments(parser: argparse.ArgumentParser) -> None:
         action="store_true",
         help=(
             "Write only tables of contents, one JSON object per line by default. "
-            "Use --json for an array. Incompatible with --json-unit, "
-            "--jsonl-unit and --markdown."
+            "Use --json for an array. Incompatible with --json-unit and --markdown."
         ),
     )
     _add_output_destination_argument(group)
@@ -296,9 +294,9 @@ def _add_json_array_arguments(output_group: argparse._MutuallyExclusiveGroup) ->
         dest="json_unit",
         action="store_true",
         help=(
-            "Write a JSON array with one version-2 extraction envelope per "
-            "content unit, excluding tables of contents. Binary payloads are "
-            "omitted unless --include-binary is set."
+            "Group ordered units in one version-2 envelope per document. "
+            "Keep metadata and tables of contents once and omit the full-text "
+            "override. Binary payloads require --include-binary."
         ),
     )
 
@@ -315,19 +313,6 @@ def _add_format_arguments(group: argparse._ArgumentGroup) -> None:
         "--markdown",
         action="store_true",
         help="Render documents and tables as Markdown.",
-    )
-    output_group.add_argument(
-        "--jsonl",
-        action="store_true",
-        help="Write one version-2 JSON envelope per document per line.",
-    )
-    output_group.add_argument(
-        "--jsonl-unit",
-        action="store_true",
-        help=(
-            "Write one version-2 JSON envelope per content unit per line, "
-            "excluding tables of contents."
-        ),
     )
 
 
@@ -380,7 +365,7 @@ def _add_binary_extraction_argument(group: argparse._ArgumentGroup) -> None:
         help=(
             "Encode image and attachment payloads as base64. Combine with "
             "--no-images to keep attachment bytes and skip image extraction. "
-            "Requires --json or --json-unit, or their JSON Lines equivalents. Increases "
+            "Requires --json or --json-unit. Increases "
             "output size."
         ),
     )
@@ -524,36 +509,26 @@ def _serialize_results(
 def _serialize_unit_results(
     results: list[ExtractedDocument], *, include_binary: bool
 ) -> list[dict[str, JsonValue]]:
-    """Serialize one version-2 document envelope per content unit.
+    """Serialize grouped content units in document order.
 
     Args:
         results: Normalized documents whose units should be emitted.
         include_binary: Encode binary payloads as base64 when true.
 
     Returns:
-        Version-2 schema envelopes containing exactly one unit each.
+        One version-2 envelope per document with all its units.
     """
     return list(
         _iter_serialized_unit_results(iter(results), include_binary=include_binary)
     )
 
 
-def _document_for_unit(
-    document: ExtractedDocument, unit: ContentUnit
-) -> ExtractedDocument:
-    """Keep the selected unit without copying document-wide text or navigation.
-
-    Args:
-        document: Parent document supplying metadata, source and attachments.
-        unit: Single content unit to place in the returned document.
-
-    Returns:
-        A shallow copy containing only ``unit`` in its unit collection.
-    """
+def _document_for_units(document: ExtractedDocument) -> ExtractedDocument:
+    """Keep unit text and structured navigation without redundant properties."""
     properties = document.properties.copy()
     properties.pop("document.full_text", None)
     properties.pop("epub.toc", None)
-    return replace(document, units=[unit], tables_of_contents=[], properties=properties)
+    return replace(document, properties=properties)
 
 
 def _iter_serialized_results(
@@ -576,20 +551,9 @@ def _iter_serialized_results(
 def _iter_serialized_unit_results(
     results: Iterator[ExtractedDocument], *, include_binary: bool
 ) -> Iterator[dict[str, JsonValue]]:
-    """Yield one version-2 document envelope per content unit.
-
-    Args:
-        results: Normalized documents whose units should be emitted.
-        include_binary: Encode binary payloads as base64 when true.
-
-    Yields:
-        Version-2 schema envelopes containing exactly one unit each.
-    """
-    binary: BinaryMode = "base64" if include_binary else "omit"
-    for result in results:
-        for unit in result.units:
-            unit_document = _document_for_unit(result, unit)
-            yield document_to_dict(unit_document, binary=binary)
+    """Yield all units under their shared document envelope."""
+    documents = (_document_for_units(result) for result in results)
+    yield from _iter_serialized_results(documents, include_binary=include_binary)
 
 
 def _write_json_array(
@@ -639,7 +603,7 @@ def _write_full_text(
 
 def _uses_json_lines(args: argparse.Namespace) -> bool:
     """Default to JSON Lines for tables of contents unless an array was requested."""
-    return bool(args.jsonl or args.jsonl_unit or (args.toc and not args.json))
+    return bool(args.toc and not args.json)
 
 
 def _is_json_output(args: argparse.Namespace) -> bool:
@@ -979,7 +943,7 @@ def _write_stream(
             for document in results
             for table in document.tables_of_contents
         )
-    elif args.json_unit or args.jsonl_unit:
+    elif args.json_unit:
         items = _iter_serialized_unit_results(
             results, include_binary=args.include_binary
         )
@@ -1035,19 +999,15 @@ def _parse_arguments(argv: Sequence[str] | None) -> argparse.Namespace:
         parser.exit(
             1, f"sharepoint2text: warning: unsupported arguments: {unknown_str}\n"
         )
-    if args.toc and (args.json_unit or args.jsonl_unit or args.markdown):
-        parser.error(
-            "--toc cannot be combined with --json-unit, --jsonl-unit or --markdown"
-        )
+    if args.toc and (args.json_unit or args.markdown):
+        parser.error("--toc cannot be combined with --json-unit or --markdown")
     return args
 
 
 def _validate_extraction_arguments(args: argparse.Namespace) -> None:
     """Check extraction settings after handling commands that require no input."""
     if args.include_binary and not _is_json_output(args):
-        raise ValueError(
-            "--include-binary requires --json, --json-unit, --jsonl or --jsonl-unit"
-        )
+        raise ValueError("--include-binary requires --json or --json-unit")
     if args.max_file_size_mb < 0:
         raise ValueError("--max-file-size-mb must be >= 0")
     if args.suffixes and not args.folder:
@@ -1069,8 +1029,8 @@ def _run_command(args: argparse.Namespace) -> int:
         "Starting CLI extraction",
         extra={
             "folder_input": args.folder is not None,
-            "json_output": args.json or args.jsonl or args.toc,
-            "unit_output": args.json_unit or args.jsonl_unit,
+            "json_output": args.json or args.toc,
+            "unit_output": args.json_unit,
         },
     )
     if _skip_symbolic_link(args.folder or args.file):

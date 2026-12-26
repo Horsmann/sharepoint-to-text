@@ -40,8 +40,8 @@ CONTENTS = {
 }
 
 
-@pytest.mark.parametrize("flag", ["--json-unit", "--jsonl-unit"])
-def test_unit_output_excludes_bookmark_text(flag: str) -> None:
+@pytest.mark.parametrize("flag", ["--json-unit", "-u"])
+def test_unit_output_keeps_bookmark_text_once(flag: str) -> None:
     """Keep distinct page texts without copying the chapter into either page.
 
     Args:
@@ -58,17 +58,12 @@ def test_unit_output_excludes_bookmark_text(flag: str) -> None:
 
     _write_stream(iter([document]), output, args)
 
-    if flag == "--jsonl-unit":
-        records = [json.loads(line) for line in output.getvalue().splitlines()]
-    else:
-        records = json.loads(output.getvalue())
-    first, second = records
-    tc.assertEqual([], first["document"]["tables_of_contents"])
-    first_page = sp.document_from_dict(first).units
-    tc.assertEqual([sp.ContentUnit(1, "page", "First")], first_page)
-    tc.assertEqual([], second["document"]["tables_of_contents"])
-    second_page = sp.document_from_dict(second).units
-    tc.assertEqual([sp.ContentUnit(2, "page", "Second")], second_page)
+    (record,) = json.loads(output.getvalue())
+    decoded = sp.document_from_dict(record)
+    tc.assertEqual([sp.TableOfContents(entries=[chapter])], decoded.tables_of_contents)
+    first, second = decoded.units
+    tc.assertEqual(sp.ContentUnit(1, "page", "First"), first)
+    tc.assertEqual(sp.ContentUnit(2, "page", "Second"), second)
     tc.assertEqual([sp.TableOfContents(entries=[chapter])], document.tables_of_contents)
 
 
@@ -80,18 +75,19 @@ def test_epub_unit_excludes_flat_navigation(tmp_path: Path) -> None:
     """
     path = tmp_path / "book.epub"
     path.write_bytes(_book(NAVIGATION))
-    output = tmp_path / "chapter.jsonl"
+    output = tmp_path / "chapter.json"
 
-    tc.assertEqual(0, main(["-f", str(path), "--jsonl-unit", "-o", str(output)]))
-    document = sp.document_from_json(output.read_text(encoding="utf-8"))
-    tc.assertEqual([], document.tables_of_contents)
+    tc.assertEqual(0, main(["-f", str(path), "--json-unit", "-o", str(output)]))
+    (record,) = json.loads(output.read_text(encoding="utf-8"))
+    tc.assertEqual([CONTENTS], record["document"]["tables_of_contents"])
+    document = sp.document_from_dict(record)
     tc.assertEqual({}, document.properties)
     (chapter,) = document.units
     tc.assertEqual("Intro\n\nFirst.\n\nDetail\n\nSecond.", chapter.text)
     tc.assertEqual({"epub.href": "Book/Text/part 1.xhtml"}, chapter.properties)
 
 
-@pytest.mark.parametrize("flags", [[], ["--jsonl"], ["--json"]])
+@pytest.mark.parametrize("flags", [[], ["-j"], ["--json"]])
 def test_toc_only_output(
     tmp_path: Path, capsys: pytest.CaptureFixture[str], flags: list[str]
 ) -> None:
@@ -108,7 +104,7 @@ def test_toc_only_output(
     tc.assertEqual(0, main(["-f", str(path), "--toc", *flags]))
     output = capsys.readouterr()
     tc.assertEqual("", output.err)
-    if flags == ["--json"]:
+    if flags:
         tc.assertEqual([CONTENTS], json.loads(output.out))
     else:
         tc.assertEqual(json.dumps(CONTENTS, separators=(",", ":")) + "\n", output.out)
@@ -160,7 +156,7 @@ def test_toc_mirrors_files_without_navigation(
     tc.assertEqual(expected, (output / ("plain" + suffix)).read_text(encoding="utf-8"))
 
 
-@pytest.mark.parametrize("flag", ["-u", "--json-unit", "--jsonl-unit", "--markdown"])
+@pytest.mark.parametrize("flag", ["-u", "--json-unit", "--markdown"])
 def test_toc_rejects_conflicting_modes(
     flag: str, capsys: pytest.CaptureFixture[str]
 ) -> None:
