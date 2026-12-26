@@ -1,100 +1,40 @@
 """Extract Apple Numbers spreadsheets from modern zipped iWork archives."""
 
 import io
-import mimetypes
 import struct
 import zlib
 from collections.abc import Iterator
-from pathlib import PurePosixPath
 from zipfile import BadZipFile, ZipFile
 
 from sharepoint2text.parsing.exceptions import (
     ExtractionFailedError,
-    ExtractionFileEncryptedError,
 )
 from sharepoint2text.parsing.extractors._model import source_metadata
 from sharepoint2text.parsing.extractors.util.zip_bomb import open_zipfile
 from sharepoint2text.parsing.models import (
     ContentUnit,
     ExtractedDocument,
-    ImageAsset,
     JsonValue,
     Table,
 )
 
-from ._iwa import _Fields, _records
-from ._numbers_table import _finite, _Objects, _table
+from ..shared._iwork import (
+    _CHART,
+    _DRAWABLE_TYPES,
+    _IMAGE,
+    _MODEL_REF,
+    _TABLE,
+    _chart,
+    _image,
+    _index,
+)
+from ..shared._table import _table
 
 _MIME = "application/vnd.apple.numbers"
-_ZIP_ENCRYPTED = 1
-# Numbers IWA object types and root object identifier.
 _ROOT = 1
-_DOCUMENT, _SHEET, _IMAGE, _CHART = 1, 2, 3005, 5021
-_TABLE, _MODEL, _TILE, _STRING_LIST, _METADATA = 6000, 6001, 6002, 6005, 11006
-_REQUIRED_TYPES = {_DOCUMENT, _SHEET, _CHART, _TABLE, _MODEL, _TILE, _STRING_LIST}
-_SHEET_REFS, _TITLE, _DRAWABLES, _MODEL_REF = 1, 1, 2, 2
-_ASSETS, _ASSET_ID, _FILENAME = 4, 1, 4
-_ORIGINAL, _PREVIEW = 11, 12
-_CHART_INFO, _CACHE = 10000, 7
-_NAMES, _CATEGORIES, _SERIES, _POINTS, _VALUE = 1, 2, 3, 1, 1
-
-
-def _index(package: ZipFile, ignore_images: bool) -> tuple[_Objects, dict[int, str]]:
-    """Collect workbook objects and optional asset names across IWA members."""
-    if any(entry.flag_bits & _ZIP_ENCRYPTED for entry in package.infolist()):
-        raise ExtractionFileEncryptedError("Numbers file is encrypted")
-    objects: _Objects = {}
-    assets = {}
-    for name in package.namelist():
-        if not name.startswith("Index/") or not name.endswith(".iwa"):
-            continue
-        if ignore_images and name == "Index/Metadata.iwa":
-            continue
-        for identifier, kind, data in _records(package.read(name)):
-            if kind in _REQUIRED_TYPES or (kind == _IMAGE and not ignore_images):
-                objects[identifier] = kind, _Fields(data)
-            elif kind == _METADATA and not ignore_images:
-                for entry in _Fields(data).blocks.get(_ASSETS, ()):
-                    asset = _Fields(entry)
-                    if _FILENAME in asset.blocks:
-                        assets[asset.numbers[_ASSET_ID]] = asset._first(
-                            _FILENAME
-                        ).decode()
-    return objects, assets
-
-
-def _chart(chart: _Fields) -> JsonValue:
-    """Preserve cached category labels, series names and missing data points."""
-    cache = _Fields(_Fields(chart._first(_CHART_INFO))._first(_CACHE))
-    names = cache.blocks.get(_NAMES, [])
-    series: list[JsonValue] = []
-    for index, encoded in enumerate(cache.blocks.get(_SERIES, ())):
-        values: list[JsonValue] = []
-        for point in _Fields(encoded).blocks.get(_POINTS, ()):
-            raw = _Fields(point).fixed64.get(_VALUE)
-            values.append(_finite(struct.unpack("<d", raw)[0]) if raw else None)
-        name = names[index].decode() if index < len(names) else ""
-        series.append({"name": name, "values": values})
-    return {
-        "categories": [label.decode() for label in cache.blocks.get(_CATEGORIES, ())],
-        "series": series,
-    }
-
-
-def _image(
-    package: ZipFile, assets: dict[int, str], image: _Fields, number: int
-) -> ImageAsset:
-    """Use the original embedded image or its preview when no original is linked."""
-    reference = (image._references(_ORIGINAL) or image._references(_PREVIEW))[0]
-    filename = assets[reference]
-    if not filename or PurePosixPath(filename).name != filename or filename == "..":
-        raise ValueError("Invalid Numbers image name")
-    return ImageAsset(
-        number=number,
-        filename=filename,
-        data=package.read("Data/" + filename),
-        media_type=mimetypes.guess_type(filename)[0] or "application/octet-stream",
-    )
+_DOCUMENT, _SHEET = 1, 2
+_REQUIRED_TYPES = {_DOCUMENT, _SHEET} | _DRAWABLE_TYPES
+_SHEET_REFS, _TITLE, _DRAWABLES = 1, 1, 2
 
 
 def _text(title: str, tables: list[Table]) -> str:
@@ -114,7 +54,9 @@ def _text(title: str, tables: list[Table]) -> str:
 
 def _sheets(package: ZipFile, ignore_images: bool) -> Iterator[ContentUnit]:
     """Resolve sheets and their drawables in document order."""
-    objects, assets = _index(package, ignore_images)
+    objects, assets = _index(
+        package, _REQUIRED_TYPES, "Numbers", ignore_images=ignore_images
+    )
     kind, document = objects[_ROOT]
     if kind != _DOCUMENT or _SHEET_REFS not in document.blocks:
         raise ValueError("Missing Numbers workbook")

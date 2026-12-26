@@ -1,4 +1,4 @@
-"""Decode Numbers table stores, tile rows and version 5 cell results."""
+"""Decode iWork table stores, tile rows and version 5 cell results."""
 
 import math
 import struct

@@ -606,6 +606,8 @@ EXPECTED_FORMATS = """Supported extensions and registered MIME types
   application/vnd.oasis.opendocument.spreadsheet
 .odt, .ott
   application/vnd.oasis.opendocument.text
+.pages
+  application/vnd.apple.pages
 .pdf
   application/pdf
 .pot, .pps, .ppt

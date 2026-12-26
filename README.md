@@ -943,6 +943,7 @@ errors propagate to the caller.
 | Modern Office | `.docx`, `.docm`, `.xlsx`, `.xlsm`, `.xlsb`, `.pptx`, `.pptm` and template/show aliases |
 | Legacy Office | `.doc`, `.dot`, `.xls`, `.xlt`, `.ppt`, `.pot`, `.pps`, `.rtf` |
 | OpenDocument | `.odt`, `.ods`, `.odp`, `.odg`, `.odf`, `.ott`, `.ots`, `.otp` |
+| Apple Pages | `.pages` (modern zipped IWA documents) |
 | Apple Numbers | `.numbers` (zipped IWA spreadsheets with version 5 cells) |
 | Apple Keynote | `.key` (zipped IWA and legacy APXL presentations) |
 | Email | `.eml`, `.msg`, `.mbox` |
