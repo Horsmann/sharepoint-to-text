@@ -223,6 +223,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `peter-evans/create-pull-request` 8.1.4.
 
 ## [3.0.0] - 2026-12-13
+For upgrade instructions, see
+[Migrating from 2.0.0 to 3.0.0](MIGRATION__2.0.0_to_3.0.0.md).
+
 ### Changed
 - Major release - requiring now at least Python 3.11 or newer.
 
