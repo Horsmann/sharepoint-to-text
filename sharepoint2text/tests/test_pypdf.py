@@ -1,10 +1,20 @@
-"""Verify PDF table parsing, font reuse, layout boundaries, and symbol recognition."""
+"""Verify pypdf limit isolation, PDF table extraction, and table utilities."""
 
+from __future__ import annotations
+
+import sys
+from concurrent.futures import ThreadPoolExecutor
+from dataclasses import dataclass, field
 from io import BytesIO
+from pathlib import Path
+from threading import Event
+from typing import BinaryIO, Generator
 from unittest import TestCase
 from unittest.mock import ANY, patch
 
-from pypdf import PageObject, PdfWriter
+import pypdf.filters
+import pytest
+from pypdf import PageObject, PdfWriter, apply_configuration, get_configuration
 from pypdf.generic import (
     ArrayObject,
     ContentStream,
@@ -16,6 +26,14 @@ from pypdf.generic import (
     RectangleObject,
 )
 
+import sharepoint2text as sp
+import sharepoint2text._api as extraction_api
+from sharepoint2text import (
+    ExtractedDocument,
+    ExtractionFailedError,
+    read_bytes,
+    read_file,
+)
 from sharepoint2text.parsing.extractors.pdf.pdf_extractor import read_pdf
 from sharepoint2text.parsing.extractors.pdf.tables import pdf_layout
 from sharepoint2text.parsing.extractors.pdf.tables.pdf_layout import (
@@ -34,6 +52,154 @@ from sharepoint2text.parsing.extractors.pdf.tables.table_extractor import (
 from sharepoint2text.parsing.models import ContentUnit, Table
 
 tc = TestCase()
+
+
+def _current_pypdf_limits() -> dict[str, object]:
+    """Return the active pypdf decompression limits."""
+    return {
+        attribute: getattr(get_configuration(), attribute)
+        for attribute in extraction_api._PYPDF_LIMIT_ATTRIBUTES
+    }
+
+
+def _failing_extractor(
+    file_like: BinaryIO, path: str | None
+) -> Generator[ExtractedDocument, None, None]:
+    """Fail while asserting that the relaxed limit is active."""
+    del file_like, path
+    assert set(_current_pypdf_limits().values()) == {sys.maxsize}
+    raise ValueError("simulated PDF failure")
+    yield  # pragma: no cover
+
+
+@dataclass
+class _ConcurrentLimitProbe:
+    """Coordinate two fake PDF extractors and record their active limits."""
+
+    relaxed_started: Event = field(default_factory=Event)
+    release_relaxed: Event = field(default_factory=Event)
+    strict_started: Event = field(default_factory=Event)
+    observed_limits: dict[bytes, dict[str, object]] = field(default_factory=dict)
+
+    def extract(
+        self, file_like: BinaryIO, path: str | None
+    ) -> Generator[ExtractedDocument, None, None]:
+        """Record active limits and pause the relaxed extraction."""
+        del path
+        marker = file_like.read()
+        self.observed_limits[marker] = _current_pypdf_limits()
+        if marker == b"relaxed":
+            self.relaxed_started.set()
+            assert self.release_relaxed.wait(timeout=2)
+        else:
+            self.strict_started.set()
+        yield ExtractedDocument(format="pdf")
+
+
+def _run_concurrent_extractions(probe: _ConcurrentLimitProbe) -> None:
+    """Run a relaxed PDF call concurrently with a strict PDF call."""
+    with ThreadPoolExecutor(max_workers=2) as executor:
+        relaxed = executor.submit(
+            list, read_bytes(b"relaxed", extension="pdf", max_file_size=0)
+        )
+        assert probe.relaxed_started.wait(timeout=1)
+        strict = executor.submit(
+            list, read_bytes(b"strict", extension="pdf", max_file_size=10)
+        )
+        try:
+            assert not probe.strict_started.wait(timeout=0.1)
+        finally:
+            probe.release_relaxed.set()
+        relaxed.result(timeout=2)
+        strict.result(timeout=2)
+
+
+def test_non_pdf_extraction_does_not_modify_pypdf_limits() -> None:
+    """Verify non-PDF calls cannot relax process-wide pypdf settings."""
+    original_limits = _current_pypdf_limits()
+
+    assert list(read_bytes(b"plain text", extension="txt", max_file_size=0))
+
+    assert _current_pypdf_limits() == original_limits
+
+
+@pytest.mark.parametrize("max_file_size", [0, 100 * 1024 * 1024, 10])
+def test_pdf_scope_uses_configuration_without_mutating_legacy_limits(
+    max_file_size: int,
+) -> None:
+    """Verify overrides use pypdf's public configuration and restore it.
+
+    Args:
+        max_file_size: Input size limit (int) selecting the override policy.
+
+    Returns:
+        None.
+    """
+    legacy_limit = pypdf.filters.ZLIB_MAX_OUTPUT_LENGTH
+    with apply_configuration(zlib_maximum_output_length=1234):
+        original = get_configuration()
+        expected = sys.maxsize if max_file_size == 0 else max_file_size
+        if max_file_size == 10:
+            expected = original.zlib_maximum_output_length
+        with extraction_api._pypdf_limits_scope(max_file_size):
+            assert get_configuration().zlib_maximum_output_length == expected
+            assert pypdf.filters.ZLIB_MAX_OUTPUT_LENGTH == legacy_limit
+            assert (
+                get_configuration().array_maximum_element_count
+                == original.array_maximum_element_count
+            )
+        assert get_configuration() is original
+
+
+def test_pdf_limits_are_restored_before_a_result_is_yielded() -> None:
+    """Verify a suspended public generator exposes no relaxed pypdf limits."""
+    original_limits = _current_pypdf_limits()
+    pdf_path = Path(__file__).parent / "resources" / "pdf" / "sample.pdf"
+    documents = read_file(pdf_path, max_file_size=0)
+
+    try:
+        assert next(documents).format == "pdf"
+        assert _current_pypdf_limits() == original_limits
+    finally:
+        documents.close()
+
+    assert _current_pypdf_limits() == original_limits
+
+
+def test_pdf_limits_are_restored_after_extraction_failure(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify extractor exceptions cannot leak relaxed pypdf limits."""
+    original_limits = _current_pypdf_limits()
+
+    monkeypatch.setattr(
+        extraction_api, "_get_extractor", lambda *args, **kwargs: _failing_extractor
+    )
+
+    with pytest.raises(ExtractionFailedError, match="Failed to extract"):
+        list(read_bytes(b"%PDF", extension="pdf", max_file_size=0))
+
+    assert _current_pypdf_limits() == original_limits
+
+
+def test_concurrent_pdf_calls_cannot_observe_relaxed_limits(
+    monkeypatch: pytest.MonkeyPatch,
+) -> None:
+    """Verify strict PDF parsing waits for a concurrent relaxed call."""
+    original_limits = _current_pypdf_limits()
+    probe = _ConcurrentLimitProbe()
+
+    monkeypatch.setattr(
+        extraction_api, "_get_extractor", lambda *args, **kwargs: probe.extract
+    )
+    _run_concurrent_extractions(probe)
+
+    assert set(probe.observed_limits[b"relaxed"].values()) == {sys.maxsize}
+    assert probe.observed_limits[b"strict"] == original_limits
+    assert _current_pypdf_limits() == original_limits
+
+
+# PDF table extraction
 
 # Two 16-point rows, with room for three blank bands on either side.
 _GRID = (
@@ -386,3 +552,136 @@ def test_drawn_symbols_use_actual_text_and_recognize_unlabelled_dot() -> None:
     )
     tc.assertEqual([], horizontal)
     tc.assertEqual([], vertical)
+
+
+# Table utilities
+
+
+def test_table_headers_preserve_every_column() -> None:
+    """Avoid collisions with duplicate, missing, typed and pre-suffixed names."""
+    table = sp.Table(
+        [
+            ["Name", "Name", "Name_2", None, "  ", 0, False, "column_4"],
+            ["A", "B", 3, 4, 5, 6, 7, 8, 9],
+            [True, None],
+        ]
+    )
+    tc.assertEqual(
+        [
+            "Name",
+            "Name_3",
+            "Name_2",
+            "column_4_2",
+            "column_5",
+            "0",
+            "False",
+            "column_4",
+            "column_9",
+        ],
+        table.headers,
+    )
+    first, second = table.to_dicts()
+    tc.assertEqual(
+        {
+            "Name": "A",
+            "Name_3": "B",
+            "Name_2": 3,
+            "column_4_2": 4,
+            "column_5": 5,
+            "0": 6,
+            "False": 7,
+            "column_4": 8,
+            "column_9": 9,
+        },
+        first,
+    )
+    tc.assertEqual(
+        {
+            "Name": True,
+            "Name_3": None,
+            "Name_2": None,
+            "column_4_2": None,
+            "column_5": None,
+            "0": None,
+            "False": None,
+            "column_4": None,
+            "column_9": None,
+        },
+        second,
+    )
+    tc.assertIs(True, second["Name"])
+    tc.assertEqual([True, None], table.rows[2])
+
+
+def test_row_iteration_and_headerless_records() -> None:
+    """Keep raw ragged rows in order and allow all rows to be treated as data."""
+    table = sp.Table([[1, 2.5], [], [False]])
+    tc.assertEqual([[1, 2.5], [], [False]], list(table.iter_rows()))
+    tc.assertIs(table.rows[0], next(table.iter_rows()))
+    tc.assertEqual([[], [False]], list(table.iter_rows(include_header=False)))
+    tc.assertEqual(
+        [
+            {"column_1": 1, "column_2": 2.5},
+            {"column_1": None, "column_2": None},
+            {"column_1": False, "column_2": None},
+        ],
+        table.to_dicts(has_header=False),
+    )
+    tc.assertEqual(
+        [{"1": None, "2.5": None}, {"1": False, "2.5": None}], table.to_dicts()
+    )
+
+
+def test_empty_and_header_only_tables() -> None:
+    """Handle absent rows, missing cells and tables without data rows."""
+    table = sp.Table()
+    tc.assertEqual([], table.headers)
+    tc.assertEqual([], list(table.iter_rows()))
+    tc.assertEqual([], list(table.iter_rows(include_header=False)))
+    tc.assertEqual([], table.to_dicts())
+    tc.assertEqual("", table.to_csv())
+    tc.assertEqual("", table.to_markdown())
+    table.rows.extend([[], []])
+    tc.assertEqual([], table.headers)
+    tc.assertEqual([{}], table.to_dicts())
+    tc.assertEqual("\r\n\r\n", table.to_csv())
+    tc.assertEqual("", table.to_markdown())
+    table.rows = [["A", "B"]]
+    table.headers.clear()
+    tc.assertEqual(["A", "B"], table.headers)
+    tc.assertEqual([], table.to_dicts())
+    tc.assertEqual("A,B\r\n", table.to_csv())
+    tc.assertEqual("", table.to_csv(include_header=False))
+
+
+def test_csv_round_trip_and_quoting() -> None:
+    """Use conventional CSV quoting with raw header cells and ragged rows."""
+    table = sp.Table(
+        [["A", "A", ""], ["one,two", 'say "hi"', None], ["a\nb", False], [3.5]]
+    )
+    tc.assertEqual(
+        'A,A,\r\n"one,two","say ""hi""",\r\n"a\nb",False\r\n3.5\r\n',
+        table.to_csv(),
+    )
+    tc.assertEqual(
+        'one,two\t"say ""hi"""\t\r\n"a\nb"\tFalse\r\n3.5\r\n',
+        table.to_csv(delimiter="\t", include_header=False),
+    )
+    with tc.assertRaises(TypeError):
+        table.to_csv(delimiter="::")
+
+
+def test_table_markdown_matches_document_rendering() -> None:
+    """Render captions, escaped cells and missing columns with the shared renderer."""
+    table = sp.Table(
+        [["A", "B"], ["a|b", "c\nd"], [None]], name="Data", caption="Totals"
+    )
+    expected = (
+        "### Totals\n\n*Data*\n\n"
+        "| A    | B      |\n|------|--------|\n"
+        "| a\\|b | c<br>d |\n|      |        |"
+    )
+    tc.assertEqual(expected, table.to_markdown())
+    doc = sp.ExtractedDocument("csv")
+    doc.units[0].tables.append(table)
+    tc.assertEqual("## Tables\n\n" + expected, doc.to_markdown())

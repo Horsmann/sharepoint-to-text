@@ -34,7 +34,7 @@ from sharepoint2text.tests.extractors.utils import (
     normalize_text,
     read_file_to_file_like,
 )
-from sharepoint2text.tests.test_pdf_table_backbone import _GRID, _TEXT, _cropped_page
+from sharepoint2text.tests.test_pypdf import _GRID, _TEXT, _cropped_page
 
 logger = logging.getLogger(__name__)
 
