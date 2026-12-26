@@ -955,6 +955,9 @@ errors propagate to the caller.
 See [doc/format-matrix.md](doc/format-matrix.md) for result cardinality and
 unit behavior.
 
+We tested Apple Numbers and Keynote extraction on macOS 26.x. Earlier
+versions of macOS are untested and may not be supported.
+
 ### Numbers spreadsheets
 
 Each sheet becomes a `sheet` unit with its name in `unit.title`. Sheet text
