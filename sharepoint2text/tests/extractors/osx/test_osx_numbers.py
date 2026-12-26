@@ -1,12 +1,13 @@
-"""Exercise Numbers routing and extraction using synthetic IWA records."""
+"""Exercise Numbers routing and extraction using synthetic and real workbooks."""
 
 import io
 import struct
+from dataclasses import replace
+from pathlib import Path
 from unittest import TestCase
 from zipfile import ZipFile
 
 import sharepoint2text as sp
-from sharepoint2text import ExtractedDocument
 from sharepoint2text.parsing.extractors.osx.numbers_extractor import read_numbers
 from sharepoint2text.tests.extractors.utils import (
     read_file_to_file_like,
@@ -116,14 +117,168 @@ def test_numbers_document__1() -> None:
     )
 
 
+_YEARLY_SHEET = sp.ContentUnit(
+    number=1,
+    kind="sheet",
+    title="Blatt 1",
+    text=(
+        "Blatt 1\nTabelle 1\n"
+        "Jahr\t2026-01-01T00:00:00\t2026-02-01T00:00:00\t2026-03-01T00:00:00"
+        "\t2026-04-01T00:00:00\t2026-05-01T00:00:00\t2026-06-01T00:00:00"
+        "\t2026-07-01T00:00:00\t2026-08-01T00:00:00\t2026-09-01T00:00:00"
+        "\t2026-10-01T00:00:00\t2026-11-01T00:00:00\t2026-12-01T00:00:00\n"
+        "2020\t1\t2\t3\t4\t5\t6\t7\t8\t9\t10\t11\t12\n"
+        "2021\t13\t14\t15\t16\t17\t18\t19\t20\t21\t22\t23\t24\n"
+        "2022\t25\t26\t27\t28\t29\t30\t31\t32\t33\t34\t35\t36"
+    ),
+    tables=[
+        sp.Table(
+            name="Tabelle 1",
+            rows=[
+                [
+                    "Jahr",
+                    "2026-01-01T00:00:00",
+                    "2026-02-01T00:00:00",
+                    "2026-03-01T00:00:00",
+                    "2026-04-01T00:00:00",
+                    "2026-05-01T00:00:00",
+                    "2026-06-01T00:00:00",
+                    "2026-07-01T00:00:00",
+                    "2026-08-01T00:00:00",
+                    "2026-09-01T00:00:00",
+                    "2026-10-01T00:00:00",
+                    "2026-11-01T00:00:00",
+                    "2026-12-01T00:00:00",
+                ],
+                [2020, 1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12],
+                [2021, 13, 14, 15, 16, 17, 18, 19, 20, 21, 22, 23, 24],
+                [2022, 25, 26, 27, 28, 29, 30, 31, 32, 33, 34, 35, 36],
+                *[[None] * 13 for _ in range(16)],
+            ],
+        )
+    ],
+    properties={
+        "numbers.charts": [
+            {
+                "categories": [
+                    "Januar",
+                    "Februar",
+                    "März",
+                    "April",
+                    "Mai",
+                    "Juni",
+                    "Juli",
+                    "August",
+                    "September",
+                    "Oktober",
+                    "November",
+                    "Dezember",
+                ],
+                "series": [
+                    {
+                        "name": "2020",
+                        "values": [float(value) for value in range(1, 13)],
+                    },
+                    {
+                        "name": "2021",
+                        "values": [float(value) for value in range(13, 25)],
+                    },
+                    {
+                        "name": "2022",
+                        "values": [float(value) for value in range(25, 37)],
+                    },
+                ],
+            }
+        ]
+    },
+)
+
+_SERIES_SHEET = sp.ContentUnit(
+    number=2,
+    kind="sheet",
+    title="Blatt 2",
+    text="Blatt 2\nTabelle 1\n\tSerie 1\tSerie 2\n\t10\t11\n\t23\t34\n\t3\t2\n\t2\t4",
+    tables=[
+        sp.Table(
+            name="Tabelle 1",
+            rows=[
+                [None, "Serie 1", "Serie 2", None, None],
+                [None, 10, 11, None, None],
+                [None, 23, 34, None, None],
+                [None, 3, 2, None, None],
+                [None, 2, 4, None, None],
+                *[[None] * 5 for _ in range(5)],
+            ],
+        )
+    ],
+    properties={
+        "numbers.charts": [
+            {
+                "categories": ["", "", "", ""],
+                "series": [
+                    {"name": "Serie 1", "values": [10.0, 23.0, 3.0, 2.0]},
+                    {"name": "Serie 2", "values": [11.0, 34.0, 2.0, 4.0]},
+                ],
+            }
+        ]
+    },
+)
+
+_PRICE_SHEET = sp.ContentUnit(
+    number=3,
+    kind="sheet",
+    title="Blatt 3",
+    text="Blatt 3\nTabelle 1\n\tPrice\tValue\n\t10\t15\n\t3\n\t4\n\t5",
+    tables=[
+        sp.Table(
+            name="Tabelle 1",
+            rows=[
+                [None] * 5,
+                [None] * 5,
+                [None, "Price", "Value", None, None],
+                [None, 10, 15, None, None],
+                [None, 3, None, None, None],
+                [None, 4, None, None, None],
+                [None, 5, None, None, None],
+                [None] * 5,
+                [None] * 5,
+                [None] * 5,
+            ],
+        )
+    ],
+)
+
+
 def test_numbers_document__2() -> None:
+    """Verify every sheet, table, cached chart and embedded image in the sample."""
     path = "sharepoint2text/tests/resources/osx_formats/numbers_sample.numbers"
-    doc: ExtractedDocument = next(
-        read_numbers(file_like=read_file_to_file_like(path=path), path=path)
-    )
+    (doc,) = read_numbers(file_like=read_file_to_file_like(path=path), path=path)
     tc.assertEqual("numbers", doc.format)
     tc.assertEqual("application/vnd.apple.numbers", doc.source.media_type)
+    tc.assertEqual("numbers_sample.numbers", doc.source.filename)
+    tc.assertEqual(".numbers", doc.source.extension)
+    tc.assertEqual(str(Path(path).resolve()), doc.source.path)
+    tc.assertEqual(str(Path(path).parent.resolve()), doc.source.folder)
+    tc.assertIsNone(doc.source.encoding)
+    tc.assertEqual(sp.DocumentMetadata(), doc.metadata)
+    tc.assertEqual([], doc.attachments)
+    tc.assertEqual({}, doc.properties)
+    tc.assertEqual([], doc.tables_of_contents)
     tc.assertEqual(3, len(doc.units))
+    yearly, series, prices = doc.units
+    tc.assertEqual(_YEARLY_SHEET, yearly)
+    filename = "Bildschirmfoto 2026-12-26 um 09.31.37-16.png"
+    with ZipFile(path) as package:
+        image = sp.ImageAsset(
+            number=1,
+            filename=filename,
+            media_type="image/png",
+            data=package.read(f"Data/{filename}"),
+        )
+    tc.assertEqual(replace(_SERIES_SHEET, images=[image]), series)
+    tc.assertEqual(_PRICE_SHEET, prices)
+    expected_text = f"{_YEARLY_SHEET.text}\n{_SERIES_SHEET.text}\n{_PRICE_SHEET.text}"
+    tc.assertEqual(expected_text, doc.full_text)
 
 
 def test_numbers_skip_missing_media() -> None:
