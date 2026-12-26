@@ -7,6 +7,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [4.0.0] - 2026-12-26
 ### Breaking changes
 - Replace `read_many` with `read_folder`. Omit the filter to read all
   supported files. Pass `extensions` instead of `suffixes` to narrow the
