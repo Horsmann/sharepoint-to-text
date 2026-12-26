@@ -67,19 +67,19 @@ parameters, so `Text/Plain; charset=UTF-8` routes like `text/plain`.
 ```python
 import sharepoint2text
 
-for document in sharepoint2text.read_many(
-    "docs",
-    suffixes=[".docx", ".pdf"],
-):
+for document in sharepoint2text.read_folder("docs"):
     print(document.source.path, len(document.full_text))
 ```
 
-Use `extract_all_supported=True` instead of `suffixes` to process every
-supported file. Folder traversal is recursive by default.
+By default, `read_folder` visits subfolders and reads all supported files.
+Use `recursive=False` to stay in the top folder. To select specific formats,
+pass `extensions=["docx", ".pdf", "tar.gz"]`. Matching ignores case and
+accepts extensions with or without a leading dot. With `force_plain_text=True`,
+omitting the filter selects every regular file, including unknown formats.
 
-`read_many()` skips symbolic links to files and directories, including broken
+`read_folder()` skips symbolic links to files and directories, including broken
 links, and logs a warning with the link path. If the file passed to
-`read_file()` or the root folder passed to `read_many()` is itself a symbolic
+`read_file()` or the root folder passed to `read_folder()` is itself a symbolic
 link, the iterator yields no documents.
 
 ### Process structural units
@@ -270,15 +270,15 @@ document = next(sharepoint2text.read_file("illustrated.docx"))
 for image in document.iter_images():
     print(image.filename, image.media_type, len(image.data or b""))
 
-options = sharepoint2text.ExtractionOptions(ignore_images=True)
+options = sharepoint2text.ExtractionOptions(include_images=False)
 document_without_images = next(
     sharepoint2text.read_file("illustrated.docx", options=options)
 )
 assert list(document_without_images.iter_images()) == []
 ```
 
-`ignore_images=True` skips image extraction, so image records, dimensions, and
-binary data are unavailable. Pass the same options to `read_bytes` or `read_many`.
+`include_images=False` skips image extraction, so image records, dimensions, and
+binary data are unavailable. Pass the same options to `read_bytes` or `read_folder`.
 
 ## Public Data Model
 
@@ -312,7 +312,7 @@ The normalized document records are:
 - `Attachment`
 
 `BatchFileResult` is a separate operational record used by the optional
-`read_many(..., on_file_result=...)` callback described below.
+`read_folder(..., on_file_result=...)` callback described below.
 
 Fields are accessed directly. For example, use `unit.text`, `unit.images`, and
 `document.metadata.author`. Binary payloads are immutable `bytes`.
@@ -369,7 +369,7 @@ to the unit-based result and can discard text that only the stored version conta
 ### Annotations, speaker notes and comments
 
 Read `unit.annotations` to get the ordered `Annotation` records, even with
-the default `extract_annotations=False`. Set `extract_annotations=True` to
+the default `annotations_in_text=False`. Set `annotations_in_text=True` to
 also include supported comments and presenter notes in the extracted text.
 If you index both text and annotations, leave the option off to avoid
 counting those comments and notes twice.
@@ -416,7 +416,7 @@ saved JSON need no changes.
 #### Which annotations appear in text?
 
 The [CLI option `--extract-annotations`](doc/cli.md#annotations) and the Python
-option `extract_annotations=True` also apply to supported archive members.
+option `annotations_in_text=True` also apply to supported archive members.
 
 | Format | Where to find the records | What the option adds to text |
 |---|---|---|
@@ -476,12 +476,12 @@ Pass `options` by keyword or omit it for the defaults.
 ```python
 import sharepoint2text
 
-options = sharepoint2text.ExtractionOptions(ignore_images=True)
+options = sharepoint2text.ExtractionOptions(include_images=False)
 sharepoint2text.read_file(path, options=options)
 sharepoint2text.read_bytes(data, filename="report.pdf", options=options)
-sharepoint2text.read_many(
+sharepoint2text.read_folder(
     folder_path,
-    extract_all_supported=True,
+    extensions=None,
     recursive=True,
     errors="continue",
     on_file_result=None,
@@ -496,7 +496,7 @@ sharepoint2text.supported_mime_types()  # sorted tuple of registered MIME types
 ### Sharing extraction options
 
 Pass an immutable `ExtractionOptions` object to `read_file`, `read_bytes`,
-`read_many`, `iter_attachments`, or `iter_attachment_documents`. Each call
+`read_folder`, `iter_attachments`, or `iter_attachment_documents`. Each call
 uses its own settings. To apply the same settings to an email and its
 attachments, pass the object to both calls.
 
@@ -504,8 +504,8 @@ attachments, pass the object to both calls.
 import sharepoint2text as sp
 
 options = sp.ExtractionOptions(
-    ignore_images=True,
-    extract_annotations=True,
+    include_images=False,
+    annotations_in_text=True,
     max_file_size=10 * 1024 * 1024,
 )
 
@@ -521,7 +521,7 @@ original object intact.
 ```python
 from dataclasses import replace
 
-with_images = replace(options, ignore_images=False)
+with_images = replace(options, include_images=True)
 for child in message.iter_attachment_documents(options=with_images):
     print(child.source.path, child.has_images)
 ```
@@ -530,10 +530,10 @@ for child in message.iter_attachment_documents(options=with_images):
 |---|---|---|
 | `max_file_size` | 100 MiB | Limit each input in bytes. Zero disables the limit. |
 | `pdf_decompression_limit` | `None` | Preserve active pypdf stream limits. A positive integer sets a per-stream byte limit. Zero disables these limits. |
-| `ignore_images` | `False` | Set to `True` to skip image extraction. |
+| `include_images` | `True` | Set to `False` to skip image extraction. |
 | `force_plain_text` | `False` | Treat each payload as text, bypassing format detection. |
 | `include_attachments` | `True` | Set to `False` to omit attachments from newly parsed messages, stopping further descent through them. |
-| `extract_annotations` | `False` | Include supported annotations in text when enabled. |
+| `annotations_in_text` | `False` | Include supported annotations in text when enabled. |
 | `zip_bomb_limits` | `None` | Use library ZIP limits unless custom `ZipBombLimits` are supplied. |
 | `archive_errors` | `"warn"` | Log failed members and continue. Use `"raise"` to stop immediately or `"raise_after"` to raise after yielding successful documents. See [batch behavior](#batch-error-policy). |
 
@@ -558,10 +558,10 @@ GiB = 1024**3
 options = sp.ExtractionOptions(
     max_file_size=250 * MiB,
     pdf_decompression_limit=None,  # Keep the active pypdf limits.
-    ignore_images=False,
+    include_images=True,
     force_plain_text=False,  # Detect each format, including ZIP and email.
     include_attachments=True,
-    extract_annotations=True,
+    annotations_in_text=True,
     archive_errors="raise_after",
     zip_bomb_limits=sp.ZipBombLimits(
         max_entries=100_000,                    # Default 50,000
@@ -578,9 +578,8 @@ def report_file(result: sp.BatchFileResult) -> None:
     print(result.path, result.documents_extracted, result.error)
 
 
-for document in sp.read_many(
+for document in sp.read_folder(
     "trusted-export",
-    extract_all_supported=True,
     recursive=True,  # Visit subfolders.
     on_file_result=report_file,
     options=options,
@@ -595,8 +594,8 @@ for document in sp.read_many(
 ```
 
 For a single archive, use `sp.read_file("export.zip", options=options)`.
-To restrict the folder example to selected formats, replace
-`extract_all_supported=True` with `suffixes=[".zip", ".eml", ".msg"]`.
+To restrict the folder example to selected formats, pass
+`extensions=[".zip", ".eml", ".msg"]` to `sp.read_folder`.
 The batch callback covers top-level files. Errors raised while iterating
 attachments propagate directly to the caller.
 
@@ -604,13 +603,13 @@ attachments propagate directly to the caller.
 
 Catch `sharepoint2text.InvalidConfigurationError` for invalid option values
 or combinations. It subclasses `ValueError`, so existing `except ValueError`
-handlers still catch it. For example, folder reads require exactly one of
-a non-empty `suffixes` list or `extract_all_supported=True`.
+handlers still catch it. For example, `read_folder` rejects an empty `extensions`
+list or a blank extension. Pass `None` or omit the filter for the default selection.
 
 | Exception | Example |
 |---|---|
 | `InvalidConfigurationError` | Negative size or depth limit, missing format hint, or unsupported `binary` mode |
-| `TypeError` | Passing a dictionary as `options` or a non-string `binary` mode |
+| `TypeError` | Passing a dictionary as `options`, a single string as `extensions`, or a non-string `binary` mode |
 | `ExtractionFileFormatNotSupportedError` | Supplying an extension with no supported extractor or fallback |
 | `ExtractionFileTooLargeError` | Reading a file larger than a valid positive `max_file_size` |
 | `ValueError` | Decoding malformed JSON or a payload that exceeds `max_binary_bytes` |
@@ -625,8 +624,8 @@ Catch `InvalidConfigurationError` before a broader
 
 ### File-size limits
 
-`read_file`, `read_bytes`, and `read_many` default to a 100 MiB input-size
-limit (`100 * 1024 * 1024`, or 104,857,600 bytes). For `read_many`, the limit
+`read_file`, `read_bytes`, and `read_folder` default to a 100 MiB input-size
+limit (`100 * 1024 * 1024`, or 104,857,600 bytes). For `read_folder`, the limit
 is applied independently to each selected file; it is not a cumulative limit
 for the folder.
 
@@ -650,9 +649,8 @@ memory_documents = sharepoint2text.read_bytes(
     extension="pdf",
     options=options,
 )
-folder_documents = sharepoint2text.read_many(
+folder_documents = sharepoint2text.read_folder(
     "large-documents",
-    extract_all_supported=True,
     options=options,
 )
 ```
@@ -692,11 +690,11 @@ multiple documents, so even `read_file` and `read_bytes` return iterators.
   exhausted; call the API again to repeat extraction.
 - Documents are produced on demand. Advancing the iterator can perform file
   I/O, decompression, parsing, and normalization.
-- `read_many` traverses lazily and processes one top-level file at a time. All
+- `read_folder` traverses lazily and processes one top-level file at a time. All
   documents from one source are adjacent, but filesystem traversal order is
   not a portable sorting guarantee.
 - A yielded `ExtractedDocument` is fully materialized. Calling
-  `list(read_many(...))` retains every result and removes the iterator's
+  `list(read_folder(...))` retains every result and removes the iterator's
   result-memory benefit.
 
 Static validation happens when the public function is called, while source
@@ -706,7 +704,7 @@ processing remains deferred:
 |---|---|---|
 | `read_file` | Path, source size, routing, and ZIP-bomb configuration | Opening, reading, parsing, and normalization |
 | `read_bytes` | Input type and size, routing hints, and ZIP-bomb configuration | Stream positioning, parsing, and normalization |
-| `read_many` | Folder, selection, error policy, callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
+| `read_folder` | Folder, selection, error policy, callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
 
 For a source that may yield any number of documents, iterate to exhaustion:
 
@@ -726,7 +724,7 @@ This raises `ValueError` for zero or multiple documents. By comparison,
 `next(...)` returns only the first document and does not verify that the source
 is exhausted.
 
-`read_file` and `read_bytes` propagate lazy extraction failures. For `read_many`,
+`read_file` and `read_bytes` propagate lazy extraction failures. For `read_folder`,
 choose a [batch error policy](#batch-error-policy).
 
 Fully exhausting an iterator releases its open file, archive, and parser
@@ -739,12 +737,9 @@ consumption is not yet part of the API.
 See [Iterator Semantics](ITERATOR_SEMANTIC.md) for the detailed contract,
 including ordering, partial-result, memory, and non-goal definitions.
 
-`read_many` requires exactly one of `suffixes` or
-`extract_all_supported=True`.
-
 ### Batch error policy
 
-The `errors` argument on `read_many` controls how iteration handles
+The `errors` argument on `read_folder` controls how iteration handles
 `ExtractionError` and `OSError` from each selected file.
 
 | Policy | Log level | After logging and calling `on_file_result` if supplied |
@@ -756,7 +751,7 @@ For archives, the default batch policy groups member failures in one
 `ArchiveExtractionError` per file, including when `archive_errors="warn"`.
 Setting `archive_errors="raise"` stops the current archive on its first
 failure and allows the next file to run. Setting `errors="raise"` on
-`read_many` stops the entire batch on the first failure regardless of
+`read_folder` stops the entire batch on the first failure regardless of
 the archive setting.
 
 To stop at the first failed file, put the loop inside the exception handler's
@@ -766,7 +761,7 @@ To stop at the first failed file, put the loop inside the exception handler's
 import sharepoint2text as sp
 
 try:
-    for document in sp.read_many("documents", [".pdf", ".docx"], errors="raise"):
+    for document in sp.read_folder("documents", [".pdf", ".docx"], errors="raise"):
         print(document.source.path, len(document.full_text))
 except (sp.ExtractionError, OSError) as error:
     print(f"Batch stopped: {error}")
@@ -783,7 +778,7 @@ The CLI's `--strict` still processes the entire batch before reporting failure.
 
 Pass `on_file_result` to receive one structured `BatchFileResult` after each
 selected top-level file completes or encounters a recoverable extraction or
-I/O error. Reporting is callback-based so `read_many` does not need to retain
+I/O error. Reporting is callback-based so `read_folder` does not need to retain
 an arbitrarily large result collection:
 
 ```python
@@ -799,9 +794,8 @@ def report_file(result: BatchFileResult) -> None:
         print(result.path, type(result.error).__name__, result.error)
 
 
-for document in sharepoint2text.read_many(
+for document in sharepoint2text.read_folder(
     "documents",
-    extract_all_supported=True,
     on_file_result=report_file,
 ):
     index_document(document)
@@ -848,7 +842,7 @@ markdown = render_markdown(document)
 
 The following version-2 envelope shows a slide with a speaker note.
 JSON keeps annotations in `document.units[].annotations` with either setting
-of `extract_annotations`. Optional fields such as `author` and `target` are
+of `annotations_in_text`. Optional fields such as `author` and `target` are
 omitted when their value is `None`.
 
 ```json
@@ -928,7 +922,7 @@ document_without_attachments = next(
 assert not document_without_attachments.attachments
 ```
 
-Pass the same options to `read_bytes` and `read_many` to skip attachments.
+Pass the same options to `read_bytes` and `read_folder` to skip attachments.
 
 ### Recursively read mail attachments
 
@@ -987,7 +981,7 @@ The reader accepts up to 10 million cells per table.
 
 For sheets with charts, `unit.properties["numbers.charts"]` contains cached
 categories and named series with their values. Embedded images appear in
-`unit.images` unless you pass `ignore_images=True`.
+`unit.images` unless you pass `include_images=False`.
 
 ### Keynote presentations
 
@@ -1000,10 +994,10 @@ leaves missing fields empty and keeps metadata when images are skipped.
 
 Each slide contains visible text in stored object order, including grouped
 shapes. Read `slide.annotation_text(kind="note")` for the presenter commentary
-or `None` when the slide has no notes. Set `extract_annotations=True` to append the
+or `None` when the slide has no notes. Set `annotations_in_text=True` to append the
 notes to `slide.text` and include them in `document.full_text`. Images inherited
 from the layout have `image.properties["key.layout"]` set to `True`.
-Use `ignore_images=True` to skip both slide and layout images. Keynote
+Use `include_images=False` to skip both slide and layout images. Keynote
 tables and charts are outside the current extraction scope.
 
 ### SVG drawings
@@ -1090,7 +1084,7 @@ for document in read_file("large_trusted_export.zip", options=options):
 The override applies only while that generator is actively extracting. It is
 automatically reset before a result is yielded and after completion, failure,
 or early generator closure, so later and concurrent calls keep the defaults.
-Pass the same options to `read_bytes` or `read_many`. Each selected file
+Pass the same options to `read_bytes` or `read_folder`. Each selected file
 gets an independent limit.
 
 ## SharePoint Integration
@@ -1140,7 +1134,7 @@ for permission setup, environment configuration, and installation options.
 - Encrypted inputs raise extraction errors.
 - Size and decompression safety limits remain enabled by default.
 
-Set `ignore_images=True` when image content is unnecessary. Process
+Set `include_images=False` when image content is unnecessary. Process
 `document.units` incrementally when structure matters.
 
 ## Development Validation

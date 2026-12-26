@@ -483,13 +483,13 @@ def test_cli_forwards_zip_bomb_multiplier_to_folder_modes(
     input_folder.mkdir()
     (input_folder / "sample.txt").write_text("hello", encoding="utf-8")
     received_limits: list[sp.ZipBombLimits | None] = []
-    original_read_many = sp.read_many
+    original_read_folder = sp.read_folder
 
-    def recording_read_many(path: Any, **kwargs: Any) -> Any:
+    def recording_read_folder(path: Any, **kwargs: Any) -> Any:
         received_limits.append(kwargs["options"].zip_bomb_limits)
-        return original_read_many(path, **kwargs)
+        return original_read_folder(path, **kwargs)
 
-    monkeypatch.setattr(sp, "read_many", recording_read_many)
+    monkeypatch.setattr(sp, "read_folder", recording_read_folder)
     argv = [
         "--folder",
         str(input_folder),
@@ -506,6 +506,25 @@ def test_cli_forwards_zip_bomb_multiplier_to_folder_modes(
 
     assert exit_code == 0
     assert received_limits == [_build_zip_bomb_limits(4)]
+
+
+def test_cli_empty_folder_filter(
+    tmp_path: Path, capsys: pytest.CaptureFixture[str]
+) -> None:
+    """Reject an empty filter before reading any supported files.
+
+    Args:
+        tmp_path: Temporary directory containing a supported file.
+        capsys: Captured command output and errors.
+    """
+    (tmp_path / "report.txt").write_bytes(b"Report")
+    tc.assertEqual(1, main(["--folder", str(tmp_path), "--suffixes", ""]))
+    output = capsys.readouterr()
+    tc.assertEqual("", output.out)
+    tc.assertEqual(
+        "sharepoint2text: --suffixes must contain at least one valid suffix\n",
+        output.err,
+    )
 
 
 def test_cli_folder_json_is_a_streamed_v2_array(capsys: Any) -> None:

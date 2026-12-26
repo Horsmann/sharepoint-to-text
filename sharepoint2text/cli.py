@@ -381,9 +381,9 @@ def _add_image_extraction_argument(group: argparse._ArgumentGroup) -> None:
     """
     group.add_argument(
         "--no-images",
-        dest="no_images",
-        default=_DEFAULT_OPTIONS.ignore_images,
-        action="store_true",
+        dest="include_images",
+        default=_DEFAULT_OPTIONS.include_images,
+        action="store_false",
         help=(
             "Skip image extraction entirely to reduce processing time. "
             "No image records will be included in the output."
@@ -419,8 +419,8 @@ def _add_annotation_extraction_argument(group: argparse._ArgumentGroup) -> None:
     group.add_argument(
         "-a",
         "--extract-annotations",
-        dest="extract_annotations",
-        default=_DEFAULT_OPTIONS.extract_annotations,
+        dest="annotations_in_text",
+        default=_DEFAULT_OPTIONS.annotations_in_text,
         action="store_true",
         help=(
             "Include supported comments, speaker notes and cell comments in text, "
@@ -696,7 +696,7 @@ def _group_results_by_source(
     """Group adjacent extraction documents that came from the same source.
 
     Args:
-        results: Documents yielded in source order by ``read_many``.
+        results: Documents yielded in source order by ``read_folder``.
 
     Yields:
         Source paths paired with lazy groups. Consume each group before advancing.
@@ -833,27 +833,15 @@ def _process_folder_to_folder(
     )
 
 
-def _parse_suffixes(suffixes_str: str) -> list[str]:
-    """Parse comma-separated suffixes string into a list of normalized suffixes."""
-    suffixes = []
-    for suffix in suffixes_str.split(","):
-        suffix = suffix.strip().lower()
-        if suffix:
-            if not suffix.startswith("."):
-                suffix = f".{suffix}"
-            suffixes.append(suffix)
-    return suffixes
-
-
 def _extraction_options(args: argparse.Namespace) -> ExtractionOptions:
     """Translate CLI flags once for both file and folder extraction."""
     multiplier = args.zip_bomb_limit_multiplier
     return ExtractionOptions(
         max_file_size=int(args.max_file_size_mb * _BYTES_PER_MIB),
-        ignore_images=args.no_images,
+        include_images=args.include_images,
         force_plain_text=args.force_plain_text,
         include_attachments=not args.no_attachments,
-        extract_annotations=args.extract_annotations,
+        annotations_in_text=args.annotations_in_text,
         zip_bomb_limits=(
             _DEFAULT_OPTIONS.zip_bomb_limits
             if multiplier == _DEFAULT_ZIP_BOMB_LIMIT_MULTIPLIER
@@ -913,19 +901,15 @@ def _get_folder_results(
     if not folder_path.is_dir():
         raise NotADirectoryError(f"Path is not a directory: {args.folder}")
 
-    # Parse suffixes if provided
-    suffixes: list[str] | None = None
-    extract_all_supported = True
-    if args.suffixes:
-        suffixes = _parse_suffixes(args.suffixes)
-        if not suffixes:
+    extensions = None
+    if args.suffixes is not None:
+        extensions = [item for item in args.suffixes.split(",") if item.strip()]
+        if not extensions:
             raise ValueError("--suffixes must contain at least one valid suffix")
-        extract_all_supported = False
 
-    return sharepoint2text.read_many(
+    return sharepoint2text.read_folder(
         folder_path,
-        suffixes=suffixes,
-        extract_all_supported=extract_all_supported,
+        extensions=extensions,
         options=options,
         on_file_result=report,
         recursive=not args.no_recursive,
@@ -1013,7 +997,7 @@ def _validate_extraction_arguments(args: argparse.Namespace) -> None:
         raise ValueError("--include-binary requires --json or --json-unit")
     if args.max_file_size_mb < 0:
         raise ValueError("--max-file-size-mb must be >= 0")
-    if args.suffixes and not args.folder:
+    if args.suffixes is not None and not args.folder:
         raise ValueError("--suffixes can only be used with --folder")
     if args.no_recursive and not args.folder:
         raise ValueError("--no-recursive can only be used with --folder")

@@ -8,6 +8,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Breaking changes
+- Replace `read_many` with `read_folder`. Omit the filter to read all
+  supported files. Pass `extensions` instead of `suffixes` to narrow the
+  selection. The `extract_all_supported` argument has been removed.
+- Replace `ignore_images` with `include_images` and invert the value. Rename
+  `extract_annotations` to `annotations_in_text`. Both behaviors keep their
+  previous defaults.
 - Input size limits no longer change PDF decompression limits. Use
   `ExtractionOptions(pdf_decompression_limit=...)` to set a per-stream byte
   limit. The default preserves the active pypdf settings.
@@ -27,7 +33,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   All three modes raise if the archive itself is unreadable.
 - Inspect `ArchiveExtractionError.failures` for an ordered sequence of
   `ArchiveMemberFailure` records with the member path, error type and message.
-- Choose [`read_many` batch error handling](README.md#batch-error-policy) with
+- Choose [`read_folder` batch error handling](README.md#batch-error-policy) with
   `errors="continue"` (default) or `errors="raise"`. Both log the file path
   and reason before invoking the result callback, at warning or error level
   respectively.
@@ -57,14 +63,14 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Read [Apple Keynote presentations](README.md#keynote-presentations) from
   zipped `.key` files (IWA and legacy APXL) or `application/vnd.apple.keynote`
   input. Read presentation metadata, slide text, presenter notes and images
-  from slides and their layouts. Use `extract_annotations=True` to include
+  from slides and their layouts. Use `annotations_in_text=True` to include
   notes in slide text.
 - [Group annotations and read their text](README.md#annotations-speaker-notes-and-comments)
   on units and documents with `annotations_by_kind()` and `annotation_text()`.
   Filter `iter_annotations()` by annotation kind or owning unit kind.
 - Extract [SVG labels and drawing metadata](README.md#svg-drawings) from
   `.svg` files and `image/svg+xml` input. Labels remain available with
-  `ignore_images=True`, including inside archives.
+  `include_images=False`, including inside archives.
 - List built-in extensions and MIME types with
   [`sharepoint2text --list-formats`](doc/cli.md#supported-formats) or the
   Python functions `supported_extensions()` and `supported_mime_types()`.
@@ -99,12 +105,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   and does not perform OCR on scans or screenshots.
 - Read PPTX and PPTM speaker notes as slide annotations and traditional
   Excel and ODS comments as sheet annotations with A1 cell addresses.
-  Use `extract_annotations=True` or `--extract-annotations` to include
+  Use `annotations_in_text=True` or `--extract-annotations` to include
   notes and comments in extracted text.
 - Report whether Excel sheets are hidden and read XLSB core metadata.
 
 ### Changed
-- `read_many()` now reports a partially extracted archive as one failed
+- `read_folder()` now reports a partially extracted archive as one failed
   `BatchFileResult` with an `ArchiveExtractionError` in `error`. The default
   `errors="continue"` keeps successful documents and reports all member
   failures together. `errors="raise"` stops at the first failed member.
@@ -121,7 +127,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   `unit.annotation_text(kind="note", unit_kind="slide")`. The ordered annotation
   list and JSON schema are unchanged.
 - ODP keeps comments out of slide text, table cells and presenter notes.
-  Use `extract_annotations=True` to append comments and notes to slide text.
+  Use `annotations_in_text=True` to append comments and notes to slide text.
 - Mirrored CLI exports stream messages from each mailbox into one file
   without buffering the entire mailbox.
 - [HTML and EPUB tables](README.md#extracted-tables) retain their own captions.
@@ -147,14 +153,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identifiers. Recoverable parsing failures and fallbacks now emit warnings.
 
 ### Fixed
+- Preserve introductory text, section headings and single-slide titles in
+  Markdown output. Tables still follow the document text.
 - Wrap parser failures for corrupt Office, OpenDocument and EPUB packages in
   `ExtractionError` subclasses, preserving the original exception in `__cause__`.
-  By default, `read_many()` continues with the next file. The CLI reports
+  By default, `read_folder()` continues with the next file. The CLI reports
   the error without a traceback.
 - Read each independent 7z stream at its own offset so later members return
   their own content even when earlier members are skipped.
 - Preserve introductory text and headings in DOCX and DOCM `full_text` with
-  `extract_annotations=True`. Comments follow the complete document body
+  `annotations_in_text=True`. Comments follow the complete document body
   and also appear at the end of the last unit.
 - Protect input files from accidental overwrites through CLI `--output`,
   including symbolic links and hard links. [Folder exports](doc/cli.md#file-and-folder-destinations)
@@ -164,7 +172,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   produces no results.
 - Preserve subdirectories for relative input paths and number colliding
   filenames in mirrored exports, such as `report.txt` and `report.2.txt`.
-- Treat folder names such as `report[1]` literally in `read_many` and the CLI.
+- Treat folder names such as `report[1]` literally in `read_folder` and the CLI.
 - Group [`--json-unit`](doc/cli.md#unit-json) output by document. Iterate over
   `document.units` for individual units. Metadata, attachments and tables of
   contents appear once. Unit mode omits `document.full_text` and `epub.toc`.
@@ -183,7 +191,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   worksheets when the saved dimensions are out of date.
 - Keep ODS comments separate from cell values and account for merged
   cells when determining column positions.
-- Honor `extract_annotations` for documents inside ZIP, TAR and 7z archives.
+- Honor `annotations_in_text` for documents inside ZIP, TAR and 7z archives.
 - Render HTML email bodies as readable text when no visible plain-text
   alternative exists. Preserve the original HTML in EML, MSG and MBOX.
 - Preserve word boundaries across hard line breaks in HTML and EPUB tables.
@@ -193,7 +201,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Security
 - Recheck file and mutable buffer sizes when lazy extraction starts to catch
   inputs that grew beyond the configured size limit.
-- `read_file()`, `read_many()` and the CLI now skip symbolic links to files
+- `read_file()`, `read_folder()` and the CLI now skip symbolic links to files
   and directories, including broken links. Each skip logs the link path at
   `WARNING` level. Folder extraction continues with the remaining files.
   If the input itself is a symbolic link, the Python API returns an empty

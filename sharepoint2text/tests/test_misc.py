@@ -245,6 +245,65 @@ def test_toc_traversal_skips_cycles_but_preserves_shared_entries() -> None:
     )
 
 
+# Markdown
+
+
+def test_markdown_preserves_intro_single_heading_and_tables() -> None:
+    """Keep the original introduction and body, then append the table once."""
+    document = sp.ExtractedDocument(
+        "docx",
+        properties={"document.full_text": "Intro\nResults\nBody"},
+        units=[
+            sp.ContentUnit(
+                1,
+                "section",
+                title="Results",
+                text="Body",
+                tables=[sp.Table(rows=[["A"]])],
+            )
+        ],
+    )
+    tc.assertEqual(
+        "Intro\n\n## Results\n\nBody\n\n## Tables\n\n| A   |\n|-----|",
+        document.to_markdown(),
+    )
+
+
+def test_markdown_keeps_title_and_nested_headings() -> None:
+    """Render a level-zero document title above the numbered headings."""
+    (document,) = sp.read_file(_RESOURCES / "modern_ms/word/word_structure.docx")
+    tc.assertEqual(
+        "# The document title\n\nblabla\n\n## Chapter 1\n\nThis is chapter 1\n\n"
+        "### Section 1.1\n\nA subsection\n\n## Chapter 2\n\nThis is chapter 2\n\n"
+        "## Chapter 3\n\nThis is chapter 3",
+        document.to_markdown(),
+    )
+
+
+def test_markdown_preserves_text_outside_units() -> None:
+    """Retain repeated headings, gaps, and text only present in a section."""
+    document = sp.ExtractedDocument(
+        "odt", properties={"document.full_text": "Intro\nA\nOne\nBetween\nA\nTwo\nEnd"}
+    )
+    tc.assertEqual("Intro\nA\nOne\nBetween\nA\nTwo\nEnd", document.to_markdown())
+    document.units = [
+        sp.ContentUnit(1, "section", title="A", text="One\nNote"),
+        sp.ContentUnit(2, "section", heading_path=["A"], text="Two"),
+    ]
+    tc.assertEqual(
+        "Intro\n\n## A\n\nOne\nNote\n\nBetween\n\n## A\n\nTwo\n\nEnd",
+        document.to_markdown(),
+    )
+
+
+def test_markdown_keeps_single_slide_title() -> None:
+    """Include the slide title even when there is only one slide."""
+    (document,) = sp.read_file(
+        _RESOURCES / "open_office/presentation_odp/slide_with_notes.odp"
+    )
+    tc.assertEqual("## Headline\n\nWith reader notes", document.to_markdown())
+
+
 # Annotations
 
 
@@ -259,7 +318,7 @@ def test_docx_annotations_preserve_headings_without_comments() -> None:
 
     (original,) = sp.read_file(path)
     (annotated,) = sp.read_file(
-        path, options=sp.ExtractionOptions(extract_annotations=True)
+        path, options=sp.ExtractionOptions(annotations_in_text=True)
     )
 
     tc.assertEqual(expected, original.full_text)
@@ -290,7 +349,7 @@ def test_docx_annotations_append_comments_after_complete_body() -> None:
 
     (original,) = sp.read_bytes(data, extension="docx")
     (annotated,) = sp.read_bytes(
-        data, extension="docx", options=sp.ExtractionOptions(extract_annotations=True)
+        data, extension="docx", options=sp.ExtractionOptions(annotations_in_text=True)
     )
     comment = "[Comment: Jo@2025-01-01T00:00:00Z: Check]"
     tc.assertEqual("Intro\nResults\nBody", original.full_text)
@@ -326,7 +385,7 @@ def test_unit_groups_are_fresh_and_keep_original_annotations() -> None:
 
 def test_document_grouping_preserves_unit_order_and_json() -> None:
     """Combine kinds across units without adding derived data to the wire format."""
-    (deck,) = sp.read_file(_SAMPLE, options=sp.ExtractionOptions(ignore_images=True))
+    (deck,) = sp.read_file(_SAMPLE, options=sp.ExtractionOptions(include_images=False))
     payload = sp.document_to_json(deck)
     first, second, third = deck.units
     groups = deck.annotations_by_kind()
@@ -421,7 +480,7 @@ def test_speaker_notes_across_presentation_formats() -> None:
     for path, index, expected in _PRESENTATION_NOTES:
         with tc.subTest(path=path):
             (deck,) = sp.read_file(
-                _RESOURCES / path, options=sp.ExtractionOptions(ignore_images=True)
+                _RESOURCES / path, options=sp.ExtractionOptions(include_images=False)
             )
             tc.assertEqual(
                 expected,
@@ -487,7 +546,7 @@ def test_odp_slide_keeps_comments_and_notes_separate() -> None:
     for enabled in (False, True):
         with tc.subTest(enabled=enabled):
             (deck,) = sp.read_file(
-                _SAMPLE, options=sp.ExtractionOptions(extract_annotations=enabled)
+                _SAMPLE, options=sp.ExtractionOptions(annotations_in_text=enabled)
             )
             slide = deck.units[1]
             suffix = (
@@ -527,7 +586,7 @@ def test_odp_comments_inside_presenter_notes_and_tables() -> None:
     (deck,) = sp.read_bytes(
         data.getvalue(),
         extension="odp",
-        options=sp.ExtractionOptions(extract_annotations=True),
+        options=sp.ExtractionOptions(annotations_in_text=True),
     )
     slide = deck.units[0]
     tc.assertEqual([["10%"]], slide.tables[0].rows)

@@ -13,7 +13,7 @@ from unittest import TestCase
 import pytest
 
 import sharepoint2text as sp
-from sharepoint2text import ZipBombLimits, read_bytes, read_file, read_many
+from sharepoint2text import ZipBombLimits, read_bytes, read_file, read_folder
 from sharepoint2text.parsing.exceptions import ExtractionZipBombError
 from sharepoint2text.parsing.extractors.util.zip_bomb import (
     _ZIP_BOMB_CHECKS_DISABLED,
@@ -50,16 +50,15 @@ def test_read_bytes_rejects_negative_limit_immediately() -> None:
     tc.assertEqual("max_file_size must be non-negative", str(raised.exception))
 
 
-def test_read_many_rejects_negative_limit_immediately(tmp_path: Path) -> None:
+def test_read_folder_rejects_negative_limit_immediately(tmp_path: Path) -> None:
     """Reject a negative limit even when no files would be selected.
 
     Args:
         tmp_path: Empty directory for batch extraction.
     """
     with tc.assertRaises(ValueError) as raised:
-        sp.read_many(
+        sp.read_folder(
             tmp_path,
-            extract_all_supported=True,
             options=sp.ExtractionOptions(max_file_size=-1),
         )
     tc.assertEqual("max_file_size must be non-negative", str(raised.exception))
@@ -83,7 +82,7 @@ def test_zero_and_exact_size_limits_allow_extraction(tmp_path: Path) -> None:
             (bytes_doc,) = sp.read_bytes(
                 data, extension="txt", options=sp.ExtractionOptions(max_file_size=limit)
             )
-            (batch_doc,) = sp.read_many(
+            (batch_doc,) = sp.read_folder(
                 tmp_path, [".txt"], options=sp.ExtractionOptions(max_file_size=limit)
             )
             tc.assertEqual("hello", file_doc.full_text)
@@ -134,13 +133,36 @@ def test_lazy_buffer_size_uses_all_bytes_at_iteration() -> None:
                 tc.assertEqual("abcd", document.full_text)
 
 
+def test_old_extraction_option_names_are_rejected() -> None:
+    """Reject the former names even when passed through a settings dictionary."""
+    for name in ("ignore_images", "extract_annotations"):
+        with tc.subTest(name=name), tc.assertRaises(TypeError):
+            sp.ExtractionOptions(**{name: True})
+
+
+def test_image_and_annotation_options_are_independent() -> None:
+    """Keep annotation records available regardless of text and image choices."""
+    (original,) = sp.read_file(_WORD)
+    tc.assertEqual(6, len(original.annotations))
+    for images in (False, True):
+        for annotations in (False, True):
+            with tc.subTest(images=images, annotations=annotations):
+                options = sp.ExtractionOptions(
+                    include_images=images, annotations_in_text=annotations
+                )
+                (document,) = sp.read_file(_WORD, options=options)
+                tc.assertEqual(_ANNOTATED if annotations else _BODY, document.full_text)
+                tc.assertEqual(original.annotations, document.annotations)
+                tc.assertEqual(original.images if images else [], document.images)
+
+
 def test_extraction_flags_require_booleans() -> None:
     """Reject truthy strings, numbers, and missing flag values."""
     for name in (
-        "ignore_images",
+        "include_images",
         "force_plain_text",
         "include_attachments",
-        "extract_annotations",
+        "annotations_in_text",
     ):
         for value in ("false", "", " ", 0, 1, None):
             with (
@@ -258,7 +280,7 @@ def test_readers_reject_individual_extraction_keywords(tmp_path: Path) -> None:
     calls = (
         (sp.read_file, (path,), {}),
         (sp.read_bytes, (b"hello",), {"extension": "txt"}),
-        (sp.read_many, (tmp_path, ["txt"]), {}),
+        (sp.read_folder, (tmp_path, ["txt"]), {}),
         (mail.iter_attachments, (), {}),
         (mail.iter_attachment_documents, (), {}),
     )
@@ -291,22 +313,22 @@ def test_derived_options_preserve_unrelated_settings() -> None:
     limits = sp.ZipBombLimits(max_entries=1)
     original = sp.ExtractionOptions(
         max_file_size=1,
-        ignore_images=True,
+        include_images=False,
         zip_bomb_limits=limits,
-        extract_annotations=True,
+        annotations_in_text=True,
         include_attachments=False,
     )
     updated = replace(
-        original, max_file_size=0, ignore_images=False, zip_bomb_limits=None
+        original, max_file_size=0, include_images=True, zip_bomb_limits=None
     )
     tc.assertEqual(
         sp.ExtractionOptions(
-            max_file_size=0, extract_annotations=True, include_attachments=False
+            max_file_size=0, annotations_in_text=True, include_attachments=False
         ),
         updated,
     )
     tc.assertEqual(1, original.max_file_size)
-    tc.assertTrue(original.ignore_images)
+    tc.assertFalse(original.include_images)
     tc.assertIs(limits, original.zip_bomb_limits)
     with tc.assertRaises(sp.InvalidConfigurationError) as raised:
         replace(original, max_file_size=-1)
@@ -391,7 +413,7 @@ def test_batch_reports_archive_failure_with_shared_options(tmp_path: Path) -> No
     )
     options = sp.ExtractionOptions(archive_errors="raise")
     reports: list[sp.BatchFileResult] = []
-    documents = sp.read_many(
+    documents = sp.read_folder(
         tmp_path, ["zip"], options=options, on_file_result=reports.append
     )
     tc.assertEqual([], list(documents))
@@ -400,13 +422,13 @@ def test_batch_reports_archive_failure_with_shared_options(tmp_path: Path) -> No
     tc.assertEqual(0, reports[0].documents_extracted)
     tc.assertIsInstance(reports[0].error, sp.ArchiveExtractionError)
 
-    (document,) = sp.read_many(
+    (document,) = sp.read_folder(
         tmp_path, ["zip"], options=replace(options, archive_errors="warn")
     )
     tc.assertEqual("OK", document.full_text)
     with tc.assertRaises(sp.ArchiveExtractionError):
         next(
-            sp.read_many(
+            sp.read_folder(
                 tmp_path,
                 ["zip"],
                 errors="raise",
@@ -425,11 +447,11 @@ def test_reuse_options_across_readers(tmp_path: Path) -> None:
     path = tmp_path / "report.docx"
     data = _WORD.read_bytes()
     path.write_bytes(data)
-    options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
+    options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
 
     (file_doc,) = sp.read_file(path, options=options)
     (bytes_doc,) = sp.read_bytes(data, filename=path, options=options)
-    (batch_doc,) = sp.read_many(tmp_path, ["docx"], options=options)
+    (batch_doc,) = sp.read_folder(tmp_path, ["docx"], options=options)
 
     for document in (file_doc, bytes_doc, batch_doc):
         tc.assertEqual(_ANNOTATED, document.full_text)
@@ -439,7 +461,7 @@ def test_reuse_options_across_readers(tmp_path: Path) -> None:
 def test_nested_attachments_use_options_only_when_supplied() -> None:
     """Propagate settings to grandchildren without saving them on the message."""
     mail = _nested_mail()
-    options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
+    options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
     child, word = mail.iter_attachment_documents(recursive=True, options=options)
     tc.assertEqual("Child", child.full_text)
     tc.assertEqual(_ANNOTATED, word.full_text)
@@ -459,13 +481,13 @@ def test_nested_attachments_use_options_only_when_supplied() -> None:
 def test_derived_attachment_options_preserve_other_settings() -> None:
     """Allow explicit default values to override individual shared settings."""
     mail = _nested_mail()
-    options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
+    options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
     _, word = mail.iter_attachment_documents(
-        recursive=True, options=replace(options, ignore_images=False)
+        recursive=True, options=replace(options, include_images=True)
     )
     tc.assertEqual(_ANNOTATED, word.full_text)
     tc.assertEqual(1, len(list(word.iter_images())))
-    tc.assertTrue(options.ignore_images)
+    tc.assertFalse(options.include_images)
 
     (child,) = mail.iter_attachment_documents(
         recursive=True, options=sp.ExtractionOptions(include_attachments=False)
@@ -542,10 +564,10 @@ def test_default_options_match_existing_reader_defaults() -> None:
     """Keep the original settings when no configuration is supplied."""
     defaults = sp.ExtractionOptions()
     tc.assertEqual(104_857_600, defaults.max_file_size)
-    tc.assertFalse(defaults.ignore_images)
+    tc.assertTrue(defaults.include_images)
     tc.assertFalse(defaults.force_plain_text)
     tc.assertTrue(defaults.include_attachments)
-    tc.assertFalse(defaults.extract_annotations)
+    tc.assertFalse(defaults.annotations_in_text)
     tc.assertIsNone(defaults.zip_bomb_limits)
     (original,) = sp.read_file(_WORD)
     (explicit,) = sp.read_file(_WORD, options=defaults)
@@ -566,9 +588,7 @@ def test_reader_overrides_preserve_shared_limits(tmp_path: Path) -> None:
 
     (file_doc,) = sp.read_file(path, options=replace(options, max_file_size=0))
     (bytes_doc,) = sp.read_bytes(b"Hello", options=replace(options, max_file_size=0))
-    (batch_doc,) = sp.read_many(
-        tmp_path, extract_all_supported=True, options=replace(options, max_file_size=0)
-    )
+    (batch_doc,) = sp.read_folder(tmp_path, options=replace(options, max_file_size=0))
     tc.assertEqual("Hello", file_doc.full_text)
     tc.assertEqual("Hello", bytes_doc.full_text)
     tc.assertEqual("Hello", batch_doc.full_text)
@@ -580,19 +600,68 @@ def test_reader_overrides_preserve_shared_limits(tmp_path: Path) -> None:
 # Configuration errors
 
 
-def test_missing_batch_selection(tmp_path: Path) -> None:
-    """Reject missing selection with the same exception as conflicting filters.
+def test_default_folder_selection(tmp_path: Path) -> None:
+    """Read supported files recursively when the filter is omitted or None.
 
     Args:
-        tmp_path: Existing folder to validate independently of filesystem errors.
+        tmp_path: Temporary directory containing mixed file types.
     """
-    with tc.assertRaises(sp.InvalidConfigurationError) as raised:
-        sp.read_many(tmp_path)
-    tc.assertEqual(
-        "Must specify either 'suffixes' (list of file extensions to extract) "
-        "or 'extract_all_supported=True' to extract all supported formats.",
-        str(raised.exception),
+    child = tmp_path / "nested"
+    child.mkdir()
+    (tmp_path / "first.txt").write_bytes(b"First")
+    (child / "second.md").write_bytes(b"Second")
+    (child / "skip.unknown").write_bytes(b"Unknown")
+
+    for documents in (
+        sp.read_folder(tmp_path),
+        sp.read_folder(tmp_path, extensions=None),
+    ):
+        tc.assertEqual(["First", "Second"], [doc.full_text for doc in documents])
+
+
+def test_removed_folder_api() -> None:
+    """Remove the old folder reader from the public API."""
+    tc.assertFalse(hasattr(sp, "read_many"))
+    tc.assertNotIn("read_many", sp.__all__)
+
+
+def test_folder_rejects_malformed_extensions(tmp_path: Path) -> None:
+    """Reject invalid extension filters before beginning traversal.
+
+    Args:
+        tmp_path: Existing directory for eager configuration checks.
+    """
+    for value in ("txt", b"txt", 1, [None], ["pdf", 1]):
+        with tc.subTest(value=value), tc.assertRaises(TypeError):
+            sp.read_folder(tmp_path, extensions=cast(Any, value))
+    for extensions in ([], [""], ["  "], ["."], ["txt", " . "]):
+        with (
+            tc.subTest(extensions=extensions),
+            tc.assertRaises(sp.InvalidConfigurationError),
+        ):
+            sp.read_folder(tmp_path, extensions=extensions)
+
+
+def test_folder_filter_applies_to_forced_text(tmp_path: Path) -> None:
+    """Normalize explicit filters once and report only matching files.
+
+    Args:
+        tmp_path: Temporary directory for a custom extension and a text file.
+    """
+    path = tmp_path / "first.Custom"
+    path.write_bytes(b"First")
+    (tmp_path / "second.txt").write_bytes(b"Second")
+    reports: list[sp.BatchFileResult] = []
+    extensions = [" CUSTOM ", ".custom"]
+    documents = sp.read_folder(
+        tmp_path,
+        extensions=extensions,
+        options=sp.ExtractionOptions(force_plain_text=True),
+        on_file_result=reports.append,
     )
+    extensions.clear()
+    tc.assertEqual(["First"], [doc.full_text for doc in documents])
+    tc.assertEqual([sp.BatchFileResult(path=path, documents_extracted=1)], reports)
 
 
 def test_invalid_memory_routing() -> None:
@@ -624,7 +693,9 @@ def test_negative_input_limit_across_readers(tmp_path: Path) -> None:
             tmp_path / "missing.txt", options=sp.ExtractionOptions(max_file_size=-1)
         )
     with tc.assertRaises(sp.InvalidConfigurationError):
-        sp.read_many(tmp_path, [".txt"], options=sp.ExtractionOptions(max_file_size=-1))
+        sp.read_folder(
+            tmp_path, [".txt"], options=sp.ExtractionOptions(max_file_size=-1)
+        )
     with tc.assertRaises(sp.InvalidConfigurationError):
         sp.read_bytes(
             b"", extension="txt", options=sp.ExtractionOptions(max_file_size=-1)
@@ -885,7 +956,7 @@ def test_concurrent_calls_keep_limits_isolated(monkeypatch: pytest.MonkeyPatch) 
     assert default_result.result() is False
 
 
-def test_read_many_forwards_limits_to_each_file(
+def test_read_folder_forwards_limits_to_each_file(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -894,7 +965,7 @@ def test_read_many_forwards_limits_to_each_file(
     (tmp_path / "second.txt").write_text("second")
     limits = ZipBombLimits(max_entries=123)
     received_limits: list[ZipBombLimits | None] = []
-    original_read_file = read_many.__globals__["read_file"]
+    original_read_file = read_folder.__globals__["read_file"]
 
     def recording_read_file(path: Any, **kwargs: Any) -> Any:
         """Record the limits forwarded to each file extraction."""
@@ -904,9 +975,9 @@ def test_read_many_forwards_limits_to_each_file(
     monkeypatch.setattr("sharepoint2text._api.read_file", recording_read_file)
 
     documents = list(
-        read_many(
+        read_folder(
             tmp_path,
-            suffixes=[".txt"],
+            extensions=[".txt"],
             options=sp.ExtractionOptions(zip_bomb_limits=limits),
         )
     )

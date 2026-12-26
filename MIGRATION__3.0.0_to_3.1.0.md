@@ -1,8 +1,9 @@
 # Migrating from 3.0.0 to 3.1.0
 
 **3.1.0 is a breaking release.** If you use Python, check how you pass
-extraction settings. If you consume CLI output, check any code that assumes
-one `--json-unit` result per page, slide, or sheet. Both changes can affect
+extraction settings and replace every `read_many` call with `read_folder`.
+If you consume CLI output, check any code that assumes one `--json-unit`
+result per page, slide, or sheet. These changes can affect
 applications that normally accept any 3.x release.
 
 Pin `sharepoint-to-text==3.0.0` until you can update and test your integration.
@@ -13,8 +14,27 @@ uv add "sharepoint-to-text==3.1.0"
 ```
 
 The Python import remains `import sharepoint2text as sp`. Readers still return
-lazy iterators of `ExtractedDocument`. Calls that use default extraction
+lazy iterators of `ExtractedDocument`. Single-file calls that use default
 settings, such as `sp.read_file("report.pdf")`, need no syntax changes.
+
+## Replace `read_many` with `read_folder`
+
+Update imports as well as calls. There is no `read_many` alias, and
+`read_folder` rejects both old selection keywords with `TypeError`.
+
+| 3.0.0 | 3.1.0 |
+|---|---|
+| `sp.read_many("docs", extract_all_supported=True)` | `sp.read_folder("docs")` |
+| `sp.read_many("docs", suffixes=[".pdf"])` | `sp.read_folder("docs", extensions=[".pdf"])` |
+
+The default is recursive and selects all supported files. With
+`force_plain_text=True` it selects every regular file. To restrict either
+mode, pass a nonempty list such as `extensions=["PDF", ".docx", "tar.gz"]`.
+Matching ignores case and the leading dot. A bare string raises `TypeError`.
+An empty list or a blank extension raises `InvalidConfigurationError`.
+
+The CLI keeps `--suffixes` (`-s`) for comma-separated filters. Omit the flag
+to use the default selection. An empty value is an error.
 
 ## Move extraction settings into one object
 
@@ -43,19 +63,31 @@ source hints and folder selection on the reader.
 # 3.1.0
 import sharepoint2text as sp
 
-options = sp.ExtractionOptions(max_file_size=20 * 1024**2, ignore_images=True)
+options = sp.ExtractionOptions(max_file_size=20 * 1024**2, include_images=False)
 files = sp.read_file("report.pdf", options=options)
 memory = sp.read_bytes(data, extension="pdf", options=options)
-folder = sp.read_many("reports", [".pdf"], recursive=False, options=options)
+folder = sp.read_folder("reports", extensions=[".pdf"], recursive=False, options=options)
 ```
 
 | Where to pass the argument | Names |
 |---|---|
-| `ExtractionOptions(...)` | `max_file_size`, `ignore_images`, `force_plain_text`, `include_attachments`, `extract_annotations`, `zip_bomb_limits`, and the new `archive_errors` and `pdf_decompression_limit` |
+| `ExtractionOptions(...)` | `max_file_size`, `include_images`, `force_plain_text`, `include_attachments`, `annotations_in_text`, `zip_bomb_limits`, and the new `archive_errors` and `pdf_decompression_limit` |
 | `read_file(...)` | `path`, `options` |
 | `read_bytes(...)` | `data`, `extension`, `mime_type`, optional new `filename`, `options` |
-| `read_many(...)` | `folder_path`, `suffixes` or `extract_all_supported=True`, `recursive`, `on_file_result`, new `errors`, `options` |
+| `read_folder(...)` | `folder_path`, optional `extensions`, `recursive`, `on_file_result`, new `errors`, `options` |
 | Attachment iterators | `recursive`, `max_depth`, `options` |
+
+Rename these two keys before constructing the options object. The old
+names raise `TypeError`.
+
+| 3.0.0 reader argument | 3.1.0 option | Default behavior |
+|---|---|---|
+| `ignore_images=skip` | `include_images=not skip` | Extract images (`True`). |
+| `extract_annotations=enabled` | `annotations_in_text=enabled` | Keep annotations out of text (`False`). |
+
+For example, `ignore_images=True` becomes `include_images=False`. Structured
+annotation records remain available with either setting. The CLI flags
+`--no-images` and `--extract-annotations` are unchanged.
 
 If a wrapper forwards `**kwargs`, split the extraction fields from the
 reader arguments. For a dictionary containing only extraction settings, use
@@ -95,8 +127,8 @@ from dataclasses import replace
 
 import sharepoint2text as sp
 
-options = sp.ExtractionOptions(ignore_images=True, extract_annotations=True)
-with_images = replace(options, ignore_images=False)
+options = sp.ExtractionOptions(include_images=False, annotations_in_text=True)
+with_images = replace(options, include_images=True)
 message, = sp.read_file("message.eml", options=options)
 for child in message.iter_attachment_documents(recursive=True, options=with_images):
     print(child.source.path, child.full_text)
@@ -147,12 +179,12 @@ that setting for trusted inputs. The CLI's `-m 0` keeps PDF limits active.
   going. Choose `"raise"` to stop immediately or `"raise_after"` to receive
   successful documents before the exception. Put the loop inside the
   `try` block to catch deferred errors.
-- With `read_many`, the `on_file_result` callback now receives a failed
+- With `read_folder`, the `on_file_result` callback now receives a failed
   `BatchFileResult` for a partial archive even if `documents_extracted` is positive. Keep successful
   documents and inspect `result.error.failures` when `result.error` is an
   `sp.ArchiveExtractionError`. The default `errors="continue"` processes
   later files. With `archive_errors="raise"`, it stops just the damaged
-  archive early. Use `errors="raise"` on `read_many` to stop the entire batch
+  archive early. Use `errors="raise"` on `read_folder` to stop the entire batch
   on the first failure regardless of archive policy.
 
 ## Update CLI and JSON consumers
@@ -194,6 +226,13 @@ for envelope in json.loads(Path("units.json").read_text(encoding="utf-8")):
   documents in Python and exit status 1 in the CLI.
 - For automated folder jobs, use `--strict` to return exit status 1 after
   writing successful results when any selected file or archive member fails.
+
+## Check Markdown snapshots
+
+Python and CLI Markdown exports now keep introductory text, section headings
+and single-slide titles. Document titles at level zero render as `#` headings.
+Remove any workaround that prepends these titles or introductions. Tables
+still appear under `## Tables` after the text.
 
 ## Verify the upgrade
 

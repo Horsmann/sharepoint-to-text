@@ -39,10 +39,11 @@ class ExtractionOptions:
         max_file_size: Input limit in bytes per file or attachment. Zero disables it.
         pdf_decompression_limit: PDF stream limit in bytes. None preserves the
             active pypdf settings. Zero disables these limits for trusted inputs.
-        ignore_images: Skip image extraction.
+        include_images: Extract images when supported by the format.
         force_plain_text: Treat every input as text regardless of its format.
         include_attachments: Retain attachment records when parsing messages.
-        extract_annotations: Include supported annotations in extracted text.
+        annotations_in_text: Append supported annotations to text. Structured
+            annotation records remain available either way.
         zip_bomb_limits: Custom ZIP limits, or None for library defaults.
         archive_errors: Use "warn" to log failed archive members, "raise" to
             stop at the first failure, or "raise_after" to report failures after
@@ -53,17 +54,17 @@ class ExtractionOptions:
         TypeError: If a setting has the wrong type.
 
     Example:
-        >>> options = ExtractionOptions(ignore_images=True)
+        >>> options = ExtractionOptions(include_images=False)
         >>> options.include_attachments
         True
     """
 
     max_file_size: int = 100 * 1024 * 1024  # 100 MiB per input
     pdf_decompression_limit: int | None = None
-    ignore_images: bool = False
+    include_images: bool = True
     force_plain_text: bool = False
     include_attachments: bool = True
-    extract_annotations: bool = False
+    annotations_in_text: bool = False
     zip_bomb_limits: ZipBombLimits | None = None
     archive_errors: _ArchiveErrorPolicy = "warn"
 
@@ -81,10 +82,10 @@ class ExtractionOptions:
                     f"pdf_decompression_limit must not exceed {sys.maxsize}"
                 )
         for name in (
-            "ignore_images",
+            "include_images",
             "force_plain_text",
             "include_attachments",
-            "extract_annotations",
+            "annotations_in_text",
         ):
             if not isinstance(getattr(self, name), bool):
                 raise TypeError(f"{name} must be a boolean")

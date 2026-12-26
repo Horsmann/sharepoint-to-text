@@ -520,7 +520,7 @@ def test_speaker_notes(name: str, target: str) -> None:
                 data,
                 filename=name,
                 options=sp.ExtractionOptions(
-                    ignore_images=True, extract_annotations=enabled
+                    include_images=False, annotations_in_text=enabled
                 ),
             )
             tc.assertEqual(notes, list(document.iter_annotations()))

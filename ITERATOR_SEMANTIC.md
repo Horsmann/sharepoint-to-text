@@ -1,7 +1,7 @@
 # Iterator Semantics
 
 This document defines the public iteration contract for `read_file`,
-`read_bytes`, and `read_many`.
+`read_bytes`, and `read_folder`.
 
 ## Public contract
 
@@ -25,14 +25,16 @@ advances.
 |---|---|---|
 | `read_file` | Path, source size, routing, and options type | Opening, reading, parsing, and normalization |
 | `read_bytes` | Input type and size, routing hints, and options type | Stream positioning, parsing, and normalization |
-| `read_many` | Folder, selection, error policy, callback, and options type | Traversal and each selected file's validation and extraction |
+| `read_folder` | Folder, extension filter, error policy, callback, and options type | Traversal and each selected file's validation and extraction |
 
 Before parsing starts, readers recheck the size of the opened file or
 mutable `BytesIO` buffer. If the input has grown beyond `max_file_size`,
 advancing the iterator raises `ExtractionFileTooLargeError`. These checks
 do not prevent changes during parsing.
 
-For `read_many`, a selected file's own validation is deferred because folder
+`read_folder` copies the extension filter when called. Omitting `extensions`
+selects all supported files, or all regular files in forced plain-text mode.
+A selected file's own validation is deferred because folder
 contents are discovered lazily.
 
 ## Consumption
@@ -64,7 +66,7 @@ only the first document and does not verify exhaustion.
 ## Ordering
 
 Documents from one source are yielded in the order supplied by its extractor.
-For `read_many`, all documents from one selected top-level file are adjacent,
+For `read_folder`, all documents from one selected top-level file are adjacent,
 and the next file is not processed until the current file is exhausted.
 
 Filesystem traversal order is not a portable sorting guarantee. Applications
@@ -79,7 +81,7 @@ For failed archive members, `ExtractionOptions.archive_errors` defaults to
 raises `ArchiveExtractionError`. With `"raise_after"`, the error appears
 after all successful members have been yielded. Stopping early can miss it.
 
-`read_many` handles `ExtractionError` and `OSError` for each selected file.
+`read_folder` handles `ExtractionError` and `OSError` for each selected file.
 It logs the path and reason before invoking the optional result callback.
 With `errors="continue"` (the default), it logs a warning and continues with
 later files. With `errors="raise"`, it logs an error and re-raises the original
@@ -95,7 +97,7 @@ the first failed member stops the batch regardless of the archive setting.
 
 ### Structured per-file reporting
 
-`read_many` accepts an optional `on_file_result` callback. It receives one
+`read_folder` accepts an optional `on_file_result` callback. It receives one
 `BatchFileResult` after a selected top-level file either:
 
 - completes successfully, or

@@ -108,7 +108,7 @@ except PackageNotFoundError:  # pragma: no cover
 
 @dataclass(frozen=True, slots=True)
 class BatchFileResult:
-    """Report the outcome of one selected file processed by ``read_many``.
+    """Report the outcome of one selected file processed by ``read_folder``.
 
     Attributes:
         path: Path of the selected top-level file.
@@ -183,31 +183,25 @@ def _iterate_with_limits(
                 close()
 
 
-def read_many(
+def read_folder(
     folder_path: str | Path,
-    suffixes: list[str] | None = None,
+    extensions: list[str] | None = None,
     *,
-    extract_all_supported: bool = False,
     recursive: bool = True,
     errors: _BatchErrorPolicy = "continue",
     on_file_result: Callable[[BatchFileResult], None] | None = None,
     options: ExtractionOptions | None = None,
 ) -> Iterator[ExtractedDocument]:
-    """
-    Extract content from multiple files in a folder.
+    """Extract supported files from a folder, optionally filtering by extension.
 
-    Traverses a folder (optionally recursively) and extracts content from files
-    matching the specified suffixes, or all supported files if extract_all_supported
-    is True. Skip symbolic links, including a linked root folder, with a warning.
+    Skip symbolic links, including a linked root folder, with a warning.
 
     Args:
         folder_path: Path to the folder to traverse.
-        suffixes: List of file suffixes to extract (e.g., [".docx", ".pdf"]).
-                 Suffixes should include the leading dot.
-                 Required if extract_all_supported is False.
-        extract_all_supported: If True, extract all files with supported formats,
-            without a suffix filter. When combined with
-            ``options.force_plain_text=True``, extract every regular file. Default is False.
+        extensions: Non-empty list of case-insensitive extensions, with or
+            without a leading dot. Compound extensions such as "tar.gz" work.
+            Omit or pass None for all supported files, or every regular file
+            when using ``options.force_plain_text=True``.
         recursive: If True, traverse subdirectories recursively. Default is True.
         errors: On a selected file's extraction or I/O failure, log its path
             and reason. The default ``"continue"`` logs a warning and moves on.
@@ -227,21 +221,21 @@ def read_many(
 
     Raises:
         InvalidConfigurationError: If the error policy is unsupported or the
-            caller supplies both selection modes or neither.
+            extension list is empty or contains an empty extension.
         ExtractionError: If extraction fails with ``errors="raise"``.
         OSError: If reading a selected file fails with ``errors="raise"``.
         NotADirectoryError: If folder_path is not a directory.
         FileNotFoundError: If folder_path does not exist.
-        TypeError: If the callback is not callable or errors or options
-            has an invalid type.
+        TypeError: If the callback is not callable or extensions, errors or
+            options have an invalid type.
 
     Example:
         >>> import sharepoint2text
         >>> # Extract only Word and PDF files
-        >>> for result in sharepoint2text.read_many("/path/to/folder", [".docx", ".pdf"]):
+        >>> for result in sharepoint2text.read_folder("docs", extensions=["docx", "pdf"]):
         ...     print(f"{result.source.path}: {len(result.full_text)} chars")
         >>> # Extract all supported file types
-        >>> for result in sharepoint2text.read_many("/path/to/folder", extract_all_supported=True):
+        >>> for result in sharepoint2text.read_folder("docs"):
         ...     print(result.full_text)
     """
     options = _resolve_options(options)
@@ -251,6 +245,7 @@ def read_many(
         raise InvalidConfigurationError("errors must be 'continue' or 'raise'")
     if on_file_result is not None and not callable(on_file_result):
         raise TypeError("on_file_result must be callable or None")
+    normalized = _normalize_extensions(extensions)
     folder = Path(folder_path)
     if _skip_symbolic_link(folder):
         return iter(())
@@ -259,16 +254,14 @@ def read_many(
     if not folder.is_dir():
         raise NotADirectoryError(f"Path is not a directory: {folder_path}")
 
-    normalized_suffixes = _normalize_suffixes(suffixes, extract_all_supported)
     # Report every partial archive to the batch callback, even in warning mode.
     if errors == "raise":
         options = replace(options, archive_errors="raise")
     elif options.archive_errors == "warn":
         options = replace(options, archive_errors="raise_after")
-    return _iter_many(
+    return _iter_folder(
         folder,
-        normalized_suffixes,
-        extract_all_supported=extract_all_supported,
+        normalized,
         options=options,
         recursive=recursive,
         errors=errors,
@@ -276,38 +269,29 @@ def read_many(
     )
 
 
-def _normalize_suffixes(
-    suffixes: list[str] | None, extract_all_supported: bool
-) -> set[str]:
-    """Require one folder selection mode and normalize explicit suffixes."""
-    has_suffixes = bool(suffixes)
-    if has_suffixes and extract_all_supported:
-        raise InvalidConfigurationError(
-            "Cannot specify both 'suffixes' and 'extract_all_supported=True'. "
-            "Use either suffixes to filter specific file types, or "
-            "extract_all_supported=True to extract all supported formats."
-        )
-
-    if not has_suffixes and not extract_all_supported:
-        raise InvalidConfigurationError(
-            "Must specify either 'suffixes' (list of file extensions to extract) "
-            "or 'extract_all_supported=True' to extract all supported formats."
-        )
-
-    normalized_suffixes: set[str] = set()
-    for suffix in suffixes or []:
-        normalized = suffix.strip().lower()
-        normalized_suffixes.add(
-            normalized if normalized.startswith(".") else f".{normalized}"
-        )
-    return normalized_suffixes
+def _normalize_extensions(extensions: list[str] | None) -> tuple[str, ...] | None:
+    """Validate the filter once and snapshot it before lazy traversal."""
+    if extensions is None:
+        return None
+    if not isinstance(extensions, list):
+        raise TypeError("extensions must be a list of strings or None")
+    if not extensions:
+        raise InvalidConfigurationError("extensions must not be empty")
+    normalized = []
+    for extension in extensions:
+        if not isinstance(extension, str):
+            raise TypeError("each extension must be a string")
+        value = extension.strip().lower().removeprefix(".")
+        if not value:
+            raise InvalidConfigurationError("each extension must not be empty")
+        normalized.append(f".{value}")
+    return tuple(normalized)
 
 
-def _iter_many(
+def _iter_folder(
     folder: Path,
-    normalized_suffixes: set[str],
+    extensions: tuple[str, ...] | None,
     *,
-    extract_all_supported: bool,
     recursive: bool,
     errors: _BatchErrorPolicy,
     on_file_result: Callable[[BatchFileResult], None] | None,
@@ -317,18 +301,12 @@ def _iter_many(
     statistics = _BatchStatistics()
     logger.info(
         "Starting batch extraction",
-        extra={
-            "recursive": recursive,
-            "extract_all_supported": extract_all_supported,
-        },
+        extra={"recursive": recursive, "extract_all_supported": extensions is None},
     )
     for file_path in _iter_folder_files(folder, recursive=recursive):
         statistics.files_found += 1
         if not _should_process_file(
-            file_path,
-            normalized_suffixes,
-            extract_all_supported=extract_all_supported,
-            force_plain_text=options.force_plain_text,
+            file_path, extensions, force_plain_text=options.force_plain_text
         ):
             statistics.files_skipped += 1
             continue
@@ -382,19 +360,17 @@ def _iter_folder_files(
 
 def _should_process_file(
     file_path: Path,
-    normalized_suffixes: set[str],
+    extensions: tuple[str, ...] | None,
     *,
-    extract_all_supported: bool,
     force_plain_text: bool,
 ) -> bool:
     """Return whether a discovered file matches the batch selection."""
-    if extract_all_supported:
-        supported = force_plain_text or is_supported_file(str(file_path))
-        if not supported:
-            logger.debug("Skipping unsupported file")
-        return supported
-    path_lower = str(file_path).lower()
-    return any(path_lower.endswith(suffix) for suffix in normalized_suffixes)
+    if extensions is not None:
+        return file_path.name.lower().endswith(extensions)
+    if force_plain_text or is_supported_file(str(file_path)):
+        return True
+    logger.debug("Skipping unsupported file")
+    return False
 
 
 def _iter_batch_file(
@@ -518,7 +494,7 @@ def read_file(
         >>> import sharepoint2text
         >>> for result in sharepoint2text.read_file("document.docx"):
         ...     print(result.full_text)
-        >>> options = sharepoint2text.ExtractionOptions(ignore_images=True)
+        >>> options = sharepoint2text.ExtractionOptions(include_images=False)
         >>> for result in sharepoint2text.read_file("document.docx", options=options):
         ...     print(result.full_text)
     """

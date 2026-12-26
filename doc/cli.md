@@ -42,7 +42,8 @@ sharepoint2text --folder /path/to/documents --no-recursive
 sharepoint2text --folder /path/to/documents --suffixes .docx,.pdf,.txt
 ```
 
-Suffixes can be written with or without a leading dot.
+Omit `--suffixes` to read all supported files. An empty value is an error.
+Suffixes are case-insensitive and can be written with or without a leading dot.
 
 The CLI skips symbolic links, including broken links, and logs a warning
 with the link path. Folder extraction continues with the remaining files.
@@ -67,7 +68,8 @@ sharepoint2text --file report.docx --markdown --output report.md
 ```
 
 This uses the Python `render_markdown` renderer. Each document includes
-its unit text followed by its tables. A blank line separates documents.
+introductory text, section headings and bodies, followed by its tables.
+A blank line separates documents.
 
 ### Annotations
 
