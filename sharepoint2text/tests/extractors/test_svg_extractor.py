@@ -91,7 +91,9 @@ def test_svg_inline_content_and_prefixes() -> None:
     </s:svg>""".encode(
         "utf-16"
     )
-    (document,) = sp.read_bytes(data, filename="map.SVG", ignore_images=True)
+    (document,) = sp.read_bytes(
+        data, filename="map.SVG", options=sp.ExtractionOptions(ignore_images=True)
+    )
 
     tc.assertTrue(sp.is_supported_file("map.SVG"))
     tc.assertEqual("map.SVG", document.source.filename)
@@ -127,7 +129,9 @@ def test_svg_in_archive_keeps_text_when_images_are_disabled() -> None:
     with zipfile.ZipFile(data, "w") as archive:
         archive.writestr("plots/Q1.SVG", b"<svg><text>Sales</text></svg>")
 
-    (document,) = sp.read_bytes(data, filename="charts.zip", ignore_images=True)
+    (document,) = sp.read_bytes(
+        data, filename="charts.zip", options=sp.ExtractionOptions(ignore_images=True)
+    )
 
     tc.assertEqual("charts.zip!/plots/Q1.SVG", document.source.path)
     tc.assertEqual("Sales", document.full_text)

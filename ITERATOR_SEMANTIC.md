@@ -16,15 +16,16 @@ number of documents.
 
 ## Validation and deferred work
 
-Configuration that can be checked without processing source content is
-validated when the public function is called. I/O and parsing remain deferred
-until the returned iterator is advanced.
+Constructing `ExtractionOptions` validates the file size limit, ZIP limit
+type, and archive error policy. Readers accept this object through the
+keyword-only `options` argument. They check its type when called and defer
+reading content until the iterator advances.
 
 | API | Validated when called | Deferred until iteration |
 |---|---|---|
-| `read_file` | Path, source size, routing, and ZIP-bomb configuration | Opening, reading, parsing, and normalization |
-| `read_bytes` | Input type and size, routing hints, and ZIP-bomb configuration | Stream positioning, parsing, and normalization |
-| `read_many` | Folder, selection, error policy, callback, and ZIP-bomb configuration | Traversal and each selected file's validation and extraction |
+| `read_file` | Path, source size, routing, and options type | Opening, reading, parsing, and normalization |
+| `read_bytes` | Input type and size, routing hints, and options type | Stream positioning, parsing, and normalization |
+| `read_many` | Folder, selection, error policy, callback, and options type | Traversal and each selected file's validation and extraction |
 
 For `read_many`, a selected file's own validation is deferred because folder
 contents are discovered lazily.
@@ -68,6 +69,10 @@ enumeration or buffering cost that entails.
 ## Errors and partial results
 
 `read_file` and `read_bytes` propagate lazy extraction failures to the caller.
+For failed archive members, `ExtractionOptions.archive_errors` defaults to
+`"warn"`, which logs and continues. With `"raise"`, the first failed member
+raises `ArchiveExtractionError`. With `"raise_after"`, the error appears
+after all successful members have been yielded. Stopping early can miss it.
 
 `read_many` handles `ExtractionError` and `OSError` for each selected file.
 It logs the path and reason before invoking the optional result callback.
@@ -77,6 +82,11 @@ exception after the callback returns. An unsupported policy string raises
 `InvalidConfigurationError` at call time.
 Documents yielded before such a failure remain valid and are not retracted.
 Unexpected exceptions stop iteration.
+
+For partial archives, `errors="continue"` reports all member failures together
+unless `archive_errors="raise"` stops the current archive early. In either
+case the callback receives one failure for that archive. With `errors="raise"`,
+the first failed member stops the batch regardless of the archive setting.
 
 ### Structured per-file reporting
 

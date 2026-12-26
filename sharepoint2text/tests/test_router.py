@@ -317,13 +317,19 @@ def test_router() -> None:
 
 def test_router_force_plain_text() -> None:
     """Route unknown or missing extensions to the plain text extractor on request."""
-    func = _get_extractor("not_supported.misc", force_plain_text=True)
+    func = _get_extractor(
+        "not_supported.misc", options=sp.ExtractionOptions(force_plain_text=True)
+    )
     tc.assertEqual(read_plain_text, func)
 
-    func = _get_extractor("i-have-no-file-type", force_plain_text=True)
+    func = _get_extractor(
+        "i-have-no-file-type", options=sp.ExtractionOptions(force_plain_text=True)
+    )
     tc.assertEqual(read_plain_text, func)
 
-    func = _get_extractor("afile.dzs", force_plain_text=True)
+    func = _get_extractor(
+        "afile.dzs", options=sp.ExtractionOptions(force_plain_text=True)
+    )
     tc.assertEqual(read_plain_text, func)
 
 
@@ -513,8 +519,9 @@ def test_archive_annotation_options_are_per_call(extension: str) -> None:
             (document,) = sp.read_bytes(
                 source,
                 extension=extension,
-                extract_annotations=enabled,
-                ignore_images=True,
+                options=sp.ExtractionOptions(
+                    extract_annotations=enabled, ignore_images=True
+                ),
             )
             tc.assertEqual(text + (comment if enabled else ""), document.full_text)
             tc.assertEqual([], list(document.iter_images()))
@@ -605,7 +612,9 @@ def test_presentation_comments_in_a_zip() -> None:
     with zipfile.ZipFile(source, "w") as archive:
         archive.write(MODERN / "powerpoint/pptx_formula_image.pptx", "slides.pptx")
 
-    (document,) = sp.read_bytes(source, extension="zip", extract_annotations=True)
+    (document,) = sp.read_bytes(
+        source, extension="zip", options=sp.ExtractionOptions(extract_annotations=True)
+    )
 
     tc.assertEqual(
         "The slide title\nThe first text line\n\n\n\n\nThe last text line\n"

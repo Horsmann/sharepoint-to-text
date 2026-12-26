@@ -285,7 +285,9 @@ def test_numbers_skip_missing_media() -> None:
     """Route by MIME and skip reading missing image data when requested."""
     data = _workbook(media=False)
     (book,) = sp.read_bytes(
-        data, mime_type="application/vnd.apple.numbers", ignore_images=True
+        data,
+        mime_type="application/vnd.apple.numbers",
+        options=sp.ExtractionOptions(ignore_images=True),
     )
     tc.assertEqual([], list(book.iter_images()))
     tc.assertEqual("Sales\nQ1\nItem\t\t12.5\nEmpty", book.full_text)
@@ -303,7 +305,13 @@ def test_numbers_zip_limits() -> None:
     """Honor the caller's archive size limit."""
     limits = sp.ZipBombLimits(max_single_uncompressed_bytes=1)
     with tc.assertRaises(sp.ExtractionZipBombError):
-        list(sp.read_bytes(_workbook(), extension="numbers", zip_bomb_limits=limits))
+        list(
+            sp.read_bytes(
+                _workbook(),
+                extension="numbers",
+                options=sp.ExtractionOptions(zip_bomb_limits=limits),
+            )
+        )
 
 
 def test_numbers_cell_results() -> None:

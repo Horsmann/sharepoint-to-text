@@ -55,7 +55,7 @@ def test_pages_document() -> None:
 
 def test_pages_objects() -> None:
     """Check original image bytes, typed table cells and cached chart values."""
-    (doc,) = sp.read_file(_SAMPLE, ignore_images=False)
+    (doc,) = sp.read_file(_SAMPLE, options=sp.ExtractionOptions(ignore_images=False))
     (unit,) = doc.units
     (image,) = unit.images
     filename = "Bildschirmfoto 2026-12-26 um 10.37.16-24.png"
@@ -91,7 +91,7 @@ def test_pages_mime_without_images() -> None:
     (doc,) = sp.read_bytes(
         _SAMPLE.read_bytes(),
         mime_type="application/vnd.apple.pages",
-        ignore_images=True,
+        options=sp.ExtractionOptions(ignore_images=True),
     )
     tc.assertEqual([], doc.units[0].images)
     tc.assertEqual(_INTRO + _FIRST + _SECOND, doc.full_text)
@@ -140,6 +140,8 @@ def test_pages_zip_limits() -> None:
         list(
             sp.read_file(
                 _SAMPLE,
-                zip_bomb_limits=sp.ZipBombLimits(max_single_uncompressed_bytes=1),
+                options=sp.ExtractionOptions(
+                    zip_bomb_limits=sp.ZipBombLimits(max_single_uncompressed_bytes=1)
+                ),
             )
         )

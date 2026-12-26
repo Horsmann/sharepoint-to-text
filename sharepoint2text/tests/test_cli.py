@@ -452,7 +452,7 @@ def test_cli_forwards_zip_bomb_setting_to_single_file(
     original_read_file = sp.read_file
 
     def recording_read_file(path: Any, **kwargs: Any) -> Any:
-        received_limits.append(kwargs.get("zip_bomb_limits"))
+        received_limits.append(kwargs["options"].zip_bomb_limits)
         return original_read_file(path, **kwargs)
 
     monkeypatch.setattr(sp, "read_file", recording_read_file)
@@ -486,7 +486,7 @@ def test_cli_forwards_zip_bomb_multiplier_to_folder_modes(
     original_read_many = sp.read_many
 
     def recording_read_many(path: Any, **kwargs: Any) -> Any:
-        received_limits.append(kwargs.get("zip_bomb_limits"))
+        received_limits.append(kwargs["options"].zip_bomb_limits)
         return original_read_many(path, **kwargs)
 
     monkeypatch.setattr(sp, "read_many", recording_read_many)

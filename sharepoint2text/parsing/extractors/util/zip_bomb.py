@@ -40,10 +40,8 @@ _ZIP_BOMB_CHECKS_DISABLED = _ZipBombChecksDisabled()
 _LIMIT_HINT = (
     "If this file is trusted, use --zip-bomb-limit-multiplier 2..10 in the "
     "CLI (or 'none' to disable ZIP-bomb checks), "
-    "or raise the relevant threshold via "
-    "the zip_bomb_limits argument on sharepoint2text.read_file(), "
-    "sharepoint2text.read_bytes(), or sharepoint2text.read_many() "
-    "(see ZipBombLimits for the available fields)."
+    "or pass options=ExtractionOptions(zip_bomb_limits=limits) to the reader "
+    "with the relevant threshold raised in ZipBombLimits."
 )
 
 # Extraction entry points temporarily set this value while advancing their

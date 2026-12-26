@@ -28,6 +28,7 @@ from sharepoint2text.parsing.models import (
     document_to_dict,
 )
 from sharepoint2text.parsing.models.codec import _toc_to_dict
+from sharepoint2text.parsing.options import _DEFAULT_OPTIONS, ExtractionOptions
 from sharepoint2text.parsing.router import (
     _COMPOUND_EXTENSIONS,
     _EXTENSION_ALIASES,
@@ -38,6 +39,7 @@ logger = logging.getLogger(__name__)
 # Keep the default CLI diagnostic on stderr when no application handler exists.
 logger.addHandler(logging.NullHandler())
 
+_BYTES_PER_MIB = 1024**2
 _MIN_ZIP_BOMB_LIMIT_MULTIPLIER = 2
 _MAX_ZIP_BOMB_LIMIT_MULTIPLIER = 10
 _DEFAULT_ZIP_BOMB_LIMIT_MULTIPLIER = 1
@@ -380,6 +382,7 @@ def _add_image_extraction_argument(group: argparse._ArgumentGroup) -> None:
     group.add_argument(
         "--no-images",
         dest="no_images",
+        default=_DEFAULT_OPTIONS.ignore_images,
         action="store_true",
         help=(
             "Skip image extraction entirely to reduce processing time. "
@@ -398,6 +401,7 @@ def _add_attachment_extraction_argument(group: argparse._ArgumentGroup) -> None:
         "-n",
         "--no-attachments",
         dest="no_attachments",
+        default=not _DEFAULT_OPTIONS.include_attachments,
         action="store_true",
         help=(
             "Do not extract supported email attachments or include their "
@@ -416,6 +420,7 @@ def _add_annotation_extraction_argument(group: argparse._ArgumentGroup) -> None:
         "-a",
         "--extract-annotations",
         dest="extract_annotations",
+        default=_DEFAULT_OPTIONS.extract_annotations,
         action="store_true",
         help=(
             "Include supported comments, speaker notes and cell comments in text, "
@@ -433,6 +438,7 @@ def _add_force_plain_text_argument(group: argparse._ArgumentGroup) -> None:
     group.add_argument(
         "--force-plain-text",
         dest="force_plain_text",
+        default=_DEFAULT_OPTIONS.force_plain_text,
         action="store_true",
         help=(
             "Treat the input as plain text regardless of extension or MIME "
@@ -462,10 +468,10 @@ def _add_file_size_limit_argument(group: argparse._ArgumentGroup) -> None:
         "-m",
         "--max-file-size-mb",
         type=float,
-        default=100.0,
+        default=_DEFAULT_OPTIONS.max_file_size / _BYTES_PER_MIB,
         metavar="MIB",
         help=(
-            "Reject each input larger than this many MiB (default: 100). Use 0 "
+            "Reject each input larger than this many MiB (default: %(default)g). Use 0 "
             "to disable only the input file-size check."
         ),
     )
@@ -839,32 +845,36 @@ def _parse_suffixes(suffixes_str: str) -> list[str]:
     return suffixes
 
 
+def _extraction_options(args: argparse.Namespace) -> ExtractionOptions:
+    """Translate CLI flags once for both file and folder extraction."""
+    multiplier = args.zip_bomb_limit_multiplier
+    return ExtractionOptions(
+        max_file_size=int(args.max_file_size_mb * _BYTES_PER_MIB),
+        ignore_images=args.no_images,
+        force_plain_text=args.force_plain_text,
+        include_attachments=not args.no_attachments,
+        extract_annotations=args.extract_annotations,
+        zip_bomb_limits=(
+            _DEFAULT_OPTIONS.zip_bomb_limits
+            if multiplier == _DEFAULT_ZIP_BOMB_LIMIT_MULTIPLIER
+            else _build_zip_bomb_limits(multiplier)
+        ),
+    )
+
+
 def _get_file_results(
-    args: argparse.Namespace, max_file_size_bytes: int
+    args: argparse.Namespace, options: ExtractionOptions
 ) -> Iterator[ExtractedDocument]:
     """Get extraction results for a single file."""
-    file_path = Path(args.file)
-    if not file_path.exists():
-        raise FileNotFoundError(f"File not found: {args.file}")
-
-    file_size = file_path.stat().st_size
-    if max_file_size_bytes > 0 and file_size > max_file_size_bytes:
+    try:
+        return sharepoint2text.read_file(args.file, options=options)
+    except FileNotFoundError as error:
+        raise FileNotFoundError(f"File not found: {args.file}") from error
+    except sharepoint2text.ExtractionFileTooLargeError as error:
         raise ValueError(
-            "File size "
-            f"{file_size} bytes exceeds CLI maximum of {max_file_size_bytes} bytes"
-        )
-
-    return iter(
-        sharepoint2text.read_file(
-            args.file,
-            max_file_size=max_file_size_bytes,
-            ignore_images=args.no_images,
-            force_plain_text=args.force_plain_text,
-            include_attachments=not args.no_attachments,
-            extract_annotations=args.extract_annotations,
-            zip_bomb_limits=_build_zip_bomb_limits(args.zip_bomb_limit_multiplier),
-        )
-    )
+            f"File size {error.actual_size} bytes exceeds CLI maximum of "
+            f"{error.max_size} bytes"
+        ) from error
 
 
 @dataclass
@@ -894,7 +904,7 @@ class _BatchReport:
 
 
 def _get_folder_results(
-    args: argparse.Namespace, max_file_size_bytes: int, report: _BatchReport
+    args: argparse.Namespace, options: ExtractionOptions, report: _BatchReport
 ) -> Iterator[ExtractedDocument]:
     """Get extraction results for a folder."""
     folder_path = Path(args.folder)
@@ -912,20 +922,13 @@ def _get_folder_results(
             raise ValueError("--suffixes must contain at least one valid suffix")
         extract_all_supported = False
 
-    return iter(
-        sharepoint2text.read_many(
-            folder_path,
-            suffixes=suffixes,
-            extract_all_supported=extract_all_supported,
-            max_file_size=max_file_size_bytes,
-            ignore_images=args.no_images,
-            force_plain_text=args.force_plain_text,
-            include_attachments=not args.no_attachments,
-            extract_annotations=args.extract_annotations,
-            on_file_result=report,
-            recursive=not args.no_recursive,
-            zip_bomb_limits=_build_zip_bomb_limits(args.zip_bomb_limit_multiplier),
-        )
+    return sharepoint2text.read_many(
+        folder_path,
+        suffixes=suffixes,
+        extract_all_supported=extract_all_supported,
+        options=options,
+        on_file_result=report,
+        recursive=not args.no_recursive,
     )
 
 
@@ -957,12 +960,12 @@ def _write_stream(
 
 
 def _run_extraction(
-    args: argparse.Namespace, max_file_size_bytes: int, report: _BatchReport
+    args: argparse.Namespace, options: ExtractionOptions, report: _BatchReport
 ) -> None:
     """Validate output paths before writing and wait for input before truncation."""
     output: Path | None = args.output
     if args.folder:
-        results = _get_folder_results(args, max_file_size_bytes, report)
+        results = _get_folder_results(args, options, report)
         if output is not None:
             guard = _FolderOutputGuard(args.folder, recursive=not args.no_recursive)
             guard.check(output)
@@ -970,7 +973,7 @@ def _run_extraction(
                 _process_folder_to_folder(args, results, guard)
                 return
     else:
-        results = _get_file_results(args, max_file_size_bytes)
+        results = _get_file_results(args, options)
         if output is not None and output.exists() and output.samefile(args.file):
             raise ValueError(f"--output must differ from the input file: {output}")
 
@@ -1024,7 +1027,7 @@ def _run_command(args: argparse.Namespace) -> int:
         print(_list_formats())
         return 0
     _validate_extraction_arguments(args)
-    max_file_size_bytes = int(args.max_file_size_mb * 1024 * 1024)
+    options = _extraction_options(args)
     logger.debug(
         "Starting CLI extraction",
         extra={
@@ -1036,7 +1039,7 @@ def _run_command(args: argparse.Namespace) -> int:
     if _skip_symbolic_link(args.folder or args.file):
         return 1
     report = _BatchReport()
-    _run_extraction(args, max_file_size_bytes, report)
+    _run_extraction(args, options, report)
     return 1 if args.strict and report.failures else 0
 
 

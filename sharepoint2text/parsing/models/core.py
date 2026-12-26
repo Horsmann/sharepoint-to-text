@@ -9,12 +9,9 @@ from math import isfinite
 from typing import Iterator, Literal, overload
 
 from sharepoint2text.parsing.exceptions import InvalidConfigurationError
-from sharepoint2text.parsing.extractors.util.zip_bomb import ZipBombLimits
 from sharepoint2text.parsing.options import (
-    _UNSET,
     ExtractionOptions,
     _resolve_options,
-    _Unset,
 )
 
 _DEFAULT_ATTACHMENT_DEPTH = 5  # Bound automatic extraction of nested messages.
@@ -925,12 +922,6 @@ class ExtractedDocument(_AnnotationAccess):
         recursive: bool = False,
         max_depth: int = _DEFAULT_ATTACHMENT_DEPTH,
         options: ExtractionOptions | None = None,
-        max_file_size: int | _Unset = _UNSET,
-        ignore_images: bool | _Unset = _UNSET,
-        force_plain_text: bool | _Unset = _UNSET,
-        include_attachments: bool | _Unset = _UNSET,
-        extract_annotations: bool | _Unset = _UNSET,
-        zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     ) -> Iterator[Attachment]:
         """Yield attachment records in source order, optionally visiting children.
 
@@ -938,36 +929,22 @@ class ExtractedDocument(_AnnotationAccess):
             recursive: Set to True to visit nested records. Defaults to direct
                 attachments only.
             max_depth: Maximum attachment levels, with direct records at level one.
-            options: Settings for parsing raw attachments at every depth. Explicit
-                keywords override individual settings. Defaults match read_bytes.
-            max_file_size: Per-attachment byte limit. Zero disables it.
-            ignore_images: Skip image extraction.
-            force_plain_text: Treat payloads as plain text regardless of format.
-            include_attachments: Keep nested attachments when parsing messages.
-            extract_annotations: Include supported annotations in text.
-            zip_bomb_limits: ZIP limits for each payload, or None for defaults.
+            options: Extraction settings for raw attachments at every depth.
+                Omit to use the same defaults as read_bytes.
 
         Yields:
             Original attachment records, including unsupported or missing payloads.
 
         Raises:
-            InvalidConfigurationError: If max_depth or max_file_size is negative.
-            TypeError: If options or zip_bomb_limits has an invalid type.
+            InvalidConfigurationError: If max_depth is negative.
+            TypeError: If options is neither ExtractionOptions nor None.
             ExtractionError: If a supported payload cannot be extracted.
 
         Example:
             >>> list(ExtractedDocument(format="eml").iter_attachments(recursive=True))
             []
         """
-        options = _resolve_options(
-            options,
-            max_file_size=max_file_size,
-            ignore_images=ignore_images,
-            force_plain_text=force_plain_text,
-            include_attachments=include_attachments,
-            extract_annotations=extract_annotations,
-            zip_bomb_limits=zip_bomb_limits,
-        )
+        options = _resolve_options(options)
         for item in _walk_attachments(self, max_depth, recursive, False, options):
             if isinstance(item, Attachment):
                 yield item
@@ -978,12 +955,6 @@ class ExtractedDocument(_AnnotationAccess):
         recursive: bool = False,
         max_depth: int = _DEFAULT_ATTACHMENT_DEPTH,
         options: ExtractionOptions | None = None,
-        max_file_size: int | _Unset = _UNSET,
-        ignore_images: bool | _Unset = _UNSET,
-        force_plain_text: bool | _Unset = _UNSET,
-        include_attachments: bool | _Unset = _UNSET,
-        extract_annotations: bool | _Unset = _UNSET,
-        zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     ) -> Iterator[ExtractedDocument]:
         """Extract attached documents lazily in depth-first order without caching them.
 
@@ -991,22 +962,16 @@ class ExtractedDocument(_AnnotationAccess):
             recursive: Set to True to visit nested attachments after each parent
                 document. Defaults to direct attachments only.
             max_depth: Maximum attachment levels, with direct records at level one.
-            options: Settings for parsing raw attachments at every depth. Explicit
-                keywords override individual settings. Defaults match read_bytes.
-            max_file_size: Per-attachment byte limit. Zero disables it.
-            ignore_images: Skip image extraction.
-            force_plain_text: Treat payloads as plain text regardless of format.
-            include_attachments: Keep nested attachments when parsing messages.
-            extract_annotations: Include supported annotations in text.
-            zip_bomb_limits: ZIP limits for each payload, or None for defaults.
+            options: Extraction settings for raw attachments at every depth.
+                Omit to use the same defaults as read_bytes.
 
         Yields:
             Already extracted documents or all documents from each supported payload.
             Missing data and unsupported types are skipped.
 
         Raises:
-            InvalidConfigurationError: If max_depth or max_file_size is negative.
-            TypeError: If options or zip_bomb_limits has an invalid type.
+            InvalidConfigurationError: If max_depth is negative.
+            TypeError: If options is neither ExtractionOptions nor None.
             ExtractionError: If a supported payload cannot be extracted.
 
         Example:
@@ -1014,15 +979,7 @@ class ExtractedDocument(_AnnotationAccess):
             >>> [child.full_text for child in mail.iter_attachment_documents()]
             ['Hello']
         """
-        options = _resolve_options(
-            options,
-            max_file_size=max_file_size,
-            ignore_images=ignore_images,
-            force_plain_text=force_plain_text,
-            include_attachments=include_attachments,
-            extract_annotations=extract_annotations,
-            zip_bomb_limits=zip_bomb_limits,
-        )
+        options = _resolve_options(options)
         for item in _walk_attachments(self, max_depth, recursive, True, options):
             if isinstance(item, ExtractedDocument):
                 yield item

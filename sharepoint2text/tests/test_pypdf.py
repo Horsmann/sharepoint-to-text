@@ -100,11 +100,21 @@ def _run_concurrent_extractions(probe: _ConcurrentLimitProbe) -> None:
     """Run a relaxed PDF call concurrently with a strict PDF call."""
     with ThreadPoolExecutor(max_workers=2) as executor:
         relaxed = executor.submit(
-            list, read_bytes(b"relaxed", extension="pdf", max_file_size=0)
+            list,
+            read_bytes(
+                b"relaxed",
+                extension="pdf",
+                options=sp.ExtractionOptions(max_file_size=0),
+            ),
         )
         assert probe.relaxed_started.wait(timeout=1)
         strict = executor.submit(
-            list, read_bytes(b"strict", extension="pdf", max_file_size=10)
+            list,
+            read_bytes(
+                b"strict",
+                extension="pdf",
+                options=sp.ExtractionOptions(max_file_size=10),
+            ),
         )
         try:
             assert not probe.strict_started.wait(timeout=0.1)
@@ -118,7 +128,13 @@ def test_non_pdf_extraction_does_not_modify_pypdf_limits() -> None:
     """Verify non-PDF calls cannot relax process-wide pypdf settings."""
     original_limits = _current_pypdf_limits()
 
-    assert list(read_bytes(b"plain text", extension="txt", max_file_size=0))
+    assert list(
+        read_bytes(
+            b"plain text",
+            extension="txt",
+            options=sp.ExtractionOptions(max_file_size=0),
+        )
+    )
 
     assert _current_pypdf_limits() == original_limits
 
@@ -155,7 +171,7 @@ def test_pdf_limits_are_restored_before_a_result_is_yielded() -> None:
     """Verify a suspended public generator exposes no relaxed pypdf limits."""
     original_limits = _current_pypdf_limits()
     pdf_path = Path(__file__).parent / "resources" / "pdf" / "sample.pdf"
-    documents = read_file(pdf_path, max_file_size=0)
+    documents = read_file(pdf_path, options=sp.ExtractionOptions(max_file_size=0))
 
     try:
         assert next(documents).format == "pdf"
@@ -177,7 +193,11 @@ def test_pdf_limits_are_restored_after_extraction_failure(
     )
 
     with pytest.raises(ExtractionFailedError, match="Failed to extract"):
-        list(read_bytes(b"%PDF", extension="pdf", max_file_size=0))
+        list(
+            read_bytes(
+                b"%PDF", extension="pdf", options=sp.ExtractionOptions(max_file_size=0)
+            )
+        )
 
     assert _current_pypdf_limits() == original_limits
 

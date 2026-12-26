@@ -12,6 +12,7 @@ import pytest
 from sharepoint2text import (
     BatchFileResult,
     ExtractedDocument,
+    ExtractionOptions,
     InvalidConfigurationError,
     read_many,
 )
@@ -271,7 +272,7 @@ def test_read_many_force_plain_text_extracts_unknown_extensions() -> None:
             read_many(
                 tmpdir_path,
                 extract_all_supported=True,
-                force_plain_text=True,
+                options=ExtractionOptions(force_plain_text=True),
             )
         )
 
@@ -533,7 +534,7 @@ def test_read_many_with_ignore_images() -> None:
         read_many(
             RESOURCES_PATH / "modern_ms",
             suffixes=[".docx"],
-            ignore_images=True,
+            options=ExtractionOptions(ignore_images=True),
             recursive=True,
         )
     )

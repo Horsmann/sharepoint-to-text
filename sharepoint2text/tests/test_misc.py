@@ -258,7 +258,9 @@ def test_docx_annotations_preserve_headings_without_comments() -> None:
     )
 
     (original,) = sp.read_file(path)
-    (annotated,) = sp.read_file(path, extract_annotations=True)
+    (annotated,) = sp.read_file(
+        path, options=sp.ExtractionOptions(extract_annotations=True)
+    )
 
     tc.assertEqual(expected, original.full_text)
     tc.assertEqual(expected, annotated.full_text)
@@ -287,7 +289,9 @@ def test_docx_annotations_append_comments_after_complete_body() -> None:
         )
 
     (original,) = sp.read_bytes(data, extension="docx")
-    (annotated,) = sp.read_bytes(data, extension="docx", extract_annotations=True)
+    (annotated,) = sp.read_bytes(
+        data, extension="docx", options=sp.ExtractionOptions(extract_annotations=True)
+    )
     comment = "[Comment: Jo@2025-01-01T00:00:00Z: Check]"
     tc.assertEqual("Intro\nResults\nBody", original.full_text)
     tc.assertEqual(f"Intro\nResults\nBody\n{comment}", annotated.full_text)
@@ -322,7 +326,7 @@ def test_unit_groups_are_fresh_and_keep_original_annotations() -> None:
 
 def test_document_grouping_preserves_unit_order_and_json() -> None:
     """Combine kinds across units without adding derived data to the wire format."""
-    (deck,) = sp.read_file(_SAMPLE, ignore_images=True)
+    (deck,) = sp.read_file(_SAMPLE, options=sp.ExtractionOptions(ignore_images=True))
     payload = sp.document_to_json(deck)
     first, second, third = deck.units
     groups = deck.annotations_by_kind()
@@ -416,7 +420,9 @@ def test_speaker_notes_across_presentation_formats() -> None:
     """Read presenter text from existing slide records before and after JSON export."""
     for path, index, expected in _PRESENTATION_NOTES:
         with tc.subTest(path=path):
-            (deck,) = sp.read_file(_RESOURCES / path, ignore_images=True)
+            (deck,) = sp.read_file(
+                _RESOURCES / path, options=sp.ExtractionOptions(ignore_images=True)
+            )
             tc.assertEqual(
                 expected,
                 deck.units[index].annotation_text(kind="note", unit_kind="slide"),
@@ -480,7 +486,9 @@ def test_odp_slide_keeps_comments_and_notes_separate() -> None:
     )
     for enabled in (False, True):
         with tc.subTest(enabled=enabled):
-            (deck,) = sp.read_file(_SAMPLE, extract_annotations=enabled)
+            (deck,) = sp.read_file(
+                _SAMPLE, options=sp.ExtractionOptions(extract_annotations=enabled)
+            )
             slide = deck.units[1]
             suffix = (
                 f"\n[Comment: User@2025-12-28T12:00:00: {comment.text}]\n[Note: {notes}]"
@@ -516,7 +524,11 @@ def test_odp_comments_inside_presenter_notes_and_tables() -> None:
             </draw:text-box></draw:frame></presentation:notes>
             </draw:page></office:presentation></office:body></office:document-content>""",
         )
-    (deck,) = sp.read_bytes(data.getvalue(), extension="odp", extract_annotations=True)
+    (deck,) = sp.read_bytes(
+        data.getvalue(),
+        extension="odp",
+        options=sp.ExtractionOptions(extract_annotations=True),
+    )
     slide = deck.units[0]
     tc.assertEqual([["10%"]], slide.tables[0].rows)
     tc.assertEqual(

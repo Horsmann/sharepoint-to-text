@@ -68,7 +68,13 @@ def test_read_bytes_skips_image_extraction_when_requested() -> None:
         Path(__file__).parent / "resources" / "modern_ms/word/document_with_image.docx"
     )
 
-    result = next(read_bytes(path.read_bytes(), extension="docx", ignore_images=True))
+    result = next(
+        read_bytes(
+            path.read_bytes(),
+            extension="docx",
+            options=sharepoint2text.ExtractionOptions(ignore_images=True),
+        )
+    )
 
     assert list(result.iter_images()) == []
 
