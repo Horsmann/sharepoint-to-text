@@ -6,6 +6,11 @@ from unittest import TestCase
 from zipfile import ZipFile
 
 import sharepoint2text as sp
+from sharepoint2text import ExtractedDocument
+from sharepoint2text.parsing.extractors.osx.numbers_extractor import read_numbers
+from sharepoint2text.tests.extractors.utils import (
+    read_file_to_file_like,
+)
 
 tc = TestCase()
 
@@ -79,7 +84,7 @@ def _workbook(media: bool = True, version: int = 5) -> bytes:
     return stream.getvalue()
 
 
-def test_numbers_document() -> None:
+def test_numbers_document__1() -> None:
     """Preserve sheet order, sparse cells, chart points and embedded media."""
     (book,) = sp.read_bytes(_workbook(), filename="Sales.NUMBERS")
     tc.assertEqual("numbers", book.format)
@@ -109,6 +114,16 @@ def test_numbers_document() -> None:
     tc.assertEqual(
         sp.ContentUnit(number=2, kind="sheet", title="Empty", text="Empty"), empty
     )
+
+
+def test_numbers_document__2() -> None:
+    path = "sharepoint2text/tests/resources/osx_formats/numbers_sample.numbers"
+    doc: ExtractedDocument = next(
+        read_numbers(file_like=read_file_to_file_like(path=path), path=path)
+    )
+    tc.assertEqual("numbers", doc.format)
+    tc.assertEqual("application/vnd.apple.numbers", doc.source.media_type)
+    tc.assertEqual(3, len(doc.units))
 
 
 def test_numbers_skip_missing_media() -> None:
