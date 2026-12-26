@@ -62,6 +62,28 @@ reader arguments. For a dictionary containing only extraction settings, use
 `sp.read_file(path, options=sp.ExtractionOptions(**settings))`. Keep output
 choices such as `binary="base64"` on the serializer.
 
+### Configure ZIP bomb limits
+
+Move the former `zip_bomb_limits=` reader argument into `ExtractionOptions`.
+This example allows up to 1,000 entries and 250 MiB of uncompressed data
+per ZIP archive. Other ZIP checks keep their defaults.
+
+```python
+import sharepoint2text as sp
+
+options = sp.ExtractionOptions(
+    zip_bomb_limits=sp.ZipBombLimits(
+        max_entries=1_000,
+        max_total_uncompressed_bytes=250 * 1024**2,
+    ),
+)
+for document in sp.read_file("export.zip", options=options):
+    print(document.source.path)
+```
+
+Exceeding either limit raises `sp.ExtractionZipBombError`. To limit the
+size of the input file itself, set `max_file_size` on `ExtractionOptions`.
+
 ### Change one setting or parse attachments
 
 Options are immutable. Derive a configuration when one operation needs a
