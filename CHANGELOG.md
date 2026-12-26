@@ -8,6 +8,11 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Breaking changes
+- Input size limits no longer change PDF decompression limits. Use
+  `ExtractionOptions(pdf_decompression_limit=...)` to set a per-stream byte
+  limit. The default preserves the active pypdf settings.
+- Extraction flags require booleans, and file and PDF limits require integer
+  byte counts. ZIP thresholds must be positive and finite.
 - Move extraction settings into `ExtractionOptions` and pass them through
   `options=`. Individual reader keywords and the positional file-size limit
   now raise `TypeError`. See the [3.0.0 to 3.1.0 migration guide](MIGRATION__3.0.0_to_3.1.0.md)
@@ -186,6 +191,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pipes so repeated letters and spaces no longer split single-column values.
 
 ### Security
+- Recheck file and mutable buffer sizes when lazy extraction starts to catch
+  inputs that grew beyond the configured size limit.
 - `read_file()`, `read_many()` and the CLI now skip symbolic links to files
   and directories, including broken links. Each skip logs the link path at
   `WARNING` level. Folder extraction continues with the remaining files.

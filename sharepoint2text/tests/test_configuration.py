@@ -91,6 +91,133 @@ def test_zero_and_exact_size_limits_allow_extraction(tmp_path: Path) -> None:
             tc.assertEqual("hello", batch_doc.full_text)
 
 
+def test_lazy_open_checks_the_current_file_size(tmp_path: Path) -> None:
+    """Reject growth and replacement after the initial size check.
+
+    Args:
+        tmp_path: Directory for the selected file and its replacement.
+    """
+    path = tmp_path / "input.txt"
+    options = sp.ExtractionOptions(max_file_size=3)
+    for replace_file in (False, True):
+        with tc.subTest(replace_file=replace_file):
+            path.write_bytes(b"abc")
+            documents = sp.read_file(path, options=options)
+            if replace_file:
+                replacement = tmp_path / "replacement.txt"
+                replacement.write_bytes(b"abcd")
+                replacement.replace(path)
+            else:
+                path.write_bytes(b"abcd")
+            with tc.assertRaises(sp.ExtractionFileTooLargeError) as raised:
+                next(documents)
+            tc.assertEqual(3, raised.exception.max_size)
+            tc.assertEqual(4, raised.exception.actual_size)
+
+
+def test_lazy_buffer_size_uses_all_bytes_at_iteration() -> None:
+    """Recheck a mutable buffer even when its cursor is at the end."""
+    for limit in (0, 3, 4):
+        with tc.subTest(limit=limit):
+            data = io.BytesIO(b"abc")
+            documents = sp.read_bytes(
+                data, extension="txt", options=sp.ExtractionOptions(max_file_size=limit)
+            )
+            data.write(b"abcd")
+            if limit == 3:
+                with tc.assertRaises(sp.ExtractionFileTooLargeError) as raised:
+                    next(documents)
+                tc.assertEqual(3, raised.exception.max_size)
+                tc.assertEqual(4, raised.exception.actual_size)
+            else:
+                (document,) = documents
+                tc.assertEqual("abcd", document.full_text)
+
+
+def test_extraction_flags_require_booleans() -> None:
+    """Reject truthy strings, numbers, and missing flag values."""
+    for name in (
+        "ignore_images",
+        "force_plain_text",
+        "include_attachments",
+        "extract_annotations",
+    ):
+        for value in ("false", "", " ", 0, 1, None):
+            with (
+                tc.subTest(name=name, value=value),
+                tc.assertRaises(TypeError) as raised,
+            ):
+                sp.ExtractionOptions(**{name: value})
+            tc.assertEqual(f"{name} must be a boolean", str(raised.exception))
+
+
+def test_byte_limits_require_integers() -> None:
+    """Reject booleans and non-integers even when they represent whole bytes."""
+    for name in ("max_file_size", "pdf_decompression_limit"):
+        for value in (True, False, "1", 1.0, float("nan"), float("inf")):
+            with (
+                tc.subTest(name=name, value=value),
+                tc.assertRaises(TypeError) as raised,
+            ):
+                sp.ExtractionOptions(**{name: value})
+            tc.assertEqual(f"{name} must be an integer", str(raised.exception))
+    with tc.assertRaises(TypeError) as missing:
+        sp.ExtractionOptions(max_file_size=cast(Any, None))
+    tc.assertEqual("max_file_size must be an integer", str(missing.exception))
+    with tc.assertRaises(sp.InvalidConfigurationError) as negative:
+        sp.ExtractionOptions(pdf_decompression_limit=-1)
+    tc.assertEqual(
+        "pdf_decompression_limit must be non-negative", str(negative.exception)
+    )
+
+
+def test_zip_counts_and_sizes_require_positive_integers() -> None:
+    """Reject invalid ZIP entry counts and byte thresholds at construction."""
+    for name in (
+        "max_entries",
+        "max_single_uncompressed_bytes",
+        "max_total_uncompressed_bytes",
+    ):
+        for value in (True, False, None, "1", 1.0, float("inf"), float("nan")):
+            with (
+                tc.subTest(name=name, value=value),
+                tc.assertRaises(TypeError) as raised,
+            ):
+                sp.ZipBombLimits(**{name: value})
+            tc.assertEqual(f"{name} must be an integer", str(raised.exception))
+        for value in (0, -1):
+            with (
+                tc.subTest(name=name, value=value),
+                tc.assertRaises(sp.InvalidConfigurationError) as invalid,
+            ):
+                sp.ZipBombLimits(**{name: value})
+            tc.assertEqual(f"{name} must be positive", str(invalid.exception))
+        tc.assertEqual(1, getattr(sp.ZipBombLimits(**{name: 1}), name))
+
+
+def test_zip_ratios_require_finite_positive_numbers() -> None:
+    """Accept positive numeric ratios and reject non-finite or mistyped limits."""
+    for name in ("max_entry_compression_ratio", "max_total_compression_ratio"):
+        for value in (True, False, None, "1"):
+            with (
+                tc.subTest(name=name, value=value),
+                tc.assertRaises(TypeError) as raised,
+            ):
+                sp.ZipBombLimits(**{name: value})
+            tc.assertEqual(f"{name} must be a number", str(raised.exception))
+        for value in (0, -1, float("nan"), float("inf"), float("-inf")):
+            with (
+                tc.subTest(name=name, value=value),
+                tc.assertRaises(sp.InvalidConfigurationError) as invalid,
+            ):
+                sp.ZipBombLimits(**{name: value})
+            tc.assertEqual(
+                f"{name} must be finite and positive", str(invalid.exception)
+            )
+        for value in (1, 1.5):
+            tc.assertEqual(value, getattr(sp.ZipBombLimits(**{name: value}), name))
+
+
 # Extraction options
 
 _WORD = (

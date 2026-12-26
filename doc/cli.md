@@ -278,8 +278,8 @@ sharepoint2text -f large.pdf -m 200
 sharepoint2text --file trusted.pdf --max-file-size-mb 0
 ```
 
-Zero disables the file-size check. Archive decompression protections remain
-separate.
+Zero disables only the input size check. PDF stream limits and ZIP-bomb
+checks remain active.
 
 ## ZIP-Bomb Limits
 

@@ -529,6 +529,7 @@ for child in message.iter_attachment_documents(options=with_images):
 | Setting | Default | Effect |
 |---|---|---|
 | `max_file_size` | 100 MiB | Limit each input in bytes. Zero disables the limit. |
+| `pdf_decompression_limit` | `None` | Preserve active pypdf stream limits. A positive integer sets a per-stream byte limit. Zero disables these limits. |
 | `ignore_images` | `False` | Set to `True` to skip image extraction. |
 | `force_plain_text` | `False` | Treat each payload as text, bypassing format detection. |
 | `include_attachments` | `True` | Set to `False` to omit attachments from newly parsed messages, stopping further descent through them. |
@@ -542,7 +543,7 @@ with `recursive` and `max_depth` on each attachment iterator separately.
 
 #### Complete configuration with raised ZIP limits
 
-This example sets all seven `ExtractionOptions` fields and doubles all five
+This example sets all eight `ExtractionOptions` fields and doubles all five
 `ZipBombLimits` defaults for a trusted export. In practice, raise only the
 limit your files exceed. `max_file_size` controls the input size in bytes.
 ZIP limits separately control entry counts, expanded sizes, and the ratio
@@ -556,6 +557,7 @@ GiB = 1024**3
 
 options = sp.ExtractionOptions(
     max_file_size=250 * MiB,
+    pdf_decompression_limit=None,  # Keep the active pypdf limits.
     ignore_images=False,
     force_plain_text=False,  # Detect each format, including ZIP and email.
     include_attachments=True,
@@ -613,7 +615,9 @@ a non-empty `suffixes` list or `extract_all_supported=True`.
 | `ExtractionFileTooLargeError` | Reading a file larger than a valid positive `max_file_size` |
 | `ValueError` | Decoding malformed JSON or a payload that exceeds `max_binary_bytes` |
 
-`ExtractionOptions` validates limits and archive policy at construction.
+`ExtractionOptions` validates settings at construction. Flags require booleans.
+Byte limits require integers. ZIP entry counts and sizes must be positive
+integers, and compression ratios must be finite positive numbers.
 Readers check the options object when called. Attachment iterators check
 the object and traversal depth when iteration starts.
 Catch `InvalidConfigurationError` before a broader
@@ -653,9 +657,30 @@ folder_documents = sharepoint2text.read_many(
 )
 ```
 
+`read_file` and `read_bytes` check the input size when called and again
+when opening a file or starting to read a mutable `BytesIO` buffer. Keep the input stable during parsing.
+
 Set `max_file_size=0` to disable the input-size check. For archives, this
 setting limits the top-level archive file or byte buffer; decompressed ZIP
 members remain subject to the separate [ZIP-bomb limits](#zip-bomb-limits).
+
+PDF stream limits are independent of input size, including for PDFs inside
+archives. For example, to accept a 200 MiB file and limit individual PDF
+streams to 32 MiB, use the following settings.
+
+```python
+import sharepoint2text
+
+options = sharepoint2text.ExtractionOptions(
+    max_file_size=200 * 1024**2,
+    pdf_decompression_limit=32 * 1024**2,
+)
+```
+
+Omit `pdf_decompression_limit` to keep pypdf's active limits. Use
+`pdf_decompression_limit=0` only for trusted inputs. These limits apply to
+declared stream lengths and supported decompression filters, with no
+aggregate memory cap.
 
 ### Iterator semantics
 

@@ -27,10 +27,7 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileTooLargeError,
     InvalidConfigurationError,
 )
-from sharepoint2text.parsing.extractors.util.zip_bomb import (
-    ZipBombLimits,
-    _zip_bomb_limits_scope,
-)
+from sharepoint2text.parsing.extractors.util.zip_bomb import _zip_bomb_limits_scope
 from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.parsing.options import (
@@ -53,15 +50,6 @@ _BatchErrorPolicy = Literal["continue", "raise"]
 
 # Fall back to a second path check at lazy open on platforms without O_NOFOLLOW.
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
-
-# Default pypdf decompression limit (bytes). pypdf uses 75 MB internally.
-_PYPDF_DEFAULT_DECOMPRESSION_LIMIT = 75_000_000
-
-# Sentinel value to effectively disable pypdf limits.  pypdf checks
-# lengths against configured limits, so any stream smaller than this passes. We cannot
-# use ``0`` because that would make *every* stream exceed the limit.
-# ``sys.maxsize`` is the platform's ``ssize_t`` max, accepted by zlib.
-_PYPDF_NO_LIMIT = sys.maxsize
 
 _PYPDF_LIMIT_ATTRIBUTES = (
     "zlib_maximum_output_length",
@@ -95,45 +83,21 @@ class _InMemoryExtractionPlan:
     virtual_path: str
 
 
-def _pypdf_limit_target(max_file_size: int) -> int | None:
-    """Return the pypdf override required for one extraction call.
-
-    Args:
-        max_file_size: User-supplied input size limit in bytes. Zero disables
-            the limit.
-
-    Returns:
-        The context-local pypdf limit to apply, or ``None`` to retain pypdf's
-        existing defaults.
-    """
-    if max_file_size == 0:
-        return _PYPDF_NO_LIMIT
-    if max_file_size > _PYPDF_DEFAULT_DECOMPRESSION_LIMIT:
-        return max_file_size
-    return None
-
-
 @contextmanager
-def _pypdf_limits_scope(max_file_size: int) -> Iterator[None]:
-    """Temporarily adjust and then restore pypdf decompression limits.
+def _pypdf_limits_scope(options: ExtractionOptions) -> Iterator[None]:
+    """Apply only explicit PDF stream limits and restore the caller's settings."""
+    from pypdf import apply_configuration
 
-    Args:
-        max_file_size: User-supplied input size limit in bytes. Zero disables
-            pypdf's decompression limits for the duration of this scope.
-
-    Yields:
-        Control while the per-call pypdf limits are active.
-    """
-    from pypdf import apply_configuration  # noqa: PLC0415
-
-    target = _pypdf_limit_target(max_file_size)
-    overrides = (
-        {attribute: target for attribute in _PYPDF_LIMIT_ATTRIBUTES}
-        if target is not None
-        else {}
-    )
-    with _PYPDF_LIMIT_LOCK, apply_configuration(None, **overrides):
-        yield
+    limit = options.pdf_decompression_limit
+    with _PYPDF_LIMIT_LOCK:
+        if limit is None:
+            yield
+            return
+        # pypdf treats zero as a zero-byte ceiling. Use the platform maximum.
+        target = sys.maxsize if limit == 0 else limit
+        overrides = {name: target for name in _PYPDF_LIMIT_ATTRIBUTES}
+        with apply_configuration(None, **overrides):
+            yield
 
 
 try:
@@ -184,29 +148,29 @@ class BatchFileResult:
         return self.error is None
 
 
-def _iterate_with_zip_bomb_limits(
-    iterator: Iterator[_T],
-    limits: ZipBombLimits | None,
+@contextmanager
+def _extraction_limits(
+    file_type: str | None, options: ExtractionOptions
+) -> Iterator[None]:
+    """Scope ZIP checks and PDF stream limits to one iterator step."""
+    with _zip_bomb_limits_scope(options.zip_bomb_limits):
+        if file_type == "pdf" or (
+            options.pdf_decompression_limit is not None
+            and _is_archive_file_type(file_type)
+        ):
+            with _pypdf_limits_scope(options):
+                yield
+        else:
+            yield
+
+
+def _iterate_with_limits(
+    iterator: Iterator[_T], file_type: str | None, options: ExtractionOptions
 ) -> Generator[_T, None, None]:
-    """Advance an iterator under isolated ZIP-bomb limits.
-
-    Each iterator step leaves the scope before yielding control to the caller.
-    This ensures a suspended generator cannot expose its relaxed limits to
-    another extraction running in the same thread or task.
-
-    Args:
-        iterator: Underlying extractor iterator to advance.
-        limits: Per-call ZIP-bomb limits, or ``None`` for library defaults.
-
-    Yields:
-        Values produced by the underlying iterator.
-
-    Raises:
-        TypeError: If ``limits`` is neither ``None`` nor ``ZipBombLimits``.
-    """
+    """Restore the caller's limits before yielding and on generator closure."""
     try:
         while True:
-            with _zip_bomb_limits_scope(limits):
+            with _extraction_limits(file_type, options):
                 try:
                     value = next(iterator)
                 except StopIteration:
@@ -215,34 +179,7 @@ def _iterate_with_zip_bomb_limits(
     finally:
         close = getattr(iterator, "close", None)
         if callable(close):
-            with _zip_bomb_limits_scope(limits):
-                close()
-
-
-def _iterate_with_pypdf_limits(
-    iterator: Iterator[_T], max_file_size: int
-) -> Generator[_T, None, None]:
-    """Advance a PDF iterator under isolated pypdf limits.
-
-    Args:
-        iterator: Underlying PDF extractor iterator to advance.
-        max_file_size: Per-call limit used to configure pypdf.
-
-    Yields:
-        Values produced by the PDF extractor after restoring configured limits.
-    """
-    try:
-        while True:
-            with _pypdf_limits_scope(max_file_size):
-                try:
-                    value = next(iterator)
-                except StopIteration:
-                    return
-            yield value
-    finally:
-        close = getattr(iterator, "close", None)
-        if callable(close):
-            with _pypdf_limits_scope(max_file_size):
+            with _extraction_limits(file_type, options):
                 close()
 
 
@@ -651,13 +588,12 @@ def _iter_file(
         return
     with file_like:
         try:
+            if options.max_file_size:
+                size = os.fstat(file_like.fileno()).st_size
+                _validate_file_size(size, options.max_file_size)
             records = extractor(file_like, str(path))
-            if resolved_file_type == "pdf":
-                records = _iterate_with_pypdf_limits(records, options.max_file_size)
             documents_extracted = 0
-            for result in _iterate_with_zip_bomb_limits(
-                records, options.zip_bomb_limits
-            ):
+            for result in _iterate_with_limits(records, resolved_file_type, options):
                 documents_extracted += 1
                 yield result
             logger.debug(
@@ -856,14 +792,14 @@ def _iter_bytes(
     options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
     """Lazily extract validated in-memory content."""
+    if isinstance(data, io.BytesIO) and options.max_file_size:
+        _validate_file_size(data.getbuffer().nbytes, options.max_file_size)
     file_like = io.BytesIO(data) if isinstance(data, bytes) else data
     file_like.seek(0)
     try:
         records = plan.extractor(file_like, plan.virtual_path)
-        if plan.resolved_file_type == "pdf":
-            records = _iterate_with_pypdf_limits(records, options.max_file_size)
         documents_extracted = 0
-        for result in _iterate_with_zip_bomb_limits(records, options.zip_bomb_limits):
+        for result in _iterate_with_limits(records, plan.resolved_file_type, options):
             documents_extracted += 1
             if filename is not None:
                 _set_source_name(result, plan, filename)

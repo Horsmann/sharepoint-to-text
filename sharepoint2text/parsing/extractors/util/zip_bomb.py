@@ -1,22 +1,37 @@
 from __future__ import annotations
 
 import io
+import math
 import zipfile
 from contextlib import contextmanager
 from contextvars import ContextVar, Token
 from dataclasses import dataclass
 from typing import Iterator
 
-from sharepoint2text.parsing.exceptions import ExtractionZipBombError
+from sharepoint2text.parsing.exceptions import (
+    ExtractionZipBombError,
+    InvalidConfigurationError,
+)
 
 
 @dataclass(frozen=True)
 class ZipBombLimits:
-    """
-    Heuristics for rejecting probable ZIP bombs.
+    """Set positive limits for ZIP containers and ZIP-based document formats.
 
-    These defaults are intentionally set very high to avoid false positives in
-    legitimate, large SharePoint exports while still catching extreme bombs.
+    Args:
+        max_entries: Maximum entry count, including directories.
+        max_total_uncompressed_bytes: Maximum combined uncompressed size.
+        max_single_uncompressed_bytes: Maximum uncompressed size of one entry.
+        max_total_compression_ratio: Maximum overall expansion ratio.
+        max_entry_compression_ratio: Maximum expansion ratio of one entry.
+
+    Raises:
+        TypeError: If counts or sizes are not integers or ratios are not numbers.
+        InvalidConfigurationError: If a threshold is nonpositive or nonfinite.
+
+    Example:
+        >>> ZipBombLimits(max_entries=100).max_entries
+        100
     """
 
     max_entries: int = 50_000
@@ -24,6 +39,25 @@ class ZipBombLimits:
     max_single_uncompressed_bytes: int = 1 * 1024 * 1024 * 1024  # 1 GiB
     max_total_compression_ratio: float = 200.0
     max_entry_compression_ratio: float = 500.0
+
+    def __post_init__(self) -> None:
+        """Reject invalid thresholds before inspecting an archive."""
+        for name in (
+            "max_entries",
+            "max_total_uncompressed_bytes",
+            "max_single_uncompressed_bytes",
+        ):
+            value = getattr(self, name)
+            if not isinstance(value, int) or isinstance(value, bool):
+                raise TypeError(f"{name} must be an integer")
+            if value <= 0:
+                raise InvalidConfigurationError(f"{name} must be positive")
+        for name in ("max_total_compression_ratio", "max_entry_compression_ratio"):
+            value = getattr(self, name)
+            if not isinstance(value, (int, float)) or isinstance(value, bool):
+                raise TypeError(f"{name} must be a number")
+            if value <= 0 or (isinstance(value, float) and not math.isfinite(value)):
+                raise InvalidConfigurationError(f"{name} must be finite and positive")
 
 
 DEFAULT_ZIP_BOMB_LIMITS = ZipBombLimits()
@@ -114,7 +148,7 @@ def _limit_error(message: str, *, source: str | None) -> ExtractionZipBombError:
 
     Returns:
         An :class:`ExtractionZipBombError` whose message points the reader to
-        the public extraction call's ``zip_bomb_limits`` argument.
+        the ``zip_bomb_limits`` field on ``ExtractionOptions``.
     """
     suffix = f" [{source}]" if source else ""
     return ExtractionZipBombError(f"{message}{suffix}. {_LIMIT_HINT}")

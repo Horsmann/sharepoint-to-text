@@ -16,16 +16,21 @@ number of documents.
 
 ## Validation and deferred work
 
-Constructing `ExtractionOptions` validates the file size limit, ZIP limit
-type, and archive error policy. Readers accept this object through the
-keyword-only `options` argument. They check its type when called and defer
-reading content until the iterator advances.
+Constructing `ExtractionOptions` validates flags, limits, and archive policy.
+Readers accept this object through the keyword-only `options` argument.
+They check its type when called and defer reading content until the iterator
+advances.
 
 | API | Validated when called | Deferred until iteration |
 |---|---|---|
 | `read_file` | Path, source size, routing, and options type | Opening, reading, parsing, and normalization |
 | `read_bytes` | Input type and size, routing hints, and options type | Stream positioning, parsing, and normalization |
 | `read_many` | Folder, selection, error policy, callback, and options type | Traversal and each selected file's validation and extraction |
+
+Before parsing starts, readers recheck the size of the opened file or
+mutable `BytesIO` buffer. If the input has grown beyond `max_file_size`,
+advancing the iterator raises `ExtractionFileTooLargeError`. These checks
+do not prevent changes during parsing.
 
 For `read_many`, a selected file's own validation is deferred because folder
 contents are discovered lazily.

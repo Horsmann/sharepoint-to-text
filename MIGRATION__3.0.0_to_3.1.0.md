@@ -51,7 +51,7 @@ folder = sp.read_many("reports", [".pdf"], recursive=False, options=options)
 
 | Where to pass the argument | Names |
 |---|---|
-| `ExtractionOptions(...)` | `max_file_size`, `ignore_images`, `force_plain_text`, `include_attachments`, `extract_annotations`, `zip_bomb_limits`, and the new `archive_errors` |
+| `ExtractionOptions(...)` | `max_file_size`, `ignore_images`, `force_plain_text`, `include_attachments`, `extract_annotations`, `zip_bomb_limits`, and the new `archive_errors` and `pdf_decompression_limit` |
 | `read_file(...)` | `path`, `options` |
 | `read_bytes(...)` | `data`, `extension`, `mime_type`, optional new `filename`, `options` |
 | `read_many(...)` | `folder_path`, `suffixes` or `extract_all_supported=True`, `recursive`, `on_file_result`, new `errors`, `options` |
@@ -107,8 +107,35 @@ can parse raw attachments recursively. Pass options again when traversing
 attachments because documents do not store the settings used to read them.
 Keep `include_attachments=True` on the parent if you need the payloads.
 
+### Separate input size from PDF decompression
+
+In 3.0.0, increasing or disabling the input limit could also relax pypdf's
+stream limits. In 3.1.0, `max_file_size=0` only disables the input check.
+Leave `pdf_decompression_limit` unset to preserve the active pypdf limits.
+If a trusted PDF requires a larger stream limit, set it separately in bytes.
+
+```python
+import sharepoint2text as sp
+
+options = sp.ExtractionOptions(
+    max_file_size=0,
+    pdf_decompression_limit=128 * 1024**2,
+)
+documents = sp.read_file("report.pdf", options=options)
+```
+
+Only `pdf_decompression_limit=0` disables the PDF stream limits. Reserve
+that setting for trusted inputs. The CLI's `-m 0` keeps PDF limits active.
+
 ### Check limits and failures
 
+- Convert strings from environment variables or configuration files before
+  constructing options. Flags require booleans and byte limits require
+  integers. ZIP counts and sizes must be positive integers, and ratios
+  must be finite positive numbers.
+- If a file or `BytesIO` buffer grows after the reader call, the first
+  iteration can now raise `sp.ExtractionFileTooLargeError`. Keep the input
+  stable while reading.
 - Replace a negative size limit with `0` if you intended to disable the input
   size check. A negative value now raises `sp.InvalidConfigurationError` when you
   construct the options. The default remains 100 MiB per input. ZIP limits
