@@ -696,7 +696,7 @@ def _group_results_by_source(
     """Group adjacent extraction documents that came from the same source.
 
     Args:
-        results: Documents yielded in source order by ``read_many``.
+        results: Documents yielded in source order by ``read_folder``.
 
     Yields:
         Source paths paired with lazy groups. Consume each group before advancing.
@@ -833,18 +833,6 @@ def _process_folder_to_folder(
     )
 
 
-def _parse_suffixes(suffixes_str: str) -> list[str]:
-    """Parse comma-separated suffixes string into a list of normalized suffixes."""
-    suffixes = []
-    for suffix in suffixes_str.split(","):
-        suffix = suffix.strip().lower()
-        if suffix:
-            if not suffix.startswith("."):
-                suffix = f".{suffix}"
-            suffixes.append(suffix)
-    return suffixes
-
-
 def _extraction_options(args: argparse.Namespace) -> ExtractionOptions:
     """Translate CLI flags once for both file and folder extraction."""
     multiplier = args.zip_bomb_limit_multiplier
@@ -913,19 +901,15 @@ def _get_folder_results(
     if not folder_path.is_dir():
         raise NotADirectoryError(f"Path is not a directory: {args.folder}")
 
-    # Parse suffixes if provided
-    suffixes: list[str] | None = None
-    extract_all_supported = True
-    if args.suffixes:
-        suffixes = _parse_suffixes(args.suffixes)
-        if not suffixes:
+    extensions = None
+    if args.suffixes is not None:
+        extensions = [item for item in args.suffixes.split(",") if item.strip()]
+        if not extensions:
             raise ValueError("--suffixes must contain at least one valid suffix")
-        extract_all_supported = False
 
-    return sharepoint2text.read_many(
+    return sharepoint2text.read_folder(
         folder_path,
-        suffixes=suffixes,
-        extract_all_supported=extract_all_supported,
+        extensions=extensions,
         options=options,
         on_file_result=report,
         recursive=not args.no_recursive,
@@ -1013,7 +997,7 @@ def _validate_extraction_arguments(args: argparse.Namespace) -> None:
         raise ValueError("--include-binary requires --json or --json-unit")
     if args.max_file_size_mb < 0:
         raise ValueError("--max-file-size-mb must be >= 0")
-    if args.suffixes and not args.folder:
+    if args.suffixes is not None and not args.folder:
         raise ValueError("--suffixes can only be used with --folder")
     if args.no_recursive and not args.folder:
         raise ValueError("--no-recursive can only be used with --folder")

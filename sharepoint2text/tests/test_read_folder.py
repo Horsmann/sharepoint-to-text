@@ -1,4 +1,4 @@
-"""Tests for the read_many() batch extraction function."""
+"""Tests for the read_folder() batch extraction function."""
 
 import glob
 import logging
@@ -13,8 +13,7 @@ from sharepoint2text import (
     BatchFileResult,
     ExtractedDocument,
     ExtractionOptions,
-    InvalidConfigurationError,
-    read_many,
+    read_folder,
 )
 
 tc = unittest.TestCase()
@@ -29,13 +28,13 @@ def _is_normalized_document(obj: Any) -> bool:
     return isinstance(obj, ExtractedDocument)
 
 
-def test_read_many_with_specific_suffixes() -> None:
-    """read_many should extract only files matching the specified suffixes."""
+def test_read_folder_with_specific_extensions() -> None:
+    """read_folder should extract only files matching the specified extensions."""
     # Use the plain_text folder which has .txt files
     results = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "plain_text",
-            suffixes=[".txt"],
+            extensions=[".txt"],
             recursive=True,
         )
     )
@@ -52,12 +51,12 @@ def test_read_many_with_specific_suffixes() -> None:
         )
 
 
-def test_read_many_with_multiple_suffixes() -> None:
-    """read_many should handle multiple suffixes."""
+def test_read_folder_with_multiple_extensions() -> None:
+    """read_folder should handle multiple extensions."""
     results = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "modern_ms",
-            suffixes=[".docx", ".xlsx"],
+            extensions=[".docx", ".xlsx"],
             recursive=True,
         )
     )
@@ -71,12 +70,12 @@ def test_read_many_with_multiple_suffixes() -> None:
         )
 
 
-def test_read_many_matches_compound_archive_suffix() -> None:
+def test_read_folder_matches_compound_archive_suffix() -> None:
     """Match a compressed TAR when its complete compound suffix is requested."""
     results = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "archives",
-            suffixes=[".tar.gz"],
+            extensions=[".tar.gz"],
             recursive=False,
         )
     )
@@ -85,12 +84,11 @@ def test_read_many_matches_compound_archive_suffix() -> None:
     tc.assertIn("test_archive.tar.gz!/", results[0].source.path or "")
 
 
-def test_read_many_extract_all_supported() -> None:
-    """read_many with extract_all_supported should extract all supported files."""
+def test_read_folder_all_supported() -> None:
+    """read_folder by default should extract all supported files."""
     results = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "plain_text",
-            extract_all_supported=True,
             recursive=True,
         )
     )
@@ -103,53 +101,59 @@ def test_read_many_extract_all_supported() -> None:
         )
 
 
-def test_read_many_invalid_configuration_both_options() -> None:
-    """read_many should raise InvalidConfigurationError when both options are set."""
-    with tc.assertRaises(InvalidConfigurationError) as ctx:
-        read_many(
-            RESOURCES_PATH,
-            suffixes=[".txt"],
-            extract_all_supported=True,
-        )
-
-    tc.assertIn("Cannot specify both", str(ctx.exception))
-
-
-def test_read_many_invalid_configuration_no_options() -> None:
-    """read_many should raise ValueError when neither option is set."""
-    with tc.assertRaises(ValueError) as ctx:
-        read_many(RESOURCES_PATH)
-
-    tc.assertIn("Must specify either", str(ctx.exception))
+def test_read_folder_rejects_old_selection_arguments() -> None:
+    """Reject the former selection flags individually and together."""
+    for settings in (
+        {"suffixes": [".txt"]},
+        {"extract_all_supported": True},
+        {"suffixes": [".txt"], "extract_all_supported": True},
+    ):
+        with tc.subTest(settings=settings), tc.assertRaises(TypeError):
+            read_folder(RESOURCES_PATH, **cast(Any, settings))
 
 
-def test_read_many_rejects_invalid_result_callback_eagerly() -> None:
+def test_read_folder_reports_only_supported_files_by_default(tmp_path: Path) -> None:
+    """Report each supported file when the caller omits the extension filter.
+
+    Args:
+        tmp_path: Temporary directory for supported and unknown files.
+    """
+    path = tmp_path / "report.txt"
+    path.write_bytes(b"Report")
+    (tmp_path / "skip.unknown").write_bytes(b"Unknown")
+    reports: list[BatchFileResult] = []
+    (document,) = read_folder(tmp_path, on_file_result=reports.append)
+    tc.assertEqual("Report", document.full_text)
+    tc.assertEqual([BatchFileResult(path, 1)], reports)
+
+
+def test_read_folder_rejects_invalid_result_callback_eagerly() -> None:
     """Reject a non-callable reporting callback when the API is called."""
     with pytest.raises(TypeError, match="on_file_result must be callable or None"):
-        read_many(
+        read_folder(
             RESOURCES_PATH,
-            suffixes=[".txt"],
+            extensions=[".txt"],
             on_file_result=cast(Any, object()),
         )
 
 
-def test_read_many_nonexistent_folder() -> None:
-    """read_many should raise FileNotFoundError for non-existent folder."""
+def test_read_folder_nonexistent_folder() -> None:
+    """read_folder should raise FileNotFoundError for non-existent folder."""
     with tc.assertRaises(FileNotFoundError):
-        read_many("/nonexistent/path/to/folder", suffixes=[".txt"])
+        read_folder("/nonexistent/path/to/folder", extensions=[".txt"])
 
 
-def test_read_many_file_instead_of_folder() -> None:
-    """read_many should raise NotADirectoryError when path is a file."""
+def test_read_folder_file_instead_of_folder() -> None:
+    """read_folder should raise NotADirectoryError when path is a file."""
     # Use an actual file path
     file_path = RESOURCES_PATH / "plain_text" / "lorem_ipsum.txt"
     if file_path.exists():
         with tc.assertRaises(NotADirectoryError):
-            read_many(file_path, suffixes=[".txt"])
+            read_folder(file_path, extensions=[".txt"])
 
 
-def test_read_many_non_recursive() -> None:
-    """read_many with recursive=False should only look in the top folder."""
+def test_read_folder_non_recursive() -> None:
+    """read_folder with recursive=False should only look in the top folder."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
 
@@ -163,34 +167,34 @@ def test_read_many_non_recursive() -> None:
 
         # Non-recursive should only find root.txt
         results_non_recursive = list(
-            read_many(tmpdir_path, suffixes=[".txt"], recursive=False)
+            read_folder(tmpdir_path, extensions=[".txt"], recursive=False)
         )
         tc.assertEqual(len(results_non_recursive), 1)
         tc.assertIn("root content", results_non_recursive[0].full_text)
 
         # Recursive should find both
         results_recursive = list(
-            read_many(tmpdir_path, suffixes=[".txt"], recursive=True)
+            read_folder(tmpdir_path, extensions=[".txt"], recursive=True)
         )
         tc.assertEqual(len(results_recursive), 2)
 
 
-def test_read_many_suffix_normalization() -> None:
-    """read_many should normalize suffixes (with/without leading dot)."""
+def test_read_folder_suffix_normalization() -> None:
+    """read_folder should normalize extensions (with/without leading dot)."""
     # Test with suffix without leading dot
     results_without_dot = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "plain_text",
-            suffixes=["txt"],  # No leading dot
+            extensions=["txt"],  # No leading dot
             recursive=True,
         )
     )
 
     # Test with suffix with leading dot
     results_with_dot = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "plain_text",
-            suffixes=[".txt"],  # With leading dot
+            extensions=[".txt"],  # With leading dot
             recursive=True,
         )
     )
@@ -199,14 +203,14 @@ def test_read_many_suffix_normalization() -> None:
     tc.assertEqual(len(results_without_dot), len(results_with_dot))
 
 
-def test_read_many_empty_folder() -> None:
-    """read_many should handle empty folders gracefully."""
+def test_read_folder_empty_folder() -> None:
+    """read_folder should handle empty folders gracefully."""
     with tempfile.TemporaryDirectory() as tmpdir:
-        results = list(read_many(tmpdir, suffixes=[".txt"]))
+        results = list(read_folder(tmpdir, extensions=[".txt"]))
         tc.assertEqual(0, len(results))
 
 
-def test_read_many_logs_only_batch_lifecycle_at_info(
+def test_read_folder_logs_only_batch_lifecycle_at_info(
     tmp_path: Path, caplog: pytest.LogCaptureFixture
 ) -> None:
     """Keep INFO output bounded to one batch start and one batch summary."""
@@ -214,7 +218,7 @@ def test_read_many_logs_only_batch_lifecycle_at_info(
     (tmp_path / "second.txt").write_text("second")
 
     with caplog.at_level(logging.INFO, logger="sharepoint2text"):
-        results = list(read_many(tmp_path, suffixes=[".txt"]))
+        results = list(read_folder(tmp_path, extensions=[".txt"]))
 
     info_records = [
         record
@@ -232,20 +236,20 @@ def test_read_many_logs_only_batch_lifecycle_at_info(
     tc.assertEqual(0, summary.files_skipped)
 
 
-def test_read_many_no_matching_files() -> None:
-    """read_many should return empty when no files match the suffixes."""
+def test_read_folder_no_matching_files() -> None:
+    """read_folder should return empty when no files match the extensions."""
     results = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "plain_text",
-            suffixes=[".nonexistent_extension"],
+            extensions=[".nonexistent_extension"],
             recursive=True,
         )
     )
     tc.assertEqual(0, len(results))
 
 
-def test_read_many_ignores_unsupported_in_extract_all_mode() -> None:
-    """read_many with extract_all_supported should skip unsupported files."""
+def test_read_folder_ignores_unsupported_in_extract_all_mode() -> None:
+    """read_folder by default should skip unsupported files."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
 
@@ -255,23 +259,22 @@ def test_read_many_ignores_unsupported_in_extract_all_mode() -> None:
         # Create an unsupported file
         (tmpdir_path / "unsupported.xyz").write_text("unsupported content")
 
-        results = list(read_many(tmpdir_path, extract_all_supported=True))
+        results = list(read_folder(tmpdir_path))
 
         # Should only extract the .txt file
         tc.assertEqual(len(results), 1)
         tc.assertIn("supported content", results[0].full_text)
 
 
-def test_read_many_force_plain_text_extracts_unknown_extensions() -> None:
+def test_read_folder_force_plain_text_extracts_unknown_extensions() -> None:
     """Forced plain-text mode should include files with unknown extensions."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
         (tmpdir_path / "unknown.xyz").write_text("unknown plain-text content")
 
         results = list(
-            read_many(
+            read_folder(
                 tmpdir_path,
-                extract_all_supported=True,
                 options=ExtractionOptions(force_plain_text=True),
             )
         )
@@ -280,22 +283,22 @@ def test_read_many_force_plain_text_extracts_unknown_extensions() -> None:
         tc.assertEqual("unknown plain-text content", results[0].full_text)
 
 
-def test_read_many_with_path_object() -> None:
-    """read_many should accept both string and Path objects."""
+def test_read_folder_with_path_object() -> None:
+    """read_folder should accept both string and Path objects."""
     # Test with Path object
     results_path = list(
-        read_many(
+        read_folder(
             Path(RESOURCES_PATH / "plain_text"),
-            suffixes=[".txt"],
+            extensions=[".txt"],
             recursive=True,
         )
     )
 
     # Test with string
     results_str = list(
-        read_many(
+        read_folder(
             str(RESOURCES_PATH / "plain_text"),
-            suffixes=[".txt"],
+            extensions=[".txt"],
             recursive=True,
         )
     )
@@ -303,8 +306,8 @@ def test_read_many_with_path_object() -> None:
     tc.assertEqual(len(results_path), len(results_str))
 
 
-def test_read_many_continues_on_extraction_error(monkeypatch: Any) -> None:
-    """read_many should continue processing other files when one fails."""
+def test_read_folder_continues_on_extraction_error(monkeypatch: Any) -> None:
+    """read_folder should continue processing other files when one fails."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
 
@@ -313,7 +316,7 @@ def test_read_many_continues_on_extraction_error(monkeypatch: Any) -> None:
         (tmpdir_path / "file2.txt").write_text("content 2")
 
         # Patch read_file to fail on file1.txt but succeed on file2.txt
-        original_read_file = read_many.__globals__["read_file"]
+        original_read_file = read_folder.__globals__["read_file"]
         call_count = {"value": 0}
 
         def patched_read_file(path: Any, **kwargs: Any) -> Any:
@@ -327,22 +330,22 @@ def test_read_many_continues_on_extraction_error(monkeypatch: Any) -> None:
             patched_read_file,
         )
 
-        results = list(read_many(tmpdir_path, suffixes=[".txt"]))
+        results = list(read_folder(tmpdir_path, extensions=[".txt"]))
 
         # Should have processed at least one file successfully
         tc.assertGreaterEqual(len(results), 1)
 
 
-def test_read_many_reports_each_selected_file(tmp_path: Path) -> None:
+def test_read_folder_reports_each_selected_file(tmp_path: Path) -> None:
     """Report one successful structured result per selected file."""
     (tmp_path / "first.txt").write_text("first")
     (tmp_path / "second.txt").write_text("second")
     reports: list[BatchFileResult] = []
 
     documents = list(
-        read_many(
+        read_folder(
             tmp_path,
-            suffixes=[".txt"],
+            extensions=[".txt"],
             on_file_result=reports.append,
         )
     )
@@ -354,14 +357,14 @@ def test_read_many_reports_each_selected_file(tmp_path: Path) -> None:
     assert sum(report.documents_extracted for report in reports) == len(documents)
 
 
-def test_read_many_reports_recoverable_failure_and_continues(
+def test_read_folder_reports_recoverable_failure_and_continues(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
     """Report a recoverable file error while continuing later extraction."""
     (tmp_path / "failed.txt").write_text("failed")
     (tmp_path / "successful.txt").write_text("successful")
-    original_read_file = read_many.__globals__["read_file"]
+    original_read_file = read_folder.__globals__["read_file"]
     reports: list[BatchFileResult] = []
 
     def failing_read_file(path: Path, **kwargs: Any) -> Iterator[ExtractedDocument]:
@@ -373,9 +376,9 @@ def test_read_many_reports_recoverable_failure_and_continues(
     monkeypatch.setattr("sharepoint2text._api.read_file", failing_read_file)
 
     documents = list(
-        read_many(
+        read_folder(
             tmp_path,
-            suffixes=[".txt"],
+            extensions=[".txt"],
             on_file_result=reports.append,
         )
     )
@@ -387,7 +390,7 @@ def test_read_many_reports_recoverable_failure_and_continues(
     assert isinstance(reports_by_name["failed.txt"].error, OSError)
 
 
-def test_read_many_reports_partial_documents_before_failure(
+def test_read_folder_reports_partial_documents_before_failure(
     tmp_path: Path,
     monkeypatch: pytest.MonkeyPatch,
 ) -> None:
@@ -409,9 +412,9 @@ def test_read_many_reports_partial_documents_before_failure(
     )
 
     documents = list(
-        read_many(
+        read_folder(
             tmp_path,
-            suffixes=[".txt"],
+            extensions=[".txt"],
             on_file_result=reports.append,
         )
     )
@@ -422,7 +425,7 @@ def test_read_many_reports_partial_documents_before_failure(
     assert isinstance(reports[0].error, OSError)
 
 
-def test_read_many_propagates_callback_failure(tmp_path: Path) -> None:
+def test_read_folder_propagates_callback_failure(tmp_path: Path) -> None:
     """Stop batch iteration when the reporting callback raises."""
     (tmp_path / "document.txt").write_text("content")
 
@@ -433,22 +436,22 @@ def test_read_many_propagates_callback_failure(tmp_path: Path) -> None:
 
     with pytest.raises(RuntimeError, match="callback failed"):
         list(
-            read_many(
+            read_folder(
                 tmp_path,
-                suffixes=[".txt"],
+                extensions=[".txt"],
                 on_file_result=reject_result,
             )
         )
 
 
-def test_read_many_reports_lazily_without_accumulation(tmp_path: Path) -> None:
+def test_read_folder_reports_lazily_without_accumulation(tmp_path: Path) -> None:
     """Deliver reports as files complete without retaining a batch report."""
     (tmp_path / "first.txt").write_text("first")
     (tmp_path / "second.txt").write_text("second")
     reports: list[BatchFileResult] = []
-    documents = read_many(
+    documents = read_folder(
         tmp_path,
-        suffixes=[".txt"],
+        extensions=[".txt"],
         on_file_result=reports.append,
     )
 
@@ -462,8 +465,8 @@ def test_read_many_reports_lazily_without_accumulation(tmp_path: Path) -> None:
     assert len(reports) == 2
 
 
-def test_read_many_case_insensitive_suffix_matching() -> None:
-    """read_many should match suffixes case-insensitively."""
+def test_read_folder_case_insensitive_suffix_matching() -> None:
+    """read_folder should match extensions case-insensitively."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
 
@@ -472,14 +475,14 @@ def test_read_many_case_insensitive_suffix_matching() -> None:
         (tmpdir_path / "upper.TXT").write_text("upper")
         (tmpdir_path / "mixed.TxT").write_text("mixed")
 
-        results = list(read_many(tmpdir_path, suffixes=[".txt"]))
+        results = list(read_folder(tmpdir_path, extensions=[".txt"]))
 
         # Should find all three files
         tc.assertEqual(3, len(results))
 
 
 @pytest.mark.parametrize("recursive", [False, True])
-def test_read_many_treats_folder_name_literally(
+def test_read_folder_treats_folder_name_literally(
     tmp_path: Path, recursive: bool
 ) -> None:
     """Keep brackets in the requested folder from selecting a different tree."""
@@ -490,21 +493,21 @@ def test_read_many_treats_folder_name_literally(
         destination.mkdir(parents=True)
         (destination / "contents.txt").write_text(root.name, encoding="utf-8")
 
-    documents = list(read_many(folder, suffixes=["txt"], recursive=recursive))
+    documents = list(read_folder(folder, extensions=["txt"], recursive=recursive))
 
     tc.assertEqual(1, len(documents))
     tc.assertEqual("report[1]", documents[0].full_text)
 
 
-def test_read_many_enumerates_folder_lazily(monkeypatch: Any) -> None:
+def test_read_folder_enumerates_folder_lazily(monkeypatch: Any) -> None:
     """Use lazy glob iteration instead of materializing every folder path."""
     with tempfile.TemporaryDirectory() as tmpdir:
         tmpdir_path = Path(tmpdir)
         (tmpdir_path / "document.txt").write_text("content")
 
         def reject_eager_glob(*args: Any, **kwargs: Any) -> list[str]:
-            """Fail if read_many calls the eager glob implementation."""
-            raise AssertionError("read_many must not materialize glob results")
+            """Fail if read_folder calls the eager glob implementation."""
+            raise AssertionError("read_folder must not materialize glob results")
 
         traversal_started = False
         original_iglob = glob.iglob
@@ -518,7 +521,7 @@ def test_read_many_enumerates_folder_lazily(monkeypatch: Any) -> None:
         monkeypatch.setattr("glob.glob", reject_eager_glob)
         monkeypatch.setattr("glob.iglob", recording_iglob)
 
-        documents = read_many(tmpdir_path, suffixes=[".txt"])
+        documents = read_folder(tmpdir_path, extensions=[".txt"])
         tc.assertFalse(traversal_started)
 
         results = list(documents)
@@ -528,12 +531,12 @@ def test_read_many_enumerates_folder_lazily(monkeypatch: Any) -> None:
     tc.assertEqual("content", results[0].full_text)
 
 
-def test_read_many_with_ignore_images() -> None:
-    """Skip image records when read_many ignores images."""
+def test_read_folder_without_images() -> None:
+    """Skip image records when read_folder ignores images."""
     results = list(
-        read_many(
+        read_folder(
             RESOURCES_PATH / "modern_ms",
-            suffixes=[".docx"],
+            extensions=[".docx"],
             options=ExtractionOptions(include_images=False),
             recursive=True,
         )

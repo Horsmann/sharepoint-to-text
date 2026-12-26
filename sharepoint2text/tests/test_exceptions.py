@@ -13,7 +13,7 @@ from unittest.mock import Mock, patch
 import pytest
 
 import sharepoint2text as sp
-from sharepoint2text import BatchFileResult, read_file, read_many
+from sharepoint2text import BatchFileResult, read_file, read_folder
 from sharepoint2text.cli import main
 from sharepoint2text.sharepoint_io.exceptions import (
     SharePointAuthError,
@@ -179,7 +179,7 @@ def test_default_warns_without_logging_handlers(
     reports: list[sp.BatchFileResult] = []
     monkeypatch.setattr(logging.getLogger("sharepoint2text._api"), "propagate", False)
 
-    documents = sp.read_many(
+    documents = sp.read_folder(
         tmp_path,
         ["txt"],
         options=sp.ExtractionOptions(max_file_size=2),
@@ -209,7 +209,7 @@ def test_batch_failure_logs_and_reports_before_policy_action(
     for name in ("first.txt", "second.txt"):
         (tmp_path / name).write_bytes(b"123")
     reports: list[sp.BatchFileResult] = []
-    documents = sp.read_many(
+    documents = sp.read_folder(
         tmp_path,
         ["txt"],
         errors=errors,
@@ -260,7 +260,7 @@ def test_raise_preserves_partial_documents_and_io_failure(
         raise failure
 
     monkeypatch.setattr("sharepoint2text._api.read_file", interrupted_read)
-    documents = sp.read_many(
+    documents = sp.read_folder(
         tmp_path, ["txt"], errors="raise", on_file_result=reports.append
     )
     tc.assertIs(first, next(documents))
@@ -282,10 +282,10 @@ def test_invalid_batch_policy_is_rejected_immediately(tmp_path: Path) -> None:
         tmp_path: Empty input folder.
     """
     with tc.assertRaises(sp.InvalidConfigurationError) as invalid:
-        sp.read_many(tmp_path, ["txt"], errors=cast(Any, "ignore"))
+        sp.read_folder(tmp_path, ["txt"], errors=cast(Any, "ignore"))
     tc.assertEqual("errors must be 'continue' or 'raise'", str(invalid.exception))
     with tc.assertRaises(TypeError) as wrong_type:
-        sp.read_many(tmp_path, ["txt"], errors=cast(Any, None))
+        sp.read_folder(tmp_path, ["txt"], errors=cast(Any, None))
     tc.assertEqual("errors must be a string", str(wrong_type.exception))
 
 
@@ -316,7 +316,7 @@ def test_failed_callback_cannot_hide_batch_log(
         raise RuntimeError("callback failed")
 
     monkeypatch.setattr("sharepoint2text._api.read_file", failed_read)
-    documents = sp.read_many(
+    documents = sp.read_folder(
         tmp_path, ["txt"], errors=errors, on_file_result=failed_callback
     )
     with tc.assertRaises(RuntimeError) as raised:
@@ -394,9 +394,7 @@ def test_malformed_file_does_not_stop_batch(tmp_path: Path) -> None:
     good = child / "good.txt"
     good.write_bytes(b"Hello")
     reports: list[sp.BatchFileResult] = []
-    docs = sp.read_many(
-        tmp_path, extract_all_supported=True, on_file_result=reports.append
-    )
+    docs = sp.read_folder(tmp_path, on_file_result=reports.append)
     tc.assertEqual(["Hello"], [doc.full_text for doc in docs])
     tc.assertEqual(2, len(reports))
     tc.assertEqual(bad, reports[0].path)
@@ -418,9 +416,7 @@ def test_partial_archive_reports_all_failed_members(
     path = tmp_path / f"mixed.{extension}"
     path.write_bytes(_archive(extension, _MIXED))
     reports: list[sp.BatchFileResult] = []
-    docs = sp.read_many(
-        tmp_path, extract_all_supported=True, on_file_result=reports.append
-    )
+    docs = sp.read_folder(tmp_path, on_file_result=reports.append)
     tc.assertEqual(["First", "Second", "Last"], [doc.full_text for doc in docs])
     (report,) = reports
     tc.assertEqual(path, report.path)
@@ -453,9 +449,8 @@ def test_raise_stops_at_first_member_failure(tmp_path: Path, extension: str) -> 
     path = tmp_path / f"mixed.{extension}"
     path.write_bytes(_archive(extension, _MIXED))
     reports: list[sp.BatchFileResult] = []
-    docs = sp.read_many(
+    docs = sp.read_folder(
         tmp_path,
-        extract_all_supported=True,
         errors="raise",
         on_file_result=reports.append,
     )
@@ -630,7 +625,7 @@ def test_7z_member_recovery(tmp_path: Path) -> None:
     path = tmp_path / "bundle.7z"
     path.write_bytes(_stored_7z())
     reports: list[sp.BatchFileResult] = []
-    docs = sp.read_many(tmp_path, ["7z"], on_file_result=reports.append)
+    docs = sp.read_folder(tmp_path, ["7z"], on_file_result=reports.append)
     tc.assertEqual(["A", "C"], [doc.full_text for doc in docs])
     (report,) = reports
     tc.assertEqual(2, report.documents_extracted)
@@ -647,7 +642,7 @@ def test_failed_member_read_preserves_following_members(tmp_path: Path) -> None:
     data = _archive("zip", {"bad.txt": b"ORIGINAL", "ok.txt": b"OK"})
     (tmp_path / "bundle.zip").write_bytes(data.replace(b"ORIGINAL", b"MODIFIED"))
     reports: list[sp.BatchFileResult] = []
-    docs = sp.read_many(tmp_path, ["zip"], on_file_result=reports.append)
+    docs = sp.read_folder(tmp_path, ["zip"], on_file_result=reports.append)
     tc.assertEqual(["OK"], [doc.full_text for doc in docs])
     (report,) = reports
     tc.assertEqual(1, report.documents_extracted)
@@ -668,7 +663,7 @@ def test_all_failed_and_all_skipped_archives_are_distinct(tmp_path: Path) -> Non
         _archive("zip", {"nested.zip": b"", ".hidden.pdf": b"", "x.unknown": b""})
     )
     reports: list[sp.BatchFileResult] = []
-    docs = sp.read_many(tmp_path, ["zip"], on_file_result=reports.append)
+    docs = sp.read_folder(tmp_path, ["zip"], on_file_result=reports.append)
     tc.assertEqual([], list(docs))
     tc.assertEqual(2, len(reports))
     by_path = {report.path: report for report in reports}
@@ -702,7 +697,7 @@ def test_batch_log_includes_underlying_member_cause(
     path = tmp_path / "bundle.zip"
     path.write_bytes(_archive("zip", {"bad.docx": b"bad"}))
     with tc.assertRaises(sp.ArchiveExtractionError):
-        next(sp.read_many(tmp_path, ["zip"], errors="raise"))
+        next(sp.read_folder(tmp_path, ["zip"], errors="raise"))
     tc.assertEqual(
         [
             f"sharepoint2text: {path}: Archive member 'bad.docx' failed: "
@@ -755,7 +750,7 @@ def test_batch_skips_links(
     links[1].symlink_to(outside, target_is_directory=True)
     links[2].symlink_to(tmp_path / "missing")
     reports: list[BatchFileResult] = []
-    documents = read_many(
+    documents = read_folder(
         folder, ["txt"], recursive=recursive, on_file_result=reports.append
     )
     tc.assertEqual(["regular"], [document.full_text for document in documents])
@@ -790,7 +785,7 @@ def test_explicit_input_link(
             target.write_bytes(b"content")
     link = tmp_path / "link.txt"
     link.symlink_to(target, target_is_directory=directory)
-    documents = read_many(link, ["txt"]) if directory else read_file(link)
+    documents = read_folder(link, ["txt"]) if directory else read_file(link)
     tc.assertEqual([], list(documents))
     tc.assertEqual([f"Skipping symbolic link {str(link)!r}"], _warnings(caplog))
 
@@ -813,7 +808,7 @@ def test_input_replaced_before_iteration(
     if directory:
         source.mkdir()
         (source / "file.txt").write_bytes(b"content")
-        documents = read_many(source, ["txt"])
+        documents = read_folder(source, ["txt"])
     else:
         source.write_bytes(b"content")
         documents = read_file(source)

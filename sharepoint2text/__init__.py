@@ -6,7 +6,7 @@ from sharepoint2text._api import (
     is_supported_file,
     read_bytes,
     read_file,
-    read_many,
+    read_folder,
 )
 from sharepoint2text.parsing.exceptions import (
     ArchiveExtractionError,
@@ -78,7 +78,7 @@ __all__ = [
     "is_supported_file",
     "read_bytes",
     "read_file",
-    "read_many",
+    "read_folder",
     "render_markdown",
     "supported_extensions",
     "supported_mime_types",

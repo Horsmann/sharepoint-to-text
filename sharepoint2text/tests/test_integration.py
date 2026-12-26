@@ -199,7 +199,7 @@ def test_package_exports_only_the_normalized_api() -> None:
         "document_to_json",
         "read_bytes",
         "read_file",
-        "read_many",
+        "read_folder",
         "render_markdown",
     }
 
