@@ -9,7 +9,7 @@ from sharepoint2text.parsing.exceptions import ExtractionFileEncryptedError
 from sharepoint2text.parsing.models import ImageAsset, JsonValue
 
 from ._iwa import _Fields, _records
-from ._numbers_table import _finite, _Objects
+from ._table import _finite, _Objects
 
 _ZIP_ENCRYPTED = 1
 # Shared iWork object types and protobuf fields.

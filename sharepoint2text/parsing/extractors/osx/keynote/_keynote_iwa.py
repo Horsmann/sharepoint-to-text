@@ -6,7 +6,7 @@ from collections.abc import Iterable, Iterator
 
 from sharepoint2text.parsing.models import DocumentMetadata
 
-from ._iwa import _Fields, _records
+from ..shared._iwa import _Fields, _records
 from ._slide import _Slide
 
 # Archive type numbers in Keynote's object registry.

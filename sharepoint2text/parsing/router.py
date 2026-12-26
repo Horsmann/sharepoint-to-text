@@ -222,21 +222,15 @@ def _load_registered_extractor(extractor_key: str) -> Any:
 
             return read_odf
         case "pages":
-            from sharepoint2text.parsing.extractors.osx.pages_extractor import (
-                read_pages,
-            )
+            from sharepoint2text.parsing.extractors.osx.pages import read_pages
 
             return read_pages
         case "numbers":
-            from sharepoint2text.parsing.extractors.osx.numbers_extractor import (
-                read_numbers,
-            )
+            from sharepoint2text.parsing.extractors.osx.numbers import read_numbers
 
             return read_numbers
         case "key":
-            from sharepoint2text.parsing.extractors.osx.keynote_extractor import (
-                read_keynote,
-            )
+            from sharepoint2text.parsing.extractors.osx.keynote import read_keynote
 
             return read_keynote
         case "msg":

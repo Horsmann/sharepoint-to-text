@@ -8,7 +8,7 @@ from unittest import TestCase
 from zipfile import ZipFile
 
 import sharepoint2text as sp
-from sharepoint2text.parsing.extractors.osx.numbers_extractor import read_numbers
+from sharepoint2text.parsing.extractors.osx.numbers import read_numbers
 from sharepoint2text.tests.extractors.utils import (
     read_file_to_file_like,
 )
@@ -308,7 +308,7 @@ def test_numbers_zip_limits() -> None:
 
 def test_numbers_cell_results() -> None:
     """Distinguish empty cells, errors, dates, booleans, durations and currency."""
-    from sharepoint2text.parsing.extractors.osx._numbers_table import _cell
+    from sharepoint2text.parsing.extractors.osx.shared._table import _cell
 
     currency = ((1 << 127) | (6176 << 113) | 42).to_bytes(16, "little")
     for kind, payload, expected in (

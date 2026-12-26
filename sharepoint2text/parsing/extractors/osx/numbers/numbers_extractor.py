@@ -18,7 +18,7 @@ from sharepoint2text.parsing.models import (
     Table,
 )
 
-from ._iwork import (
+from ..shared._iwork import (
     _CHART,
     _DRAWABLE_TYPES,
     _IMAGE,
@@ -28,7 +28,7 @@ from ._iwork import (
     _image,
     _index,
 )
-from ._numbers_table import _table
+from ..shared._table import _table
 
 _MIME = "application/vnd.apple.numbers"
 _ROOT = 1

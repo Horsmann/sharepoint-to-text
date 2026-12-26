@@ -20,8 +20,8 @@ from sharepoint2text.parsing.models import (
     TocEntry,
 )
 
-from ._iwa import _Fields
-from ._iwork import (
+from ..shared._iwa import _Fields
+from ..shared._iwork import (
     _CHART,
     _DRAWABLE_TYPES,
     _IMAGE,
@@ -34,7 +34,7 @@ from ._iwork import (
     _image,
     _index,
 )
-from ._numbers_table import _Objects, _table
+from ..shared._table import _Objects, _table
 
 _MIME = "application/vnd.apple.pages"
 _DOCUMENT, _STORAGE, _ATTACHMENT, _STYLE, _TOC = 10000, 2001, 2003, 2022, 2051
