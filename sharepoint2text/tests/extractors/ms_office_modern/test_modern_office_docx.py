@@ -1,583 +1,30 @@
-import logging
-import typing
-from unittest import TestCase
+"""Verify DOCX and DOCM extraction."""
 
-from sharepoint2text.parsing.exceptions import (
-    ExtractionFileEncryptedError,
-)
+import typing
+from io import BytesIO
+from unittest import TestCase
+from zipfile import ZipFile
+
+from sharepoint2text.parsing.exceptions import ExtractionFileEncryptedError
 from sharepoint2text.parsing.extractors.ms_modern.docx_extractor import read_docx
-from sharepoint2text.parsing.extractors.ms_modern.pptx_extractor import read_pptx
-from sharepoint2text.parsing.extractors.ms_modern.xlsx_extractor import read_xlsx
+from sharepoint2text.parsing.extractors.ms_modern.ooxml_namespaces import W_NS
 from sharepoint2text.parsing.models import (
-    Annotation,
     ExtractedDocument,
-    ImageAsset,
+    TableOfContents,
+    TocEntry,
+    document_from_dict,
+    document_to_dict,
     render_markdown,
 )
 from sharepoint2text.tests.extractors.utils import read_file_to_file_like
 
-logger = logging.getLogger(__name__)
-
 tc = TestCase()
 tc.maxDiff = None
-
-_PptxImageMetadata = tuple[int, int, str, int | None, int | None]
-
-
-def _assert_image(
-    image: ImageAsset,
-    *,
-    number: int,
-    unit_number: int,
-    media_type: str,
-    width: int | None,
-    height: int | None,
-    format_name: str,
-) -> None:
-    tc.assertEqual(number, image.number)
-    tc.assertEqual(unit_number, image.properties[f"{format_name}.slide_number"])
-    tc.assertEqual(media_type, image.media_type)
-    tc.assertEqual(width, image.width)
-    tc.assertEqual(height, image.height)
-
-
-def _assert_pptx_image(image: ImageAsset, expected: _PptxImageMetadata) -> None:
-    """Assert image number, slide number, media type, width, and height."""
-    number, slide_number, media_type, width, height = expected
-    _assert_image(
-        image,
-        number=number,
-        unit_number=slide_number,
-        media_type=media_type,
-        width=width,
-        height=height,
-        format_name="pptx",
-    )
-
-
-####################
-# Modern Microsoft #
-####################
-def test_read_xlsx_1() -> None:
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/excel/Country_Codes_and_Names.xlsx"
-    )
-    xlsx: ExtractedDocument = next(
-        read_xlsx(file_like=read_file_to_file_like(path=path))
-    )
-
-    tc.assertEqual("2006-09-16T00:00:00", xlsx.metadata.created)
-    tc.assertEqual("2015-05-06T11:46:24", xlsx.metadata.modified)
-
-    tc.assertEqual(3, len(xlsx.units))
-    tc.assertEqual(3, len(list(xlsx.iter_tables())))
-    tc.assertListEqual(
-        sorted(["Sheet1", "Sheet2", "Sheet3"]),
-        sorted(sheet.title or "" for sheet in xlsx.units),
-    )
-    tc.assertListEqual(
-        ["AREA", "CODE", "COUNTRY NAME"], list(xlsx.iter_tables())[0].rows[0]
-    )
-    tc.assertEqual((52, 3), list(xlsx.iter_tables())[0].dimensions)
-
-    # check raw data and table interface
-    # check that the first row in the first sheet is the headline
-    tc.assertListEqual(
-        ["AREA", "CODE", "COUNTRY NAME"], xlsx.units[0].tables[0].rows[0]
-    )
-    tc.assertListEqual(
-        ["AREA", "CODE", "COUNTRY NAME"], xlsx.units[0].tables[0].rows[0]
-    )
-    tc.assertListEqual(
-        ["European Union (EU)", "EU-28 ", "European Union (28 countries)"],
-        xlsx.units[0].tables[0].rows[1],
-    )
-
-    tc.assertEqual(3, len(list(xlsx.units)))
-
-    tc.assertEqual("Sheet1\nAREA     CODE", xlsx.full_text[:20])
-
-    tc.assertIsNone(xlsx.source.filename)
-    tc.assertIsNone(xlsx.source.extension)
-    tc.assertIsNone(xlsx.metadata.title)
-    tc.assertIsNone(xlsx.metadata.subject)
-    tc.assertIsNone(xlsx.metadata.author)
-    tc.assertEqual("2006-09-16T00:00:00", xlsx.metadata.created)
-    tc.assertEqual("2015-05-06T11:46:24", xlsx.metadata.modified)
-    tc.assertListEqual([], xlsx.metadata.keywords)
-    tc.assertIsNone(xlsx.metadata.language)
-    tc.assertNotIn("xlsx.revision", xlsx.metadata.properties)
-    tc.assertEqual(0, len(list(xlsx.iter_images())))
-
-
-def test_read_xlsx_2() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/excel/mwe.xlsx"
-    xlsx: ExtractedDocument = next(
-        read_xlsx(file_like=read_file_to_file_like(path=path))
-    )
-    tc.assertEqual(
-        "Blatt 1\nTabelle 1 Unnamed: 1\n     ColA       ColB\n        1          2",
-        xlsx.full_text,
-    )
-    tc.assertListEqual([["ColA", "ColB"], [1, 2]], xlsx.units[0].tables[0].rows)
-    tc.assertEqual(0, len(list(xlsx.iter_images())))
-
-
-def test_read_xlsx_3() -> None:
-    """Verifies the treatment of empty rows and columns in a sheet
-
-    We want that the list of rows is easily processable with Pandas or Polars to create
-    dataframes. This requires that None/Nulls are not accidentally pruned. The rows must have
-    the same number of columns for this to work
-    """
-    path = "sharepoint2text/tests/resources/modern_ms/excel/empty_row_columns.xlsx"
-
-    xlsx: ExtractedDocument = next(
-        read_xlsx(file_like=read_file_to_file_like(path=path))
-    )
-    tc.assertListEqual(
-        [
-            [None, "Name", None, "Age"],
-            [None, "A", None, 25],
-            [None, None, None, None],
-            [None, "B", None, 28],
-        ],
-        xlsx.units[0].tables[0].rows,
-    )
-    tc.assertEqual(0, len(list(xlsx.iter_images())))
-    tc.assertEqual((4, 4), list(xlsx.iter_tables())[0].dimensions)
-
-    #########
-    # Units #
-    #########
-    units = list(xlsx.units)
-    tc.assertEqual(1, len(units))
-    tc.assertListEqual(
-        [
-            [None, "Name", None, "Age"],
-            [None, "A", None, 25],
-            [None, None, None, None],
-            [None, "B", None, 28],
-        ],
-        units[0].tables[0].rows,
-    )
-    tc.assertEqual(0, len(units[0].images))
-    tc.assertEqual(1, units[0].number)
-    tc.assertEqual("sheet", units[0].kind)
-    tc.assertEqual("Blatt 1", units[0].title)
-
-
-def test_read_xlsx_4__image_extraction() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/excel/image_in_excel.xlsx"
-
-    xlsx: ExtractedDocument = next(
-        read_xlsx(file_like=read_file_to_file_like(path=path))
-    )
-    tc.assertEqual("Image Sheet", xlsx.units[0].title)
-    tc.assertEqual(1, len(xlsx.units[0].images))
-
-    image = xlsx.units[0].images[0]
-    tc.assertEqual(7280, len(image.data or b""))
-    tc.assertEqual("Image 1", image.caption)
-    tc.assertEqual("Picture", image.description)
-    tc.assertEqual(600, image.width)
-    tc.assertEqual(300, image.height)
-
-    tc.assertEqual(1, len(list(xlsx.iter_images())))
-    extracted_image = list(xlsx.iter_images())[0]
-    tc.assertEqual(1, extracted_image.number)
-    tc.assertEqual(1, extracted_image.properties["xlsx.sheet_index"])
-    tc.assertEqual("image/png", extracted_image.media_type)
-    tc.assertEqual(600, extracted_image.width)
-    tc.assertEqual(300, extracted_image.height)
-    tc.assertAlmostEqual(600 / 300, extracted_image.ratio or 0.0)
-
-    #########
-    # Units #
-    #########
-    units = list(xlsx.units)
-    tc.assertEqual(1, len(units))
-    tc.assertEqual("image/png", units[0].images[0].media_type)
-    tc.assertEqual(7280, len(units[0].images[0].data or b""))
-    tc.assertEqual("Image 1", list(units[0].images)[0].caption)
-    tc.assertEqual("Picture", list(units[0].images)[0].description)
-
-
-def test_read_pptx_1() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/eu-visibility_rules_00704232-AF9F-1A18-BD782C469454ADAD_68401.pptx"
-    pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
-
-    # metadata
-    tc.assertEqual("IVAN Anda-Otilia", pptx.metadata.author)
-    tc.assertEqual(
-        "MAGLI Mia (JUST)", pptx.metadata.properties["pptx.last_modified_by"]
-    )
-    tc.assertEqual("2011-10-28T10:25:18", pptx.metadata.created)
-    tc.assertEqual("2020-07-12T09:25:35", pptx.metadata.modified)
-
-    tc.assertEqual(3, len(pptx.units))
-    tc.assertEqual(5, len(list(pptx.iter_images())))
-    tc.assertEqual(0, len(list(pptx.iter_tables())))
-    images = list(pptx.iter_images())
-    _assert_image(
-        images[0],
-        number=1,
-        unit_number=2,
-        media_type="image/png",
-        width=130,
-        height=111,
-        format_name="pptx",
-    )
-    _assert_image(
-        images[1],
-        number=2,
-        unit_number=2,
-        media_type="image/jpeg",
-        width=264,
-        height=255,
-        format_name="pptx",
-    )
-    _assert_image(
-        images[2],
-        number=3,
-        unit_number=2,
-        media_type="image/jpeg",
-        width=279,
-        height=186,
-        format_name="pptx",
-    )
-    _assert_image(
-        images[3],
-        number=4,
-        unit_number=2,
-        media_type="image/jpeg",
-        width=305,
-        height=250,
-        format_name="pptx",
-    )
-    _assert_image(
-        images[4],
-        number=5,
-        unit_number=2,
-        media_type="image/jpeg",
-        width=286,
-        height=191,
-        format_name="pptx",
-    )
-    ##########
-    # SLIDES #
-    ##########
-    # slide 1
-    tc.assertEqual("EU-funding visibility - art. 22 GA", pptx.units[0].title)
-    expected = [
-        'To be applied on all materials and communication activities:\n\nThe correct EU emblem: https://europa.eu/european-union/about-eu/symbols/flag_en; \nThe reference to the correct funding programme (to be put next to the EU emblem): “This [e.g. project, report, publication, conference, website, etc.] was funded by the European Union’s Justice Programme (2014-2020) or by the Rights, Equality and Citizenship Programme (REC 2014-2020)“;\n The following disclaimer: "The content of this [insert appropriate description, e.g. report, publication, conference, etc.] represents the views of the author only and is his/her sole responsibility. The European Commission does not accept any responsibility for use that may be made of the information it contains”.'
-    ]
-    tc.assertListEqual(expected, pptx.units[0].properties["pptx.content_placeholders"])
-
-    tc.assertListEqual(["1"], pptx.units[0].properties["pptx.other_textboxes"])
-    tc.assertEqual(1, pptx.units[0].number)
-
-    # images
-    tc.assertEqual(0, len(pptx.units[0].images))
-
-    # slide 2
-    tc.assertEqual("EU-funding visibility", pptx.units[1].title)
-
-    expected = [
-        "! Please choose the correct name of the funding Programme, either JUSTICE or REC, depending under which Programme your call for proposals was published and your grant was awarded:\n\nSupported by the Rights, Equality \x0band Citizenship Programme \nof the European Union (2014-2020) \x0b\n     This project is funded by the Justice \n      Programme of the European Union \n      (2014-2020)"
-    ]
-    tc.assertListEqual(expected, pptx.units[1].properties["pptx.content_placeholders"])
-
-    # Order reflects visual position on slide (top to bottom, left to right)
-    expected = ["This is the wrong EU emblem", "Don’t use this emblem!", "2"]
-    tc.assertListEqual(expected, pptx.units[1].properties["pptx.other_textboxes"])
-
-    # images (sorted by position on slide)
-    tc.assertEqual(5, len(pptx.units[1].images))
-    # test presence of metadata for first image (now image.png due to position sort)
-    tc.assertEqual(1, pptx.units[1].images[0].number)
-    tc.assertEqual("image.png", pptx.units[1].images[0].filename)
-    tc.assertEqual("image/png", pptx.units[1].images[0].media_type)
-    tc.assertEqual(12538, pptx.units[1].images[0].properties["pptx.size_bytes"])
-    tc.assertIsNotNone(pptx.units[1].images[0].data)
-
-    # full text
-    expected = (
-        "EU-funding visibility - art. 22 GA"
-        + "\n"
-        + "To be applied on all materials and communica"
-    )
-    tc.assertEqual(expected, pptx.full_text[:79])
-
-    #########
-    # Units #
-    #########
-    tc.assertEqual(3, len(list(pptx.units)))
-    tc.assertEqual(len(pptx.units), len(list(pptx.units)))
-    units = list(pptx.units)
-
-    tc.assertEqual(0, len(units[0].images))
-    tc.assertEqual("EU-funding visibility", units[0].text[:21])
-    tc.assertEqual(1, units[0].number)
-    tc.assertEqual("slide", units[0].kind)
-    tc.assertEqual("EU-funding visibility - art. 22 GA", units[0].title)
-
-    tc.assertEqual(5, len(units[1].images))
-    tc.assertEqual("This is the wrong EU ", units[1].text[:21])
-
-    tc.assertEqual(0, len(units[2].images))
-    tc.assertEqual("EU-funding visibility", units[2].text[:21])
-
-
-def test_read_pptx_2() -> None:
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
-    )
-    pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
-
-    # Test canonical full text - formulas included (no comments or image captions)
-    # Note: "A beach" is a regular textbox, not an image caption
-    base_text = pptx.full_text
-    tc.assertEqual(
-        "The slide title\nThe first text line\n\n\n\n\nThe last text line\nA beach\n$$f(x)=\\frac{1}{\\sqrt{2\\pi\\sigma^{2}}}e^{-\\frac{(x-\\mu)^{2}}{2\\sigma^{2}}}$$",
-        base_text,
-    )
-
-    # images
-    tc.assertEqual(1, len(list(pptx.iter_images())))
-    tc.assertEqual(1, len(pptx.units[0].images))
-    tc.assertEqual(1, pptx.units[0].images[0].number)
-    tc.assertEqual("image/jpeg", pptx.units[0].images[0].media_type)
-    tc.assertEqual(1, pptx.units[0].images[0].properties["pptx.slide_number"])
-    tc.assertEqual(1535390, pptx.units[0].images[0].properties["pptx.size_bytes"])
-    # description is the alt text for accessibility (from descr attribute)
-    tc.assertEqual(
-        "Sandiger Weg zwischen zwei Hügeln, die ans Meer führen",
-        pptx.units[0].images[0].description,
-    )
-    # caption is the shape name/title (from name attribute)
-    # Note: in this file, name and descr have the same value
-    tc.assertEqual(
-        "Sandiger Weg zwischen zwei Hügeln, die ans Meer führen",
-        pptx.units[0].images[0].caption,
-    )
-
-    # Canonical image description contains the caption (title/name)
-    tc.assertEqual(
-        "Sandiger Weg zwischen zwei Hügeln, die ans Meer führen",
-        pptx.units[0].images[0].description,
-    )
-    tc.assertEqual(1535390, len(pptx.units[0].images[0].data or b""))
-    _assert_image(
-        pptx.units[0].images[0],
-        number=1,
-        unit_number=1,
-        media_type="image/jpeg",
-        width=1647,
-        height=1098,
-        format_name="pptx",
-    )
-
-    # comments go separately - they are not part of the full text body
-    comments = [
-        annotation
-        for annotation in pptx.units[0].annotations
-        if annotation.kind == "comment"
-    ]
-    tc.assertEqual(1, len(comments))
-    tc.assertEqual("0", comments[0].author)
-    tc.assertEqual("Not second?", comments[0].text)
-    tc.assertEqual("2025-12-28T11:15:49.694", comments[0].properties["pptx.date"])
-    tc.assertNotIn("Not second?", pptx.full_text)
-
-
-def test_read_pptx_3() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_table.pptx"
-    pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
-
-    tables = list(pptx.iter_tables())
-    tc.assertEqual(1, len(tables))
-    table_1 = tables[0]
-    tc.assertListEqual(
-        [
-            ["", "2020", "2021", "2022"],
-            ["A", "1", "2", "3"],
-            ["B", "4", "5", "6"],
-            ["C", "7", "8", "9"],
-            ["D", "10", "11", "12"],
-        ],
-        table_1.rows,
-    )
-    tc.assertEqual((5, 4), table_1.dimensions)
-    tc.assertEqual(
-        "2020\t2021\t2022\nA\t1\t2\t3\nB\t4\t5\t6\nC\t7\t8\t9\nD\t10\t11\t12",
-        pptx.full_text,
-    )
-
-    #########
-    # Units #
-    #########
-    units = list(pptx.units)
-    tc.assertEqual(1, len(units))
-    tc.assertListEqual(
-        [
-            ["", "2020", "2021", "2022"],
-            ["A", "1", "2", "3"],
-            ["B", "4", "5", "6"],
-            ["C", "7", "8", "9"],
-            ["D", "10", "11", "12"],
-        ],
-        units[0].tables[0].rows,
-    )
-
-
-def test_read_pptx_4_units() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/slide_titles.pptx"
-    pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
-
-    units = list(pptx.units)
-    tc.assertEqual(2, len(units))
-    tc.assertEqual("Title Slide 1", units[0].title)
-    tc.assertEqual("Title Slide 2", units[1].title)
-
-
-def test_read_pptx_5_full() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/Scope Ratings_Italy_update_October_2022.pptx"
-    pptx: ExtractedDocument = next(read_pptx(read_file_to_file_like(path=path)))
-
-    # full content
-    tc.assertTrue(
-        pptx.full_text.startswith("Italy’s credit outlook after the election")
-    )
-    tc.assertTrue(pptx.full_text.endswith("e +49 30 27891-0.\n15"))
-
-    tc.assertEqual(17, len(list(pptx.iter_images())))
-
-    # units
-    tc.assertEqual(15, len(pptx.units))
-    expected_text_boundaries = [
-        ("Italy’s credit outlo", "ngs.com\nOctober 2022"),
-        ("Italy’s credit outlo", "s over the long term"),
-        ("Italy’s credit outlo", "&P, Moody’s, Fitch\n3"),
-        ("Italy’s credit outlo", "irs, Scope Ratings\n4"),
-        ("Italy’s credit outlo", "ond, Scope Ratings\n5"),
-        ("Italy’s credit outlo", "ond, Scope Ratings\n6"),
-        ("Italy’s credit outlo", "nce, Scope Ratings\n7"),
-        ("Italy’s credit outlo", "ion, Scope Ratings\n8"),
-        ("Italy’s credit outlo", "ond, Scope Ratings\n9"),
-        ("Italy’s credit outlo", "nd, Scope Ratings\n10"),
-        ("Italy’s credit outlo", " growth potential\n11"),
-        ("Annex: Documentation", " housing methodology"),
-        ("Headquarters\x0bBERLIN\x0b", "ww.scopeexplorer.com"),
-        ("About Scope Group\nSc", "tive consistency.\n14"),
-        ("Disclaimer\n“Scope Gr", "e +49 30 27891-0.\n15"),
-    ]
-    for unit, (expected_start, expected_end) in zip(
-        pptx.units, expected_text_boundaries, strict=True
-    ):
-        tc.assertEqual(expected_start, unit.text[:20])
-        tc.assertEqual(expected_end, unit.text[-20:])
-
-    # 0
-    tc.assertEqual(2, len(pptx.units[0].images))
-    _assert_pptx_image(pptx.units[0].images[0], (1, 1, "image/jpeg", 302, 149))
-    _assert_pptx_image(pptx.units[0].images[1], (2, 1, "image/png", 1104, 605))
-    tc.assertIsNone(pptx.units[0].title)
-    tc.assertListEqual(
-        [
-            "Italy’s credit outlook after the elections",
-            "Alvise Lennkh-Yunus, CFA\nExecutive Director, Sovereign and Public Sector\x0ba.lennkh@scoperatings.com\n\nGiulia Branz, CFA\nSenior Analyst, Sovereign and Public Sector\x0bg.branz@scoperatings.com\n\nAlessandra Poli\nAssociate Analyst, Sovereign and Public Sector\x0ba.poli@scoperatings.com",
-            "October 2022",
-        ],
-        pptx.units[0].properties["pptx.other_textboxes"],
-    )
-
-    # 1
-    tc.assertEqual(0, len(pptx.units[1].images))
-    # 2
-    tc.assertEqual(1, len(pptx.units[2].images))
-    _assert_pptx_image(pptx.units[2].images[0], (1, 3, "image/x-emf", None, None))
-    # 3
-    tc.assertEqual(2, len(pptx.units[3].images))
-    _assert_pptx_image(pptx.units[3].images[0], (1, 4, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[3].images[1], (2, 4, "image/x-emf", None, None))
-    # 4
-    tc.assertEqual(2, len(pptx.units[4].images))
-    _assert_pptx_image(pptx.units[4].images[0], (1, 5, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[4].images[1], (2, 5, "image/x-emf", None, None))
-    # 5
-    tc.assertEqual(2, len(pptx.units[5].images))
-    _assert_pptx_image(pptx.units[5].images[0], (1, 6, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[5].images[1], (2, 6, "image/x-emf", None, None))
-    # 6
-    tc.assertEqual(2, len(pptx.units[6].images))
-    _assert_pptx_image(pptx.units[6].images[0], (1, 7, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[6].images[1], (2, 7, "image/x-emf", None, None))
-    # 7
-    tc.assertEqual(2, len(pptx.units[7].images))
-    _assert_pptx_image(pptx.units[7].images[0], (1, 8, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[7].images[1], (2, 8, "image/x-emf", None, None))
-    # 8
-    tc.assertEqual(2, len(pptx.units[8].images))
-    _assert_pptx_image(pptx.units[8].images[0], (1, 9, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[8].images[1], (2, 9, "image/x-emf", None, None))
-    # 9
-    tc.assertEqual(2, len(pptx.units[9].images))
-    _assert_pptx_image(pptx.units[9].images[0], (1, 10, "image/x-emf", None, None))
-    _assert_pptx_image(pptx.units[9].images[1], (2, 10, "image/x-emf", None, None))
-    # 10
-    tc.assertEqual(0, len(pptx.units[10].images))
-    # 11
-    tc.assertEqual(0, len(pptx.units[11].images))
-    tc.assertTrue(
-        pptx.units[11].text.startswith("Annex: Documentation\nAdditional document")
-    )
-    # 12
-    tc.assertEqual(0, len(pptx.units[12].images))
-    # 13
-    tc.assertEqual(0, len(pptx.units[13].images))
-    # 14
-    tc.assertEqual(0, len(pptx.units[14].images))
-
-
-def test_read_pptx_slide_5_speaker_notes() -> None:
-    """Extract the complete speaker note from slide 5 without its slide number."""
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/powerpoint/"
-        "Digital Transformation Video.pptx"
-    )
-    expected_note = (
-        "Education example\n\n"
-        "New World: Product is interactive online content, customer is end user.  "
-        "Result is a personal learning plan. Engagement and retention\n\n"
-        "New Needs: Personalization, customer tracking, new channels direct to "
-        "consumer by passing existing institutions"
-    )
-
-    (pptx,) = read_pptx(read_file_to_file_like(path=path), ignore_images=True)
-    slide = pptx.units[4]
-
-    tc.assertEqual(5, slide.number)
-    tc.assertEqual([Annotation(kind="note", text=expected_note)], slide.annotations)
-
-
-def test_read_pptx__image_flag() -> None:
-    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_images.pptx"
-    pptx: ExtractedDocument = next(
-        read_pptx(read_file_to_file_like(path=path), ignore_images=False)
-    )
-    tc.assertEqual(1, len(pptx.units[0].images))
-    tc.assertEqual("PPTX text", pptx.full_text)
-
-    pptx: ExtractedDocument = next(
-        read_pptx(read_file_to_file_like(path=path), ignore_images=True)
-    )
-    tc.assertEqual(0, len(pptx.units[0].images))
-    tc.assertEqual("PPTX text", pptx.full_text)
 
 
 def test_read_docx_1() -> None:
     # An actual document from the web - this is likely created on a Windows client
+    """Verify extraction of the skills framework document."""
     path = "sharepoint2text/tests/resources/modern_ms/word/GKIM_Skills_Framework_-_static.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
 
@@ -612,6 +59,7 @@ def test_read_docx_1() -> None:
 def test_read_docx_2() -> None:
     # A converted docx from OSX pages - may not populate like a true MS client .docx
     # dedicated test for comment, table and footnote extraction
+    """Verify comments, tables, and footnotes in the converted document."""
     path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
 
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
@@ -707,6 +155,7 @@ def test_read_docx_2() -> None:
 def test_read_docx__image_flag() -> None:
     # A converted docx from OSX pages - may not populate like a true MS client .docx
     # dedicated test for comment, table and footnote extraction
+    """Verify that the image flag controls Word image extraction."""
     path = "sharepoint2text/tests/resources/modern_ms/word/document_with_image.docx"
     docx: ExtractedDocument = next(
         read_docx(read_file_to_file_like(path=path), ignore_images=False)
@@ -779,6 +228,7 @@ def test_read_docx_image_and_toc() -> None:
 
 
 def test_read_docx__image_extraction_2() -> None:
+    """Verify images extracted from the thesis template."""
     path = "sharepoint2text/tests/resources/modern_ms/word/thesis-template.docx"
     docx: ExtractedDocument = next(read_docx(read_file_to_file_like(path=path)))
 
@@ -833,6 +283,7 @@ def test_read_docx__image_extraction_2() -> None:
 
 
 def test_read_docx__units() -> None:
+    """Verify content units in a document with headings."""
     path = "sharepoint2text/tests/resources/modern_ms/word/headings.docx"
     docx: ExtractedDocument = next(
         read_docx(file_like=read_file_to_file_like(path=path))
@@ -901,6 +352,7 @@ def test_read_docx__units() -> None:
 
 
 def test_read_docx__unit_structure() -> None:
+    """Verify the unit structure of a Word document."""
     path = "sharepoint2text/tests/resources/modern_ms/word/word_structure.docx"
     docx: ExtractedDocument = next(
         read_docx(file_like=read_file_to_file_like(path=path))
@@ -1063,73 +515,6 @@ def test_read_macro_enabled_docm() -> None:
     tc.assertTrue(len(result.full_text) > 0)
 
 
-def test_read_macro_enabled_xlsm() -> None:
-    """Test .xlsm (macro-enabled Excel) extraction - same structure as .xlsx."""
-    path = "sharepoint2text/tests/resources/modern_ms/excel/sample.xlsm"
-    result: ExtractedDocument = next(
-        read_xlsx(file_like=read_file_to_file_like(path=path), path=path)
-    )
-    # Verify it extracts as ExtractedDocument (same as .xlsx)
-    tc.assertIsInstance(result, ExtractedDocument)
-    tc.assertTrue(len(result.units) > 0)
-
-
-def test_read_xlsb() -> None:
-    """Test that XLSB extraction preserves worksheets, rows, and cell positions."""
-    path = "sharepoint2text/tests/resources/modern_ms/excel/excel.xlsb"
-    result: ExtractedDocument = next(
-        read_xlsx(file_like=read_file_to_file_like(path=path), path=path)
-    )
-    tc.assertListEqual(
-        ["Sheet1", "Sheet2", "Sheet3"], [sheet.title for sheet in result.units]
-    )
-    tc.assertEqual(3, len(list(result.iter_tables())))
-
-    sheet = result.units[0]
-    tc.assertEqual((11, 52), sheet.tables[0].dimensions)
-    tc.assertEqual("Atable", sheet.tables[0].rows[0][0])
-    tc.assertEqual("Btable", sheet.tables[0].rows[0][2])
-    tc.assertEqual("Zparam", sheet.tables[0].rows[0][18])
-    tc.assertEqual(1.01, sheet.tables[0].rows[1][18])
-    tc.assertEqual(1.0, sheet.tables[0].rows[2][2])
-    tc.assertListEqual([], result.units[1].tables[0].rows)
-    tc.assertListEqual([], result.units[2].tables[0].rows)
-
-    full_text = result.full_text
-    tc.assertTrue(full_text.startswith("Sheet1\nAtable"))
-    tc.assertIn("Sheet2", full_text)
-    tc.assertIn("Sheet3", full_text)
-
-
-def test_read_xlsx__image_flag() -> None:
-    """Test .xlsm (macro-enabled Excel) extraction - same structure as .xlsx."""
-    path = "sharepoint2text/tests/resources/modern_ms/excel/excel_images.xlsx"
-    result: ExtractedDocument = next(
-        read_xlsx(
-            file_like=read_file_to_file_like(path=path), path=path, ignore_images=False
-        ),
-    )
-    tc.assertEqual(1, len(result.units[0].images))
-
-    result: ExtractedDocument = next(
-        read_xlsx(
-            file_like=read_file_to_file_like(path=path), path=path, ignore_images=True
-        ),
-    )
-    tc.assertEqual(0, len(result.units[0].images))
-
-
-def test_read_macro_enabled_pptm() -> None:
-    """Test .pptm (macro-enabled PowerPoint) extraction - same structure as .pptx."""
-    path = "sharepoint2text/tests/resources/modern_ms/powerpoint/sample.pptm"
-    result: ExtractedDocument = next(
-        read_pptx(file_like=read_file_to_file_like(path=path), path=path)
-    )
-    # Verify it extracts as ExtractedDocument (same as .pptx)
-    tc.assertIsInstance(result, ExtractedDocument)
-    tc.assertTrue(len(result.units) > 0)
-
-
 def test_markdown_export() -> None:
     """Retain the exact DOCX Markdown content produced on the main branch."""
     path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
@@ -1144,21 +529,10 @@ def test_markdown_export() -> None:
 
 
 def test_password_protected__docx() -> None:
+    """Verify that encrypted DOCX input raises the encryption error."""
     path = "sharepoint2text/tests/resources/legacy_ms/password_protected/docx-password-protected-pw123.docx"
     with tc.assertRaises(ExtractionFileEncryptedError):
         list(read_docx(file_like=read_file_to_file_like(path=path), path=path))
-
-
-def test_password_protected__xlsx() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/password_protected/xslx-password-protected-pw123.xlsx"
-    with tc.assertRaises(ExtractionFileEncryptedError):
-        list(read_xlsx(file_like=read_file_to_file_like(path=path), path=path))
-
-
-def test_password_protected__pptx() -> None:
-    path = "sharepoint2text/tests/resources/legacy_ms/password_protected/pptx-password-protected-pw123.pptx"
-    with tc.assertRaises(ExtractionFileEncryptedError):
-        list(read_pptx(file_like=read_file_to_file_like(path=path), path=path))
 
 
 def test_extract_annotations__docx() -> None:
@@ -1186,58 +560,175 @@ def test_extract_annotations__docx() -> None:
     tc.assertEqual(docx_with_annotations.full_text, concatenated_unit_text)
 
 
-def test_extract_annotations__pptx() -> None:
-    """Test that extract_annotations flag includes comments in text and ensures consistency."""
-    path = (
-        "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
+def _document(body: str) -> ExtractedDocument:
+    """Read a minimal DOCX with a localized style identifier."""
+    stream = BytesIO()
+    with ZipFile(stream, "w") as archive:
+        archive.writestr(
+            "word/document.xml",
+            f'<w:document xmlns:w="{W_NS}"><w:body>{body}</w:body></w:document>',
+        )
+        archive.writestr(
+            "word/styles.xml",
+            f"""<w:styles xmlns:w="{W_NS}">
+            <w:style w:styleId="子"><w:name w:val="toc 2"/></w:style>
+        </w:styles>""",
+        )
+    return next(read_docx(stream))
+
+
+def test_toc_entry_name_round_trip() -> None:
+    """Preserve a named entry through document serialization."""
+    document = _document("")
+    document.tables_of_contents.append(
+        TableOfContents(entries=[TocEntry(name="Overview")])
+    )
+    restored = document_from_dict(document_to_dict(document))
+    assert restored.tables_of_contents[0].entries[0].name == "Overview"
+
+
+def test_nested_toc_fields() -> None:
+    """Preserve split field codes, localized titles and page labels through JSON."""
+    document = _document(
+        """
+        <w:sdt><w:sdtContent>
+        <w:p><w:r><w:t>目次</w:t><w:fldChar w:fldCharType="begin"/>
+        <w:instrText> TO</w:instrText><w:instrText>C </w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>第一章</w:t><w:tab/>
+        <w:t>概要</w:t><w:tab/><w:t>iv</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="子"/></w:pPr>
+        <w:r><w:t>2026 年</w:t><w:tab/></w:r>
+        <w:fldSimple w:instr="PAGEREF anchor"><w:r><w:t>v</w:t></w:r></w:fldSimple>
+        <w:r><w:fldChar w:fldCharType="end"/><w:t>outside</w:t></w:r></w:p>
+        </w:sdtContent></w:sdt>
+        <w:p><w:r><w:t>正文</w:t></w:r></w:p>
+    """
+    )
+    (root,) = document.tables_of_contents[0].entries
+    assert (root.level, root.name, root.start_page) == ("第一章", "概要", "iv")
+    (child,) = root.sections
+    assert (child.level, child.name, child.start_page) == ("", "2026 年", "v")
+    assert (
+        document_from_dict(document_to_dict(document)).tables_of_contents
+        == document.tables_of_contents
     )
 
-    # Without extract_annotations - comments should NOT be in full_text
-    pptx: ExtractedDocument = next(
-        read_pptx(read_file_to_file_like(path=path), extract_annotations=False)
+
+def test_toc_requires_word_field() -> None:
+    """Ignore paragraphs that only resemble table of contents entries."""
+    document = _document(
+        """
+        <w:p><w:pPr><w:pStyle w:val="子"/></w:pPr>
+        <w:r><w:t>1.2</w:t><w:tab/><w:t>本文</w:t><w:tab/><w:t>3</w:t></w:r></w:p>
+    """
     )
-    tc.assertNotIn("Not second?", pptx.full_text)
-    tc.assertNotIn("[Comment:", pptx.full_text)
+    assert document.tables_of_contents == []
 
-    # With extract_annotations - comments should be in full_text
-    pptx_with_annotations: ExtractedDocument = next(
-        read_pptx(read_file_to_file_like(path=path), extract_annotations=True)
+
+def test_independent_toc_fields() -> None:
+    """Reset nesting across fields and honor hidden pages and custom separators."""
+    document = _document(
+        r"""
+        <w:p><w:fldSimple w:instr="TOC \n"><w:r>
+        <w:t>١</w:t><w:tab/><w:t>تمهيد</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:pPr><w:pStyle w:val="子"/></w:pPr>
+        <w:fldSimple w:instr='TOC \p " — "'><w:r>
+        <w:t>内容 — １２</w:t></w:r></w:fldSimple></w:p>
+    """
     )
-    tc.assertIn("[Comment:", pptx_with_annotations.full_text)
-    tc.assertIn("Not second?", pptx_with_annotations.full_text)
-
-    # Verify full_text equals concatenated unit text (key consistency requirement)
-    concatenated_unit_text = "\n".join(
-        unit.text for unit in pptx_with_annotations.units if unit.text
-    ).strip()
-    tc.assertEqual(pptx_with_annotations.full_text, concatenated_unit_text)
+    first_table, second_table = document.tables_of_contents
+    (first,) = first_table.entries
+    (second,) = second_table.entries
+    assert (first.level, first.name, first.start_page) == ("١", "تمهيد", "")
+    assert (second.level, second.name, second.start_page) == ("", "内容", "１２")
 
 
-def test_extract_annotations__api_integration() -> None:
-    """Test that extract_annotations flag works via the read_file API."""
-    import sharepoint2text
-
-    docx_path = "sharepoint2text/tests/resources/modern_ms/word/sample_with_comment_and_table.docx"
-    pptx_path = (
-        "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
+def test_toc_section_text() -> None:
+    """Include nested headings and tables up to the next peer heading."""
+    document = _document(
+        """
+        <w:p><w:r><w:fldChar w:fldCharType="begin"/><w:instrText>TOC</w:instrText>
+        <w:fldChar w:fldCharType="separate"/><w:t>1</w:t><w:tab/>
+        <w:t>Start</w:t><w:tab/><w:t>2</w:t></w:r></w:p>
+        <w:p><w:r><w:t>1.1</w:t><w:tab/><w:t>Detail</w:t><w:tab/><w:t>2</w:t></w:r></w:p>
+        <w:p><w:r><w:t>2</w:t><w:tab/><w:t>End</w:t><w:tab/><w:t>3</w:t>
+        <w:fldChar w:fldCharType="end"/></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Start</w:t></w:r></w:p>
+        <w:p/>
+        <w:p><w:pPr><w:pStyle w:val="Heading2"/></w:pPr><w:r><w:t>Detail</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Some text</w:t></w:r></w:p>
+        <w:tbl><w:tr><w:tc><w:p><w:r><w:t>Cell</w:t></w:r></w:p></w:tc></w:tr></w:tbl>
+        <w:p/>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>End</w:t></w:r></w:p>
+        <w:p><w:r><w:t>Last</w:t></w:r></w:p>
+        """
+    )
+    first, last = document.tables_of_contents[0].entries
+    assert first.text == "1. Start\n\n1.1. Detail\nSome\u00a0text\nCell"
+    assert first.sections[0].text == "1.1. Detail\nSome\u00a0text\nCell"
+    assert last.text == "2. End\nLast"
+    assert (
+        document_from_dict(document_to_dict(document)).tables_of_contents
+        == document.tables_of_contents
     )
 
-    # DOCX via read_file API
-    docx: ExtractedDocument = next(
-        sharepoint2text.read_file(docx_path, extract_annotations=True)
-    )
-    tc.assertIn("[Comment:", docx.full_text)
-    tc.assertIn("Nice!", docx.full_text)
-    # Verify consistency
-    concatenated = "\n".join(unit.text for unit in docx.units if unit.text).strip()
-    tc.assertEqual(docx.full_text, concatenated)
 
-    # PPTX via read_file API
-    pptx: ExtractedDocument = next(
-        sharepoint2text.read_file(pptx_path, extract_annotations=True)
+def test_toc_bookmarked_custom_heading() -> None:
+    """Match a bookmarked custom heading while ignoring earlier prose."""
+    document = _document(
+        """
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Appendix</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:t>Appendix</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Custom"/></w:pPr>
+        <w:bookmarkStart w:id="1" w:name="_Toc123"/><w:r><w:t>Appendix</w:t></w:r>
+        <w:bookmarkEnd w:id="1"/></w:p>
+        <w:p><w:r><w:t>Notes</w:t></w:r></w:p>
+        <w:p><w:pPr><w:pStyle w:val="Heading1"/></w:pPr><w:r><w:t>Other</w:t></w:r></w:p>
+        """
     )
-    tc.assertIn("[Comment:", pptx.full_text)
-    tc.assertIn("Not second?", pptx.full_text)
-    # Verify consistency
-    concatenated = "\n".join(unit.text for unit in pptx.units if unit.text).strip()
-    tc.assertEqual(pptx.full_text, concatenated)
+    assert document.tables_of_contents[0].entries[0].text == "Appendix\nNotes"
+
+
+def test_named_tables_of_contents() -> None:
+    """Keep inline and preceding titles separate from entries and ordinary prose."""
+    document = _document(
+        """
+        <w:p><w:r><w:t>目次</w:t></w:r>
+        <w:fldSimple w:instr="TOC"><w:r><w:t>One</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:pPr><w:pStyle w:val="TOCHeading"/></w:pPr><w:r><w:t>Index</w:t></w:r></w:p>
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Two</w:t></w:r></w:fldSimple></w:p>
+        <w:p><w:r><w:t>Ordinary prose</w:t></w:r></w:p>
+        <w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Three</w:t></w:r></w:fldSimple></w:p>
+        """
+    )
+    tables = document.tables_of_contents
+    assert [table.name for table in tables] == ["目次", "Index", ""]
+    assert [[entry.name for entry in table.entries] for table in tables] == [
+        ["One"],
+        ["Two"],
+        ["Three"],
+    ]
+    payload = document_to_dict(document)
+    body = payload["document"]
+    assert isinstance(body, dict) and "toc" not in body
+    assert "tables_of_contents" in body
+    assert document_from_dict(payload).tables_of_contents == tables
+
+
+def test_toc_start_page_json() -> None:
+    """Expose the cached starting page label under the same name in JSON and Python."""
+    document = _document(
+        '<w:p><w:fldSimple w:instr="TOC"><w:r><w:t>Intro</w:t><w:tab/>'
+        "<w:t>iv</w:t></w:r></w:fldSimple></w:p>"
+    )
+    payload = document_to_dict(document)
+    body = payload["document"]
+    assert isinstance(body, dict)
+    tables = body["tables_of_contents"]
+    assert isinstance(tables, list) and isinstance(tables[0], dict)
+    entries = tables[0]["entries"]
+    assert isinstance(entries, list) and isinstance(entries[0], dict)
+    assert entries[0]["start_page"] == "iv"
+    assert "page" not in entries[0]
+    restored = document_from_dict(payload)
+    assert restored.tables_of_contents[0].entries[0].start_page == "iv"

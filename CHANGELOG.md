@@ -8,6 +8,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ## [Unreleased]
 
 ### Added
+- Extract modern Apple Numbers (`.numbers`) workbooks with named tables,
+  cached chart data and embedded images.
 - Set `archive_errors` on `read_file()` and `read_bytes()` for ZIP, TAR and 7z
   members. `"warn"` (default) logs and continues, `"raise"` stops at the first
   failure and `"raise_after"` raises after yielding all successful documents.

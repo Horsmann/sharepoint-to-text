@@ -106,6 +106,7 @@ class _Fields:
         """Separate byte fields and integer fields by their field numbers."""
         self.blocks: dict[int, list[bytes]] = {}
         self.numbers: dict[int, int] = {}
+        self.fixed64: dict[int, bytes] = {}
         self.fixed32: dict[int, bytes] = {}
         source = _Reader(data)
         while source:
@@ -122,6 +123,8 @@ class _Fields:
                 value = source._take(_FIXED_WIDTH[wire])
                 if wire == _FIXED32:
                     self.fixed32[number] = value
+                else:
+                    self.fixed64[number] = value
             else:
                 raise ValueError(f"Unsupported protobuf wire type {wire}")
 
