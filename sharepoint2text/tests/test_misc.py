@@ -245,6 +245,65 @@ def test_toc_traversal_skips_cycles_but_preserves_shared_entries() -> None:
     )
 
 
+# Markdown
+
+
+def test_markdown_preserves_intro_single_heading_and_tables() -> None:
+    """Keep the original introduction and body, then append the table once."""
+    document = sp.ExtractedDocument(
+        "docx",
+        properties={"document.full_text": "Intro\nResults\nBody"},
+        units=[
+            sp.ContentUnit(
+                1,
+                "section",
+                title="Results",
+                text="Body",
+                tables=[sp.Table(rows=[["A"]])],
+            )
+        ],
+    )
+    tc.assertEqual(
+        "Intro\n\n## Results\n\nBody\n\n## Tables\n\n| A   |\n|-----|",
+        document.to_markdown(),
+    )
+
+
+def test_markdown_keeps_title_and_nested_headings() -> None:
+    """Render a level-zero document title above the numbered headings."""
+    (document,) = sp.read_file(_RESOURCES / "modern_ms/word/word_structure.docx")
+    tc.assertEqual(
+        "# The document title\n\nblabla\n\n## Chapter 1\n\nThis is chapter 1\n\n"
+        "### Section 1.1\n\nA subsection\n\n## Chapter 2\n\nThis is chapter 2\n\n"
+        "## Chapter 3\n\nThis is chapter 3",
+        document.to_markdown(),
+    )
+
+
+def test_markdown_preserves_text_outside_units() -> None:
+    """Retain repeated headings, gaps, and text only present in a section."""
+    document = sp.ExtractedDocument(
+        "odt", properties={"document.full_text": "Intro\nA\nOne\nBetween\nA\nTwo\nEnd"}
+    )
+    tc.assertEqual("Intro\nA\nOne\nBetween\nA\nTwo\nEnd", document.to_markdown())
+    document.units = [
+        sp.ContentUnit(1, "section", title="A", text="One\nNote"),
+        sp.ContentUnit(2, "section", heading_path=["A"], text="Two"),
+    ]
+    tc.assertEqual(
+        "Intro\n\n## A\n\nOne\nNote\n\nBetween\n\n## A\n\nTwo\n\nEnd",
+        document.to_markdown(),
+    )
+
+
+def test_markdown_keeps_single_slide_title() -> None:
+    """Include the slide title even when there is only one slide."""
+    (document,) = sp.read_file(
+        _RESOURCES / "open_office/presentation_odp/slide_with_notes.odp"
+    )
+    tc.assertEqual("## Headline\n\nWith reader notes", document.to_markdown())
+
+
 # Annotations
 
 

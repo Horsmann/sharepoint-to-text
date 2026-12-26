@@ -2,6 +2,10 @@
 
 from __future__ import annotations
 
+from bisect import bisect_left
+from collections import defaultdict
+from collections.abc import Iterator
+
 from sharepoint2text.parsing.models.core import (
     CellValue,
     ContentUnit,
@@ -52,42 +56,81 @@ def _table_markdown(table: Table) -> str:
     return "\n\n".join([*_table_labels(table), grid])
 
 
-def _unit_heading(unit: ContentUnit, multiple_units: bool) -> str | None:
-    """Choose the v1-compatible Markdown heading for a canonical unit."""
-    if not multiple_units:
-        return None
-    heading_level = next(
-        (
-            value
-            for key, value in unit.properties.items()
-            if key.endswith((".heading_level", ".outline_level"))
-            and isinstance(value, int)
-        ),
-        None,
-    )
-    if unit.heading_path and heading_level:
-        level = min(heading_level + 1, 6)
-        return f"{'#' * level} {unit.heading_path[-1]}"
-    if unit.kind == "sheet" and unit.title:
-        return f"## {unit.title}"
-    if unit.title:
-        return f"## {unit.title}"
-    if unit.kind == "slide":
-        return f"## Slide {unit.number}"
-    if unit.kind == "page":
-        return f"## Page {unit.number}"
-    return f"## Section {unit.number}"
+def _section_level(unit: ContentUnit) -> int:
+    """Map source levels to Markdown, reserving level one for document titles."""
+    for key, value in unit.properties.items():
+        if key.endswith((".heading_level", ".outline_level")) and isinstance(
+            value, int
+        ):
+            return max(1, value + 1)
+    return 1 + max(1, len(unit.heading_path))
 
 
-def _render_unit(unit: ContentUnit, multiple_units: bool) -> list[str]:
-    """Render one unit as independently joinable Markdown fragments."""
+def _section_blocks(units: list[ContentUnit]) -> Iterator[tuple[int, str]]:
+    """Yield headings with their levels and body paragraphs at level zero."""
+    previous: list[str] = []
+    for unit in units:
+        path = unit.heading_path or ([unit.title] if unit.title else [])
+        shared = 0
+        for ancestor, label in zip(previous, path[:-1]):
+            if ancestor != label:
+                break
+            shared += 1
+        level = _section_level(unit)
+        for index in range(shared, len(path)):
+            yield min(6, max(1, level - len(path) + index + 1)), path[index]
+        if unit.text.strip():
+            yield 0, unit.text.strip()
+        previous = path
+
+
+def _render_sections(document: ExtractedDocument) -> list[str]:
+    """Recover text between ordered section lines without repeating their bodies."""
+    stored = document.properties.get("document.full_text")
+    source = stored.splitlines() if isinstance(stored, str) else []
+    positions: dict[str, list[int]] = defaultdict(list)
+    for index, line in enumerate(source):
+        if line.strip():
+            positions[line.strip()].append(index)
+
     parts: list[str] = []
-    heading = _unit_heading(unit, multiple_units)
-    if heading:
-        parts.append(heading)
-    if unit.text.strip():
-        parts.append(unit.text.strip())
+    cursor = 0
+    for level, block in _section_blocks(document.units):
+        body: list[str] = []
+        for line in block.splitlines():
+            matches = positions.get(line.strip(), [])
+            offset = bisect_left(matches, cursor)
+            if offset < len(matches):
+                index = matches[offset]
+                gap = "\n".join(source[cursor:index]).strip()
+                if gap:
+                    (body if body else parts).append(gap)
+                cursor = index + 1
+            body.append(line)
+        prefix = "#" * level + " " if level else ""
+        parts.append(prefix + "\n".join(body))
+    if trailing := "\n".join(source[cursor:]).strip():
+        parts.append(trailing)
     return parts
+
+
+def _render_units(document: ExtractedDocument) -> list[str]:
+    """Keep distinct slide titles and label units in multi-unit documents."""
+    if all(unit.kind == "section" for unit in document.units):
+        return _render_sections(document)
+    parts: list[str] = []
+    for unit in document.units:
+        text = unit.text.strip()
+        if len(document.units) > 1:
+            label = unit.kind.title() if unit.kind in ("slide", "page") else "Section"
+            title = unit.title or f"{label} {unit.number}"
+            parts.append(f"## {title}")
+        elif unit.kind in ("slide", "chapter") and unit.title:
+            if not text or text.split("\n", 1)[0] != unit.title:
+                parts.append(f"## {unit.title}")
+        if text:
+            parts.append(text)
+    return parts or [document.full_text]
 
 
 def render_markdown(document: ExtractedDocument) -> str:
@@ -108,10 +151,7 @@ def render_markdown(document: ExtractedDocument) -> str:
         >>> render_markdown(document)
         'Hello'
     """
-    multiple_units = len(document.units) > 1
-    parts = [
-        part for unit in document.units for part in _render_unit(unit, multiple_units)
-    ]
+    parts = _render_units(document)
     rendered_tables = [
         rendered
         for table in document.iter_tables()

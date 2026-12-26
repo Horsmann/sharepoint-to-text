@@ -195,6 +195,13 @@ for envelope in json.loads(Path("units.json").read_text(encoding="utf-8")):
 - For automated folder jobs, use `--strict` to return exit status 1 after
   writing successful results when any selected file or archive member fails.
 
+## Check Markdown snapshots
+
+Python and CLI Markdown exports now keep introductory text, section headings
+and single-slide titles. Document titles at level zero render as `#` headings.
+Remove any workaround that prepends these titles or introductions. Tables
+still appear under `## Tables` after the text.
+
 ## Verify the upgrade
 
 1. Run your type checker over readers and wrapper functions. Test an input

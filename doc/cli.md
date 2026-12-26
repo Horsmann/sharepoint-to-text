@@ -67,7 +67,8 @@ sharepoint2text --file report.docx --markdown --output report.md
 ```
 
 This uses the Python `render_markdown` renderer. Each document includes
-its unit text followed by its tables. A blank line separates documents.
+introductory text, section headings and bodies, followed by its tables.
+A blank line separates documents.
 
 ### Annotations
 

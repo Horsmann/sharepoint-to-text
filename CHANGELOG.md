@@ -147,6 +147,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   identifiers. Recoverable parsing failures and fallbacks now emit warnings.
 
 ### Fixed
+- Preserve introductory text, section headings and single-slide titles in
+  Markdown output. Tables still follow the document text.
 - Wrap parser failures for corrupt Office, OpenDocument and EPUB packages in
   `ExtractionError` subclasses, preserving the original exception in `__cause__`.
   By default, `read_many()` continues with the next file. The CLI reports
