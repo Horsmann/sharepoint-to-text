@@ -209,7 +209,9 @@ def test_open_document_comments_keep_cell_data_clean() -> None:
     unit = doc.units[0]
     tc.assertEqual("Widget A", unit.tables[0].rows[1][0])
     tc.assertEqual(["A2", "A8"], [note.target for note in unit.annotations])
-    (annotated,) = sp.read_file(path, extract_annotations=True)
+    (annotated,) = sp.read_file(
+        path, options=sp.ExtractionOptions(extract_annotations=True)
+    )
     tc.assertEqual(unit.tables, annotated.units[0].tables)
     tc.assertEqual(
         "Sales Data\nProduct\tQ1\tQ2\tQ3\tQ4\tTotal\nWidget A\t1500\t1800\t2100\t2400\t7800"

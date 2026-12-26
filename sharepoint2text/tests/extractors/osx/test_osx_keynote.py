@@ -160,7 +160,10 @@ def test_osx_keynote__2() -> None:
 
 def test_keynote_workshop_notes_in_text() -> None:
     """Append the commentary once when requested and keep it available separately."""
-    (deck,) = sp.read_file(_WORKSHOP, extract_annotations=True, ignore_images=True)
+    (deck,) = sp.read_file(
+        _WORKSHOP,
+        options=sp.ExtractionOptions(extract_annotations=True, ignore_images=True),
+    )
     slide = deck.units[3]
     tc.assertEqual(
         "Typical reactions to my Netflix talks…\n"
@@ -226,7 +229,7 @@ def test_osx_keynote__3() -> None:
 def test_keynote_metadata_without_images() -> None:
     """Preserve Captum metadata when skipping images and serializing the result."""
     (with_images,) = sp.read_file(_CAPTUM)
-    (deck,) = sp.read_file(_CAPTUM, ignore_images=True)
+    (deck,) = sp.read_file(_CAPTUM, options=sp.ExtractionOptions(ignore_images=True))
     tc.assertEqual(with_images.metadata, deck.metadata)
     tc.assertEqual("PTDC", deck.metadata.properties["key.theme_identifier"])
     tc.assertEqual(960.0, deck.metadata.properties["key.slide_width"])
@@ -270,8 +273,7 @@ def test_keynote_annotation_and_image_options() -> None:
         (deck,) = sp.read_bytes(
             source.read(),
             mime_type="application/vnd.apple.keynote",
-            ignore_images=True,
-            extract_annotations=True,
+            options=sp.ExtractionOptions(ignore_images=True, extract_annotations=True),
         )
     tc.assertEqual([], list(deck.iter_images()))
     tc.assertEqual("~Team Captum~\nModel Interpretability", deck.units[0].text)
@@ -349,7 +351,9 @@ def test_keynote_legacy_metadata() -> None:
         <key:slide-list>""",
     )
     data = _package(**{"index.apxl.gz": gzip.compress(index)})
-    (deck,) = sp.read_bytes(data, extension="key", ignore_images=True)
+    (deck,) = sp.read_bytes(
+        data, extension="key", options=sp.ExtractionOptions(ignore_images=True)
+    )
     tc.assertEqual(
         sp.DocumentMetadata(
             title="The deck",
@@ -377,7 +381,9 @@ def test_keynote_optional_metadata() -> None:
     ):
         with tc.subTest(entries=entries):
             data = _package(**{"index.apxl": _LEGACY, **entries})
-            (deck,) = sp.read_bytes(data, extension="key", ignore_images=True)
+            (deck,) = sp.read_bytes(
+                data, extension="key", options=sp.ExtractionOptions(ignore_images=True)
+            )
             tc.assertEqual(sp.DocumentMetadata(), deck.metadata)
             tc.assertEqual("Visible\nABC\tD\nE\nF", deck.full_text)
 
@@ -403,7 +409,9 @@ def test_keynote_missing_media() -> None:
         list(sp.read_bytes(data, filename="Missing.KEY"))
     tc.assertEqual("Failed to extract Keynote file", str(raised.exception))
 
-    (deck,) = sp.read_bytes(data, filename="Missing.KEY", ignore_images=True)
+    (deck,) = sp.read_bytes(
+        data, filename="Missing.KEY", options=sp.ExtractionOptions(ignore_images=True)
+    )
     tc.assertEqual("Visible\nABC\tD\nE\nF", deck.full_text)
     tc.assertEqual([], list(deck.iter_images()))
 
@@ -413,4 +421,10 @@ def test_keynote_zip_limits() -> None:
     data = _package(**{"index.apxl": _LEGACY})
     limits = sp.ZipBombLimits(max_single_uncompressed_bytes=len(_LEGACY) - 1)
     with tc.assertRaises(sp.ExtractionZipBombError):
-        list(sp.read_bytes(data, extension="key", zip_bomb_limits=limits))
+        list(
+            sp.read_bytes(
+                data,
+                extension="key",
+                options=sp.ExtractionOptions(zip_bomb_limits=limits),
+            )
+        )

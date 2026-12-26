@@ -68,8 +68,8 @@ from sharepoint2text.parsing.extractors.util.sevenzip import (
 from sharepoint2text.parsing.extractors.util.zip_bomb import open_zipfile
 from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.parsing.options import (
-    _ArchiveErrorPolicy,
-    _validate_archive_errors,
+    _DEFAULT_OPTIONS,
+    ExtractionOptions,
 )
 
 logger = logging.getLogger(__name__)
@@ -216,18 +216,11 @@ def _is_supported_file_cached(filename: str) -> bool:
 @lru_cache(maxsize=CACHE_SIZE)
 def _get_file_extractor_cached(
     filename: str,
-    ignore_images: bool,
-    include_attachments: bool,
-    extract_annotations: bool,
+    options: ExtractionOptions,
 ) -> Callable[..., Any]:
     """Cached version of extractor retrieval."""
     _, _get_extractor = _get_router_functions()
-    extractor: Callable[..., Any] = _get_extractor(
-        filename,
-        ignore_images=ignore_images,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-    )
+    extractor: Callable[..., Any] = _get_extractor(filename, options=options)
     return extractor
 
 
@@ -390,10 +383,7 @@ class _ArchiveMembers:
 
     path: str | None
     display_name: str
-    errors: _ArchiveErrorPolicy
-    ignore_images: bool
-    include_attachments: bool
-    extract_annotations: bool
+    options: ExtractionOptions
     failures: list[ArchiveMemberFailure] = field(default_factory=list)
 
     @contextmanager
@@ -419,9 +409,9 @@ class _ArchiveMembers:
         failure = ArchiveMemberFailure(
             filename, type(error).__name__, str(error) or type(error).__name__
         )
-        if self.errors == "raise":
+        if self.options.archive_errors == "raise":
             raise ArchiveExtractionError(self.display_name, (failure,)) from error
-        if self.errors == "warn":
+        if self.options.archive_errors == "warn":
             logger.warning(
                 "%s: %s",
                 self.display_name,
@@ -436,9 +426,7 @@ class _ArchiveMembers:
         full_path = f"{self.path}!/{filename}" if self.path else filename
         extractor = _get_file_extractor_cached(
             os.path.basename(filename),
-            self.ignore_images,
-            self.include_attachments,
-            self.extract_annotations,
+            self.options,
         )
         stream.seek(0)
         yield from extractor(cast(BinaryIO, stream), full_path)
@@ -500,7 +488,7 @@ def _extract_from_zip_optimized(
     """Read each selected ZIP entry with independent failure handling."""
     try:
         with open_zipfile(file_like, source=members.path or "<in-memory>") as archive:
-            for info in _zip_members(archive, members.ignore_images):
+            for info in _zip_members(archive, members.options.ignore_images):
                 with members._reading(info.filename):
                     try:
                         entry = archive.open(info, "r")
@@ -558,7 +546,7 @@ def _extract_from_tar_optimized(
     """Read supported members from compressed or uncompressed TAR files."""
     try:
         with tarfile.open(fileobj=file_like, mode="r:*") as archive:
-            for member in _tar_members(archive, members.ignore_images):
+            for member in _tar_members(archive, members.options.ignore_images):
                 with members._reading(member.name):
                     entry = archive.extractfile(member)
                     if entry is None:
@@ -623,7 +611,7 @@ def _extract_from_7z_optimized(
                 raise ExtractionFileEncryptedError(
                     "Encrypted/password-protected 7z archives are not supported"
                 )
-            names = list(_seven_zip_members(archive, members.ignore_images))
+            names = list(_seven_zip_members(archive, members.options.ignore_images))
             if not names:
                 return
             with tempfile.TemporaryDirectory() as temp_dir:
@@ -668,10 +656,7 @@ def read_archive(
     file_like: io.BytesIO,
     path: Optional[str] = None,
     *,
-    ignore_images: bool = False,
-    include_attachments: bool = True,
-    extract_annotations: bool = False,
-    archive_errors: _ArchiveErrorPolicy = "warn",
+    options: ExtractionOptions = _DEFAULT_OPTIONS,
     archive_name: str | None = None,
 ) -> Generator[ExtractedDocument, Any, None]:
     """Extract supported documents from ZIP, TAR and 7z archives.
@@ -679,11 +664,7 @@ def read_archive(
     Args:
         file_like: Seekable archive input.
         path: Source path used to build member paths.
-        ignore_images: Skip image extraction from archive members.
-        include_attachments: Retain attachments from archived emails.
-        extract_annotations: Include supported annotations in member text.
-        archive_errors: Warn and continue, raise immediately, or raise after
-            yielding all successes with "warn", "raise" or "raise_after".
+        options: Shared settings for extracting members and reporting errors.
         archive_name: Original source name for in-memory diagnostics.
 
     Yields:
@@ -692,23 +673,13 @@ def read_archive(
     Raises:
         ArchiveExtractionError: If the selected policy reports member failures.
         ExtractionError: If the container cannot be read safely.
-        InvalidConfigurationError: If the member error policy is unknown.
-        TypeError: If the member error policy is not a string.
 
     Example:
         >>> with open("archive.zip", "rb") as source:
         ...     for document in read_archive(io.BytesIO(source.read())):
         ...         print(document.source.filename)
     """
-    _validate_archive_errors(archive_errors)
-    members = _ArchiveMembers(
-        path,
-        archive_name or path or "<in-memory>",
-        archive_errors,
-        ignore_images,
-        include_attachments,
-        extract_annotations,
-    )
+    members = _ArchiveMembers(path, archive_name or path or "<in-memory>", options)
     yield from _read_container(file_like, members)
     if members.failures:
         raise ArchiveExtractionError(members.display_name, tuple(members.failures))

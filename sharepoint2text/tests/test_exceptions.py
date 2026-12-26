@@ -84,7 +84,9 @@ def test_missing_format_is_a_configuration_error() -> None:
 def test_oversized_input_reports_both_sizes() -> None:
     """Report the configured limit and actual byte count one byte over the limit."""
     with tc.assertRaises(sp.ExtractionFileTooLargeError) as raised:
-        sp.read_bytes(b"abc", extension="txt", max_file_size=2)
+        sp.read_bytes(
+            b"abc", extension="txt", options=sp.ExtractionOptions(max_file_size=2)
+        )
     tc.assertEqual(
         "File size 3 bytes exceeds maximum allowed size of 2 bytes",
         str(raised.exception),
@@ -178,7 +180,10 @@ def test_default_warns_without_logging_handlers(
     monkeypatch.setattr(logging.getLogger("sharepoint2text._api"), "propagate", False)
 
     documents = sp.read_many(
-        tmp_path, ["txt"], max_file_size=2, on_file_result=reports.append
+        tmp_path,
+        ["txt"],
+        options=sp.ExtractionOptions(max_file_size=2),
+        on_file_result=reports.append,
     )
     tc.assertEqual([], list(documents))
     tc.assertEqual(1, len(reports))
@@ -205,7 +210,11 @@ def test_batch_failure_logs_and_reports_before_policy_action(
         (tmp_path / name).write_bytes(b"123")
     reports: list[sp.BatchFileResult] = []
     documents = sp.read_many(
-        tmp_path, ["txt"], errors=errors, max_file_size=2, on_file_result=reports.append
+        tmp_path,
+        ["txt"],
+        errors=errors,
+        options=sp.ExtractionOptions(max_file_size=2),
+        on_file_result=reports.append,
     )
     tc.assertEqual([], reports)
     if errors == "raise":
@@ -529,7 +538,11 @@ def test_memory_archive_warns_with_real_name(caplog: pytest.LogCaptureFixture) -
 def test_memory_archive_deferred_error() -> None:
     """Raise after successful members without retaining failed parser tracebacks."""
     data = _archive("zip", _MIXED)
-    docs = sp.read_bytes(data, filename="Team/Bundle.zip", archive_errors="raise_after")
+    docs = sp.read_bytes(
+        data,
+        filename="Team/Bundle.zip",
+        options=sp.ExtractionOptions(archive_errors="raise_after"),
+    )
     tc.assertEqual("First", next(docs).full_text)
     tc.assertEqual("Second", next(docs).full_text)
     tc.assertEqual("Last", next(docs).full_text)
@@ -551,10 +564,15 @@ def test_invalid_archive_policy_is_rejected_immediately(tmp_path: Path) -> None:
             expected = TypeError if invalid is None else sp.InvalidConfigurationError
             with tc.assertRaises(expected):
                 sp.read_file(
-                    tmp_path / "missing.zip", archive_errors=cast(Any, invalid)
+                    tmp_path / "missing.zip",
+                    options=sp.ExtractionOptions(archive_errors=cast(Any, invalid)),
                 )
             with tc.assertRaises(expected):
-                sp.read_bytes(b"", extension="zip", archive_errors=cast(Any, invalid))
+                sp.read_bytes(
+                    b"",
+                    extension="zip",
+                    options=sp.ExtractionOptions(archive_errors=cast(Any, invalid)),
+                )
 
 
 def test_malformed_workbook_xml_keeps_cause() -> None:

@@ -8,7 +8,7 @@ from typing import Any, List
 from unittest import TestCase
 
 import sharepoint2text.parsing.extractors.archive_extractor as archive_module
-from sharepoint2text import read_bytes
+from sharepoint2text import ExtractionOptions, read_bytes
 from sharepoint2text.parsing.exceptions import (
     ExtractionFailedError,
     ExtractionFileTooLargeError,
@@ -229,7 +229,7 @@ def test_archived_email_honors_include_attachments_false() -> None:
         read_bytes(
             zip_buffer.getvalue(),
             extension=".zip",
-            include_attachments=False,
+            options=ExtractionOptions(include_attachments=False),
         )
     )
 
@@ -319,7 +319,9 @@ def test_archive_skips_images() -> None:
     path = "sharepoint2text/tests/resources/archives/with_images.zip"
     results = list(
         read_archive(
-            file_like=read_file_to_file_like(path=path), path=path, ignore_images=True
+            file_like=read_file_to_file_like(path=path),
+            path=path,
+            options=ExtractionOptions(ignore_images=True),
         )
     )
     tc.assertEqual(2, len(results))
@@ -331,7 +333,9 @@ def test_archive_skips_images() -> None:
     path = "sharepoint2text/tests/resources/archives/with_images.zip"
     results = list(
         read_archive(
-            file_like=read_file_to_file_like(path=path), path=path, ignore_images=False
+            file_like=read_file_to_file_like(path=path),
+            path=path,
+            options=ExtractionOptions(ignore_images=False),
         )
     )
     tc.assertEqual(2, len(results))

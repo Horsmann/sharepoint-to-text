@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import sys
+import zipfile
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from io import BytesIO
@@ -100,11 +101,23 @@ def _run_concurrent_extractions(probe: _ConcurrentLimitProbe) -> None:
     """Run a relaxed PDF call concurrently with a strict PDF call."""
     with ThreadPoolExecutor(max_workers=2) as executor:
         relaxed = executor.submit(
-            list, read_bytes(b"relaxed", extension="pdf", max_file_size=0)
+            list,
+            read_bytes(
+                b"relaxed",
+                extension="pdf",
+                options=sp.ExtractionOptions(
+                    max_file_size=0, pdf_decompression_limit=0
+                ),
+            ),
         )
         assert probe.relaxed_started.wait(timeout=1)
         strict = executor.submit(
-            list, read_bytes(b"strict", extension="pdf", max_file_size=10)
+            list,
+            read_bytes(
+                b"strict",
+                extension="pdf",
+                options=sp.ExtractionOptions(max_file_size=10),
+            ),
         )
         try:
             assert not probe.strict_started.wait(timeout=0.1)
@@ -114,23 +127,82 @@ def _run_concurrent_extractions(probe: _ConcurrentLimitProbe) -> None:
         strict.result(timeout=2)
 
 
+def test_input_size_never_changes_active_pdf_limits() -> None:
+    """Honor a caller's strict pypdf limit even with input size checks disabled."""
+    path = Path(__file__).parent / "resources" / "pdf" / "sample.pdf"
+    data = path.read_bytes()
+    with apply_configuration(zlib_maximum_output_length=1):
+        for limit in (0, 100 * 1024**2, 500 * 1024**2):
+            options = sp.ExtractionOptions(max_file_size=limit)
+            with tc.subTest(limit=limit):
+                with tc.assertRaises(sp.ExtractionFileTooLargeError):
+                    next(sp.read_file(path, options=options))
+                with tc.assertRaises(sp.ExtractionFileTooLargeError):
+                    next(sp.read_bytes(data, extension="pdf", options=options))
+                tc.assertEqual(1, get_configuration().zlib_maximum_output_length)
+
+
+def test_independent_pdf_limit_applies_to_archive_members() -> None:
+    """Reject an oversized PDF stream and restore limits before the next yield."""
+    path = Path(__file__).parent / "resources" / "pdf" / "sample.pdf"
+    data = BytesIO()
+    with zipfile.ZipFile(data, "w") as archive:
+        archive.write(path, "sample.pdf")
+        archive.writestr("last.txt", "Last")
+    options = sp.ExtractionOptions(
+        max_file_size=0, pdf_decompression_limit=1, archive_errors="raise_after"
+    )
+    original = _current_pypdf_limits()
+    documents = sp.read_bytes(data, filename="bundle.zip", options=options)
+    tc.assertEqual("Last", next(documents).full_text)
+    tc.assertEqual(original, _current_pypdf_limits())
+    with tc.assertRaises(sp.ArchiveExtractionError) as raised:
+        next(documents)
+    (failure,) = raised.exception.failures
+    tc.assertEqual("sample.pdf", failure.member)
+    tc.assertEqual("ExtractionFileTooLargeError", failure.error_type)
+    tc.assertEqual(original, _current_pypdf_limits())
+
+
+def test_pdf_limit_fits_platform_stream_size() -> None:
+    """Reject limits that would overflow the native decompressor."""
+    options = sp.ExtractionOptions(pdf_decompression_limit=sys.maxsize)
+    tc.assertEqual(sys.maxsize, options.pdf_decompression_limit)
+    with tc.assertRaises(sp.InvalidConfigurationError) as raised:
+        sp.ExtractionOptions(pdf_decompression_limit=sys.maxsize + 1)
+    tc.assertEqual(
+        f"pdf_decompression_limit must not exceed {sys.maxsize}", str(raised.exception)
+    )
+
+
 def test_non_pdf_extraction_does_not_modify_pypdf_limits() -> None:
     """Verify non-PDF calls cannot relax process-wide pypdf settings."""
     original_limits = _current_pypdf_limits()
 
-    assert list(read_bytes(b"plain text", extension="txt", max_file_size=0))
+    assert list(
+        read_bytes(
+            b"plain text",
+            extension="txt",
+            options=sp.ExtractionOptions(max_file_size=0, pdf_decompression_limit=0),
+        )
+    )
 
     assert _current_pypdf_limits() == original_limits
 
 
-@pytest.mark.parametrize("max_file_size", [0, 100 * 1024 * 1024, 10])
+@pytest.mark.parametrize(
+    ("max_file_size", "pdf_decompression_limit"),
+    [(0, 0), (100 * 1024 * 1024, 100 * 1024 * 1024), (10, None)],
+)
 def test_pdf_scope_uses_configuration_without_mutating_legacy_limits(
     max_file_size: int,
+    pdf_decompression_limit: int | None,
 ) -> None:
     """Verify overrides use pypdf's public configuration and restore it.
 
     Args:
-        max_file_size: Input size limit (int) selecting the override policy.
+        max_file_size: Input size limit in bytes.
+        pdf_decompression_limit: Independent PDF setting for each original scenario.
 
     Returns:
         None.
@@ -141,7 +213,10 @@ def test_pdf_scope_uses_configuration_without_mutating_legacy_limits(
         expected = sys.maxsize if max_file_size == 0 else max_file_size
         if max_file_size == 10:
             expected = original.zlib_maximum_output_length
-        with extraction_api._pypdf_limits_scope(max_file_size):
+        options = sp.ExtractionOptions(
+            max_file_size=max_file_size, pdf_decompression_limit=pdf_decompression_limit
+        )
+        with extraction_api._pypdf_limits_scope(options):
             assert get_configuration().zlib_maximum_output_length == expected
             assert pypdf.filters.ZLIB_MAX_OUTPUT_LENGTH == legacy_limit
             assert (
@@ -155,7 +230,10 @@ def test_pdf_limits_are_restored_before_a_result_is_yielded() -> None:
     """Verify a suspended public generator exposes no relaxed pypdf limits."""
     original_limits = _current_pypdf_limits()
     pdf_path = Path(__file__).parent / "resources" / "pdf" / "sample.pdf"
-    documents = read_file(pdf_path, max_file_size=0)
+    documents = read_file(
+        pdf_path,
+        options=sp.ExtractionOptions(max_file_size=0, pdf_decompression_limit=0),
+    )
 
     try:
         assert next(documents).format == "pdf"
@@ -177,7 +255,15 @@ def test_pdf_limits_are_restored_after_extraction_failure(
     )
 
     with pytest.raises(ExtractionFailedError, match="Failed to extract"):
-        list(read_bytes(b"%PDF", extension="pdf", max_file_size=0))
+        list(
+            read_bytes(
+                b"%PDF",
+                extension="pdf",
+                options=sp.ExtractionOptions(
+                    max_file_size=0, pdf_decompression_limit=0
+                ),
+            )
+        )
 
     assert _current_pypdf_limits() == original_limits
 

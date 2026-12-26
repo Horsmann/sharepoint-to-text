@@ -517,7 +517,11 @@ def test_speaker_notes(name: str, target: str) -> None:
     for enabled in (False, True):
         with tc.subTest(enabled=enabled):
             (document,) = sp.read_bytes(
-                data, filename=name, ignore_images=True, extract_annotations=enabled
+                data,
+                filename=name,
+                options=sp.ExtractionOptions(
+                    ignore_images=True, extract_annotations=enabled
+                ),
             )
             tc.assertEqual(notes, list(document.iter_annotations()))
             suffix = "\n[Note: Explain sales\nThen pause.]" if enabled else ""

@@ -17,9 +17,11 @@ def test_extract_annotations__api_integration() -> None:
         "sharepoint2text/tests/resources/modern_ms/powerpoint/pptx_formula_image.pptx"
     )
 
+    options = sharepoint2text.ExtractionOptions(extract_annotations=True)
+
     # DOCX via read_file API
     docx: ExtractedDocument = next(
-        sharepoint2text.read_file(docx_path, extract_annotations=True)
+        sharepoint2text.read_file(docx_path, options=options)
     )
     tc.assertIn("[Comment:", docx.full_text)
     tc.assertIn("Nice!", docx.full_text)
@@ -29,7 +31,7 @@ def test_extract_annotations__api_integration() -> None:
 
     # PPTX via read_file API
     pptx: ExtractedDocument = next(
-        sharepoint2text.read_file(pptx_path, extract_annotations=True)
+        sharepoint2text.read_file(pptx_path, options=options)
     )
     tc.assertIn("[Comment:", pptx.full_text)
     tc.assertIn("Not second?", pptx.full_text)

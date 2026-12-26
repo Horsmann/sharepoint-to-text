@@ -7,10 +7,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Breaking changes
+- Input size limits no longer change PDF decompression limits. Use
+  `ExtractionOptions(pdf_decompression_limit=...)` to set a per-stream byte
+  limit. The default preserves the active pypdf settings.
+- Extraction flags require booleans, and file and PDF limits require integer
+  byte counts. ZIP thresholds must be positive and finite.
+- Move extraction settings into `ExtractionOptions` and pass them through
+  `options=`. Individual reader keywords and the positional file-size limit
+  now raise `TypeError`. See the [3.0.0 to 3.1.0 migration guide](MIGRATION__3.0.0_to_3.1.0.md)
+  for Python examples and changes to `--json-unit` output.
+
 ### Added
 - Extract modern Apple Numbers (`.numbers`) workbooks with named tables,
   cached chart data and embedded images.
-- Set `archive_errors` on `read_file()` and `read_bytes()` for ZIP, TAR and 7z
+- Set `archive_errors` on `ExtractionOptions` for ZIP, TAR and 7z
   members. `"warn"` (default) logs and continues, `"raise"` stops at the first
   failure and `"raise_after"` raises after yielding all successful documents.
   All three modes raise if the archive itself is unreadable.
@@ -102,8 +113,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Catch [`InvalidConfigurationError`](README.md#handling-configuration-errors)
   for invalid reader, attachment traversal and serialization settings. It
   remains a `ValueError` subclass. Non-string `binary` modes now raise `TypeError`.
-- `read_file()`, `read_bytes()` and `read_many()` reject negative
-  [`max_file_size` values](README.md#file-size-limits) at call time with
+- `ExtractionOptions` rejects negative
+  [`max_file_size` values](README.md#file-size-limits) at construction with
   `InvalidConfigurationError`. Use `0` to disable the input-size check.
 - Callers using the unreleased `slide.speaker_notes` property or
   `sharepoint2text.speaker_notes(unit)` helper should switch to
@@ -180,6 +191,8 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
   pipes so repeated letters and spaces no longer split single-column values.
 
 ### Security
+- Recheck file and mutable buffer sizes when lazy extraction starts to catch
+  inputs that grew beyond the configured size limit.
 - `read_file()`, `read_many()` and the CLI now skip symbolic links to files
   and directories, including broken links. Each skip logs the link path at
   `WARNING` level. Folder extraction continues with the remaining files.

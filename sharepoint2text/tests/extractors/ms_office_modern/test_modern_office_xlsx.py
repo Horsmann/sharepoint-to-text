@@ -223,8 +223,9 @@ def test_excel_sheet_comments(extension: str) -> None:
             (doc,) = sp.read_bytes(
                 data,
                 extension=extension,
-                extract_annotations=enabled,
-                ignore_images=True,
+                options=sp.ExtractionOptions(
+                    extract_annotations=enabled, ignore_images=True
+                ),
             )
             tc.assertEqual([], doc.units[0].annotations)
             tc.assertEqual(

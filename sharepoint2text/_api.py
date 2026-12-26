@@ -14,7 +14,7 @@ import os
 import sys
 import threading
 from contextlib import contextmanager
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 from importlib.metadata import PackageNotFoundError, version
 from pathlib import Path, PurePosixPath
 from typing import BinaryIO, Callable, Generator, Iterator, Literal, TypeVar
@@ -27,19 +27,12 @@ from sharepoint2text.parsing.exceptions import (
     ExtractionFileTooLargeError,
     InvalidConfigurationError,
 )
-from sharepoint2text.parsing.extractors.util.zip_bomb import (
-    ZipBombLimits,
-    _zip_bomb_limits_scope,
-)
+from sharepoint2text.parsing.extractors.util.zip_bomb import _zip_bomb_limits_scope
 from sharepoint2text.parsing.mime_types import _file_type_from_mime
 from sharepoint2text.parsing.models import ExtractedDocument
 from sharepoint2text.parsing.options import (
-    _UNSET,
     ExtractionOptions,
-    _ArchiveErrorPolicy,
     _resolve_options,
-    _Unset,
-    _validate_archive_errors,
 )
 from sharepoint2text.parsing.router import (
     _COMPOUND_EXTENSIONS,
@@ -57,15 +50,6 @@ _BatchErrorPolicy = Literal["continue", "raise"]
 
 # Fall back to a second path check at lazy open on platforms without O_NOFOLLOW.
 _NO_FOLLOW = getattr(os, "O_NOFOLLOW", 0)
-
-# Default pypdf decompression limit (bytes). pypdf uses 75 MB internally.
-_PYPDF_DEFAULT_DECOMPRESSION_LIMIT = 75_000_000
-
-# Sentinel value to effectively disable pypdf limits.  pypdf checks
-# lengths against configured limits, so any stream smaller than this passes. We cannot
-# use ``0`` because that would make *every* stream exceed the limit.
-# ``sys.maxsize`` is the platform's ``ssize_t`` max, accepted by zlib.
-_PYPDF_NO_LIMIT = sys.maxsize
 
 _PYPDF_LIMIT_ATTRIBUTES = (
     "zlib_maximum_output_length",
@@ -99,45 +83,21 @@ class _InMemoryExtractionPlan:
     virtual_path: str
 
 
-def _pypdf_limit_target(max_file_size: int) -> int | None:
-    """Return the pypdf override required for one extraction call.
-
-    Args:
-        max_file_size: User-supplied input size limit in bytes. Zero disables
-            the limit.
-
-    Returns:
-        The context-local pypdf limit to apply, or ``None`` to retain pypdf's
-        existing defaults.
-    """
-    if max_file_size == 0:
-        return _PYPDF_NO_LIMIT
-    if max_file_size > _PYPDF_DEFAULT_DECOMPRESSION_LIMIT:
-        return max_file_size
-    return None
-
-
 @contextmanager
-def _pypdf_limits_scope(max_file_size: int) -> Iterator[None]:
-    """Temporarily adjust and then restore pypdf decompression limits.
+def _pypdf_limits_scope(options: ExtractionOptions) -> Iterator[None]:
+    """Apply only explicit PDF stream limits and restore the caller's settings."""
+    from pypdf import apply_configuration
 
-    Args:
-        max_file_size: User-supplied input size limit in bytes. Zero disables
-            pypdf's decompression limits for the duration of this scope.
-
-    Yields:
-        Control while the per-call pypdf limits are active.
-    """
-    from pypdf import apply_configuration  # noqa: PLC0415
-
-    target = _pypdf_limit_target(max_file_size)
-    overrides = (
-        {attribute: target for attribute in _PYPDF_LIMIT_ATTRIBUTES}
-        if target is not None
-        else {}
-    )
-    with _PYPDF_LIMIT_LOCK, apply_configuration(None, **overrides):
-        yield
+    limit = options.pdf_decompression_limit
+    with _PYPDF_LIMIT_LOCK:
+        if limit is None:
+            yield
+            return
+        # pypdf treats zero as a zero-byte ceiling. Use the platform maximum.
+        target = sys.maxsize if limit == 0 else limit
+        overrides = {name: target for name in _PYPDF_LIMIT_ATTRIBUTES}
+        with apply_configuration(None, **overrides):
+            yield
 
 
 try:
@@ -188,29 +148,29 @@ class BatchFileResult:
         return self.error is None
 
 
-def _iterate_with_zip_bomb_limits(
-    iterator: Iterator[_T],
-    limits: ZipBombLimits | None,
+@contextmanager
+def _extraction_limits(
+    file_type: str | None, options: ExtractionOptions
+) -> Iterator[None]:
+    """Scope ZIP checks and PDF stream limits to one iterator step."""
+    with _zip_bomb_limits_scope(options.zip_bomb_limits):
+        if file_type == "pdf" or (
+            options.pdf_decompression_limit is not None
+            and _is_archive_file_type(file_type)
+        ):
+            with _pypdf_limits_scope(options):
+                yield
+        else:
+            yield
+
+
+def _iterate_with_limits(
+    iterator: Iterator[_T], file_type: str | None, options: ExtractionOptions
 ) -> Generator[_T, None, None]:
-    """Advance an iterator under isolated ZIP-bomb limits.
-
-    Each iterator step leaves the scope before yielding control to the caller.
-    This ensures a suspended generator cannot expose its relaxed limits to
-    another extraction running in the same thread or task.
-
-    Args:
-        iterator: Underlying extractor iterator to advance.
-        limits: Per-call ZIP-bomb limits, or ``None`` for library defaults.
-
-    Yields:
-        Values produced by the underlying iterator.
-
-    Raises:
-        TypeError: If ``limits`` is neither ``None`` nor ``ZipBombLimits``.
-    """
+    """Restore the caller's limits before yielding and on generator closure."""
     try:
         while True:
-            with _zip_bomb_limits_scope(limits):
+            with _extraction_limits(file_type, options):
                 try:
                     value = next(iterator)
                 except StopIteration:
@@ -219,34 +179,7 @@ def _iterate_with_zip_bomb_limits(
     finally:
         close = getattr(iterator, "close", None)
         if callable(close):
-            with _zip_bomb_limits_scope(limits):
-                close()
-
-
-def _iterate_with_pypdf_limits(
-    iterator: Iterator[_T], max_file_size: int
-) -> Generator[_T, None, None]:
-    """Advance a PDF iterator under isolated pypdf limits.
-
-    Args:
-        iterator: Underlying PDF extractor iterator to advance.
-        max_file_size: Per-call limit used to configure pypdf.
-
-    Yields:
-        Values produced by the PDF extractor after restoring configured limits.
-    """
-    try:
-        while True:
-            with _pypdf_limits_scope(max_file_size):
-                try:
-                    value = next(iterator)
-                except StopIteration:
-                    return
-            yield value
-    finally:
-        close = getattr(iterator, "close", None)
-        if callable(close):
-            with _pypdf_limits_scope(max_file_size):
+            with _extraction_limits(file_type, options):
                 close()
 
 
@@ -255,15 +188,9 @@ def read_many(
     suffixes: list[str] | None = None,
     *,
     extract_all_supported: bool = False,
-    max_file_size: int | _Unset = _UNSET,
-    ignore_images: bool | _Unset = _UNSET,
-    force_plain_text: bool | _Unset = _UNSET,
-    include_attachments: bool | _Unset = _UNSET,
-    extract_annotations: bool | _Unset = _UNSET,
     recursive: bool = True,
     errors: _BatchErrorPolicy = "continue",
     on_file_result: Callable[[BatchFileResult], None] | None = None,
-    zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     options: ExtractionOptions | None = None,
 ) -> Iterator[ExtractedDocument]:
     """
@@ -280,45 +207,33 @@ def read_many(
                  Required if extract_all_supported is False.
         extract_all_supported: If True, extract all files with supported formats,
             without a suffix filter. When combined with
-            ``force_plain_text=True``, extract every regular file. Default is False.
-        max_file_size: Maximum file size in bytes (default: 100MB).
-                      Set to 0 to disable size checking.
-        ignore_images: If True, skip image extraction. Image records and
-            image-derived metadata are unavailable. Default is False.
-        force_plain_text: If True, treat selected files as plain text, including
-            files with unknown extensions in ``extract_all_supported`` mode.
-        include_attachments: If False, skip email attachment extraction.
-        extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. DOCX
-            comments follow the complete document text, including headings.
+            ``options.force_plain_text=True``, extract every regular file. Default is False.
         recursive: If True, traverse subdirectories recursively. Default is True.
         errors: On a selected file's extraction or I/O failure, log its path
             and reason. The default ``"continue"`` logs a warning and moves on.
             ``"raise"`` logs an error and re-raises the original exception after
             reporting the failure to the callback. Earlier results remain valid.
-            For archives, "continue" processes all supported members and reports
-            failures together. "raise" stops at the first failed member.
+            With "continue", collect member failures unless archive_errors is
+            "raise", which stops only that archive. With "raise", the first
+            member failure always stops the batch.
         on_file_result: Optional callback invoked once after each selected file
             completes or encounters a recoverable extraction/I/O error. The
             callback receives its path, document count, and error. Callback
             exceptions stop iteration.
-        zip_bomb_limits: ZIP-bomb limits for each selected file. When ``None``,
-            enforce the library defaults independently for every file.
-        options: Shared extraction settings. Explicit arguments override individual
-            settings. Omit both to use the library defaults.
+        options: Shared extraction settings. Omit for library defaults.
 
     Returns:
         A lazy iterator of normalized documents from successfully extracted files.
 
     Raises:
-        InvalidConfigurationError: If ``errors`` is unsupported, the file size
-            limit is negative, or both or neither selection modes are supplied.
+        InvalidConfigurationError: If the error policy is unsupported or the
+            caller supplies both selection modes or neither.
         ExtractionError: If extraction fails with ``errors="raise"``.
         OSError: If reading a selected file fails with ``errors="raise"``.
         NotADirectoryError: If folder_path is not a directory.
         FileNotFoundError: If folder_path does not exist.
-        TypeError: If a supplied callback is not callable or ``errors``,
-            ``options`` or ``zip_bomb_limits`` has an invalid type.
+        TypeError: If the callback is not callable or errors or options
+            has an invalid type.
 
     Example:
         >>> import sharepoint2text
@@ -329,15 +244,7 @@ def read_many(
         >>> for result in sharepoint2text.read_many("/path/to/folder", extract_all_supported=True):
         ...     print(result.full_text)
     """
-    options = _resolve_options(
-        options,
-        max_file_size=max_file_size,
-        ignore_images=ignore_images,
-        force_plain_text=force_plain_text,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-        zip_bomb_limits=zip_bomb_limits,
-    )
+    options = _resolve_options(options)
     if not isinstance(errors, str):
         raise TypeError("errors must be a string")
     if errors not in ("continue", "raise"):
@@ -352,7 +259,28 @@ def read_many(
     if not folder.is_dir():
         raise NotADirectoryError(f"Path is not a directory: {folder_path}")
 
-    has_suffixes = suffixes is not None and len(suffixes) > 0
+    normalized_suffixes = _normalize_suffixes(suffixes, extract_all_supported)
+    # Report every partial archive to the batch callback, even in warning mode.
+    if errors == "raise":
+        options = replace(options, archive_errors="raise")
+    elif options.archive_errors == "warn":
+        options = replace(options, archive_errors="raise_after")
+    return _iter_many(
+        folder,
+        normalized_suffixes,
+        extract_all_supported=extract_all_supported,
+        options=options,
+        recursive=recursive,
+        errors=errors,
+        on_file_result=on_file_result,
+    )
+
+
+def _normalize_suffixes(
+    suffixes: list[str] | None, extract_all_supported: bool
+) -> set[str]:
+    """Require one folder selection mode and normalize explicit suffixes."""
+    has_suffixes = bool(suffixes)
     if has_suffixes and extract_all_supported:
         raise InvalidConfigurationError(
             "Cannot specify both 'suffixes' and 'extract_all_supported=True'. "
@@ -366,27 +294,6 @@ def read_many(
             "or 'extract_all_supported=True' to extract all supported formats."
         )
 
-    normalized_suffixes = _normalize_suffixes(suffixes if has_suffixes else None)
-    return _iter_many(
-        folder,
-        normalized_suffixes,
-        extract_all_supported=extract_all_supported,
-        options=options,
-        recursive=recursive,
-        errors=errors,
-        on_file_result=on_file_result,
-    )
-
-
-def _normalize_suffixes(suffixes: list[str] | None) -> set[str]:
-    """Return lower-case suffixes with a leading dot.
-
-    Args:
-        suffixes: User-provided suffix filters, or ``None``.
-
-    Returns:
-        Normalized suffix filters.
-    """
     normalized_suffixes: set[str] = set()
     for suffix in suffixes or []:
         normalized = suffix.strip().lower()
@@ -502,16 +409,7 @@ def _iter_batch_file(
     logger.debug("Selected batch file", extra={"file_index": statistics.files_found})
     documents_extracted = 0
     try:
-        for result in read_file(
-            file_path,
-            max_file_size=options.max_file_size,
-            ignore_images=options.ignore_images,
-            force_plain_text=options.force_plain_text,
-            include_attachments=options.include_attachments,
-            extract_annotations=options.extract_annotations,
-            zip_bomb_limits=options.zip_bomb_limits,
-            archive_errors="raise" if errors == "raise" else "raise_after",
-        ):
+        for result in read_file(file_path, options=options):
             documents_extracted += 1
             statistics.documents_extracted += 1
             yield result
@@ -582,15 +480,8 @@ def _notify_file_result(
 
 def read_file(
     path: str | Path,
-    max_file_size: int | _Unset = _UNSET,
     *,
-    ignore_images: bool | _Unset = _UNSET,
-    force_plain_text: bool | _Unset = _UNSET,
-    include_attachments: bool | _Unset = _UNSET,
-    extract_annotations: bool | _Unset = _UNSET,
-    zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     options: ExtractionOptions | None = None,
-    archive_errors: _ArchiveErrorPolicy = "warn",
 ) -> Iterator[ExtractedDocument]:
     """
     Read and extract content from a file.
@@ -601,25 +492,9 @@ def read_file(
 
     Args:
         path: Path to the file to read.
-        max_file_size: Maximum file size in bytes (default: 100MB).
-                      Set to 0 to disable size checking.
-        ignore_images: If True, skip image extraction. Image records and
-            image-derived metadata are unavailable. Default is False.
-        force_plain_text: If True, route extraction to plain text handling
-                      regardless of extension/MIME detection.
-                      Useful for unknown or custom plain-text file formats.
-        include_attachments: If False, skip extracting/storing email attachment
-                      payloads for email file formats.
-        extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. DOCX
-            comments follow the complete document text, including headings.
-        zip_bomb_limits: ZIP-bomb limits for this extraction call. When
-            ``None``, enforce the library defaults.
-        archive_errors: On a failed member, "warn" logs and continues, "raise"
-            stops immediately, and "raise_after" reports all failures after
-            yielding the remaining documents. Container failures always raise.
-        options: Shared extraction settings. Explicit arguments override individual
-            settings. Omit both to use the library defaults.
+        options: Shared extraction settings. Omit for library defaults.
+            Set options.archive_errors to "raise" or "raise_after" to report
+            archive member failures as exceptions. Container failures always raise.
 
     Returns:
         A lazy iterator of normalized documents from the source file.
@@ -637,40 +512,22 @@ def read_file(
         sharepoint2text.parsing.exceptions.ExtractionFileTooLargeError:
             If the file exceeds the maximum allowed size.
         FileNotFoundError: If the file does not exist.
-        InvalidConfigurationError: If the file size limit is negative or the
-            archive error policy is invalid.
-        TypeError: If ``options``, ``archive_errors`` or ``zip_bomb_limits`` has an invalid type.
+        TypeError: If options is neither ExtractionOptions nor None.
 
     Example:
         >>> import sharepoint2text
         >>> for result in sharepoint2text.read_file("document.docx"):
         ...     print(result.full_text)
-        >>> # Skip image extraction entirely
-        >>> for result in sharepoint2text.read_file("document.docx", ignore_images=True):
+        >>> options = sharepoint2text.ExtractionOptions(ignore_images=True)
+        >>> for result in sharepoint2text.read_file("document.docx", options=options):
         ...     print(result.full_text)
     """
-    _validate_archive_errors(archive_errors)
-    options = _resolve_options(
-        options,
-        max_file_size=max_file_size,
-        ignore_images=ignore_images,
-        force_plain_text=force_plain_text,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-        zip_bomb_limits=zip_bomb_limits,
-    )
+    options = _resolve_options(options)
     source_path = Path(path)
     if _skip_symbolic_link(source_path):
         return iter(())
     _validate_file_size(source_path.stat().st_size, options.max_file_size)
-    extractor = _get_extractor(
-        str(source_path),
-        ignore_images=options.ignore_images,
-        force_plain_text=options.force_plain_text,
-        include_attachments=options.include_attachments,
-        extract_annotations=options.extract_annotations,
-        archive_errors=archive_errors,
-    )
+    extractor = _get_extractor(source_path, options=options)
     resolved_file_type = _resolve_file_type(
         source_path,
         force_plain_text=options.force_plain_text,
@@ -679,8 +536,7 @@ def read_file(
         source_path,
         extractor,
         resolved_file_type=resolved_file_type,
-        max_file_size=options.max_file_size,
-        zip_bomb_limits=options.zip_bomb_limits,
+        options=options,
     )
 
 
@@ -717,15 +573,14 @@ def _iter_file(
     extractor: ExtractorFunction,
     *,
     resolved_file_type: str | None,
-    max_file_size: int,
-    zip_bomb_limits: ZipBombLimits | None,
+    options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
     """Open and lazily extract a validated filesystem source."""
     logger.debug(
         "Starting file extraction",
         extra={
             "file_type": resolved_file_type,
-            "custom_zip_limits": zip_bomb_limits is not None,
+            "custom_zip_limits": options.zip_bomb_limits is not None,
         },
     )
     file_like = _open_input(path)
@@ -733,11 +588,12 @@ def _iter_file(
         return
     with file_like:
         try:
+            if options.max_file_size:
+                size = os.fstat(file_like.fileno()).st_size
+                _validate_file_size(size, options.max_file_size)
             records = extractor(file_like, str(path))
-            if resolved_file_type == "pdf":
-                records = _iterate_with_pypdf_limits(records, max_file_size)
             documents_extracted = 0
-            for result in _iterate_with_zip_bomb_limits(records, zip_bomb_limits):
+            for result in _iterate_with_limits(records, resolved_file_type, options):
                 documents_extracted += 1
                 yield result
             logger.debug(
@@ -794,14 +650,7 @@ def read_bytes(
     mime_type: str | None = None,
     extension: str | None = None,
     filename: str | os.PathLike[str] | None = None,
-    max_file_size: int | _Unset = _UNSET,
-    ignore_images: bool | _Unset = _UNSET,
-    force_plain_text: bool | _Unset = _UNSET,
-    include_attachments: bool | _Unset = _UNSET,
-    extract_annotations: bool | _Unset = _UNSET,
-    zip_bomb_limits: ZipBombLimits | None | _Unset = _UNSET,
     options: ExtractionOptions | None = None,
-    archive_errors: _ArchiveErrorPolicy = "warn",
 ) -> Iterator[ExtractedDocument]:
     """
     Read and extract content from in-memory bytes.
@@ -815,35 +664,17 @@ def read_bytes(
         mime_type: MIME type hint (for example ``"application/pdf"``).
         filename: Optional original name or path, preserved as source metadata.
         extension: File extension hint (for example ``"pdf"`` or ``".pdf"``).
-        max_file_size: Maximum file size in bytes (default: 100MB).
-                      Set to 0 to disable size checking.
-        ignore_images: If True, skip image extraction. Image records and
-            image-derived metadata are unavailable. Default is False.
-        force_plain_text: If True, route extraction to plain text handling
-                      regardless of extension/MIME detection.
-                      Useful for unknown or custom plain-text file formats.
-        include_attachments: If False, skip extracting/storing email attachment
-            payloads for email file formats.
-        extract_annotations: If True, include supported document comments,
-            speaker notes and cell comments in text, including in archives. DOCX
-            comments follow the complete document text, including headings.
-        zip_bomb_limits: ZIP-bomb limits for this extraction call. When
-            ``None``, enforce the library defaults.
-        archive_errors: On a failed member, "warn" logs and continues, "raise"
-            stops immediately, and "raise_after" reports all failures after
-            yielding the remaining documents. Container failures always raise.
-        options: Shared extraction settings. Explicit arguments override individual
-            settings. Omit both to use the library defaults.
+        options: Shared extraction settings. Omit for library defaults.
+            Set options.archive_errors to "raise" or "raise_after" to report
+            archive member failures as exceptions. Container failures always raise.
 
     Returns:
         A lazy iterator of normalized documents from the in-memory source.
 
     Raises:
-        InvalidConfigurationError: If ``max_file_size`` is negative, the filename
-            or archive policy is invalid, or routing hints are missing without
-            ``force_plain_text=True``.
-        TypeError: If ``data``, ``options``, ``archive_errors`` or ``zip_bomb_limits``
-            has an invalid type.
+        InvalidConfigurationError: If the filename is invalid or routing hints
+            are missing without options.force_plain_text enabled.
+        TypeError: If data or options has an invalid type.
         sharepoint2text.parsing.exceptions.ExtractionFileFormatNotSupportedError:
             If the provided extension/MIME type is unsupported.
         sharepoint2text.parsing.exceptions.ExtractionFileEncryptedError:
@@ -862,16 +693,7 @@ def read_bytes(
         >>> document.full_text
         'hello'
     """
-    _validate_archive_errors(archive_errors)
-    options = _resolve_options(
-        options,
-        max_file_size=max_file_size,
-        ignore_images=ignore_images,
-        force_plain_text=force_plain_text,
-        include_attachments=include_attachments,
-        extract_annotations=extract_annotations,
-        zip_bomb_limits=zip_bomb_limits,
-    )
+    options = _resolve_options(options)
     if not isinstance(data, (bytes, io.BytesIO)):
         raise TypeError("data must be bytes or io.BytesIO")
 
@@ -886,14 +708,13 @@ def read_bytes(
     file_size = len(data) if isinstance(data, bytes) else data.getbuffer().nbytes
     _validate_file_size(file_size, options.max_file_size)
     plan = _build_in_memory_plan(
-        normalized_extension, normalized_mime_type, options, archive_errors, name
+        normalized_extension, normalized_mime_type, options, name
     )
     return _iter_bytes(
         data,
         plan,
         filename=name,
-        max_file_size=options.max_file_size,
-        zip_bomb_limits=options.zip_bomb_limits,
+        options=options,
     )
 
 
@@ -901,12 +722,11 @@ def _build_in_memory_plan(
     extension: str,
     mime_type: str,
     options: ExtractionOptions,
-    archive_errors: _ArchiveErrorPolicy,
     name: str | None,
 ) -> _InMemoryExtractionPlan:
     """Prefer a supported suffix and fall back to the MIME hint."""
     if options.force_plain_text:
-        return _plan_for_extension("txt", options, archive_errors, name)
+        return _plan_for_extension("txt", options, name)
     if not extension and not mime_type:
         raise InvalidConfigurationError(
             "Either mime_type or extension must be provided"
@@ -914,7 +734,7 @@ def _build_in_memory_plan(
     extension_error: ExtractionFileFormatNotSupportedError | None = None
     if extension:
         try:
-            return _plan_for_extension(extension, options, archive_errors, name)
+            return _plan_for_extension(extension, options, name)
         except ExtractionFileFormatNotSupportedError as error:
             extension_error = error
             if not mime_type:
@@ -924,7 +744,7 @@ def _build_in_memory_plan(
                 extra={"error_type": type(error).__name__, "fallback_strategy": "mime"},
             )
     mime_extension = _mime_extension(mime_type, extension_error)
-    return _plan_for_extension(mime_extension, options, archive_errors, name)
+    return _plan_for_extension(mime_extension, options, name)
 
 
 def _mime_extension(
@@ -951,21 +771,12 @@ def _mime_extension(
 def _plan_for_extension(
     extension: str,
     options: ExtractionOptions,
-    archive_errors: _ArchiveErrorPolicy,
     name: str | None,
 ) -> _InMemoryExtractionPlan:
     """Bind the same per-call settings for named, extension and MIME sources."""
     virtual_path = f"in_memory.{extension}"
     resolved_file_type = _resolve_file_type(virtual_path)
-    extractor = _get_extractor(
-        virtual_path,
-        ignore_images=options.ignore_images,
-        force_plain_text=options.force_plain_text,
-        include_attachments=options.include_attachments,
-        extract_annotations=options.extract_annotations,
-        archive_errors=archive_errors,
-        archive_name=name,
-    )
+    extractor = _get_extractor(virtual_path, options=options, archive_name=name)
     if resolved_file_type is None:  # pragma: no cover - guarded by the router
         raise ExtractionFileFormatNotSupportedError(
             f"File type not supported for extension '{extension}'"
@@ -978,18 +789,17 @@ def _iter_bytes(
     plan: _InMemoryExtractionPlan,
     *,
     filename: str | None,
-    max_file_size: int,
-    zip_bomb_limits: ZipBombLimits | None,
+    options: ExtractionOptions,
 ) -> Iterator[ExtractedDocument]:
     """Lazily extract validated in-memory content."""
+    if isinstance(data, io.BytesIO) and options.max_file_size:
+        _validate_file_size(data.getbuffer().nbytes, options.max_file_size)
     file_like = io.BytesIO(data) if isinstance(data, bytes) else data
     file_like.seek(0)
     try:
         records = plan.extractor(file_like, plan.virtual_path)
-        if plan.resolved_file_type == "pdf":
-            records = _iterate_with_pypdf_limits(records, max_file_size)
         documents_extracted = 0
-        for result in _iterate_with_zip_bomb_limits(records, zip_bomb_limits):
+        for result in _iterate_with_limits(records, plan.resolved_file_type, options):
             documents_extracted += 1
             if filename is not None:
                 _set_source_name(result, plan, filename)

@@ -8,6 +8,9 @@ Every supported format returns the same `ExtractedDocument` model. The public
 API does not expose format-specific result classes or direct extractor
 functions.
 
+**Upgrading from 3.0.0?** The [3.1.0 migration guide](MIGRATION__3.0.0_to_3.1.0.md)
+covers the required move to `options=` and changes to CLI unit output.
+
 ## Installation
 
 Supports Python 3.11–3.15.
@@ -267,14 +270,15 @@ document = next(sharepoint2text.read_file("illustrated.docx"))
 for image in document.iter_images():
     print(image.filename, image.media_type, len(image.data or b""))
 
+options = sharepoint2text.ExtractionOptions(ignore_images=True)
 document_without_images = next(
-    sharepoint2text.read_file("illustrated.docx", ignore_images=True)
+    sharepoint2text.read_file("illustrated.docx", options=options)
 )
 assert list(document_without_images.iter_images()) == []
 ```
 
 `ignore_images=True` skips image extraction, so image records, dimensions, and
-binary data are unavailable. It is also available on `read_bytes` and `read_many`.
+binary data are unavailable. Pass the same options to `read_bytes` or `read_many`.
 
 ## Public Data Model
 
@@ -465,53 +469,23 @@ and pipes and converts cell line breaks to `<br>` without changing `table.rows`.
 
 ## API Reference
 
-The signatures below show the effective defaults when you omit `options`.
-Explicit arguments override the corresponding fields in
-[`ExtractionOptions`](#sharing-extraction-options).
+Configure extraction through [`ExtractionOptions`](#sharing-extraction-options).
+The readers take source, selection, and traversal arguments directly.
+Pass `options` by keyword or omit it for the defaults.
 
 ```python
-sharepoint2text.read_file(
-    path,
-    max_file_size=100 * 1024 * 1024,
-    *,
-    ignore_images=False,
-    force_plain_text=False,
-    include_attachments=True,
-    extract_annotations=False,
-    zip_bomb_limits=None,
-    options=None,
-)
+import sharepoint2text
 
-sharepoint2text.read_bytes(
-    data,
-    *,
-    filename=None,
-    extension=None,
-    mime_type=None,
-    max_file_size=100 * 1024 * 1024,
-    ignore_images=False,
-    force_plain_text=False,
-    include_attachments=True,
-    extract_annotations=False,
-    zip_bomb_limits=None,
-    options=None,
-)
-
+options = sharepoint2text.ExtractionOptions(ignore_images=True)
+sharepoint2text.read_file(path, options=options)
+sharepoint2text.read_bytes(data, filename="report.pdf", options=options)
 sharepoint2text.read_many(
     folder_path,
-    suffixes=None,
-    *,
-    extract_all_supported=False,
-    max_file_size=100 * 1024 * 1024,
-    ignore_images=False,
-    force_plain_text=False,
-    include_attachments=True,
-    extract_annotations=False,
+    extract_all_supported=True,
     recursive=True,
     errors="continue",
     on_file_result=None,
-    zip_bomb_limits=None,
-    options=None,
+    options=options,
 )
 
 sharepoint2text.is_supported_file(path)
@@ -540,19 +514,28 @@ for child in message.iter_attachment_documents(recursive=True, options=options):
     print(child.source.path, child.full_text)
 ```
 
-For a single call, pass individual settings directly. For example,
-`message.iter_attachment_documents(ignore_images=True)` skips image extraction.
-When combined with `options`, explicit arguments take precedence, even
-`False`, `0`, or `zip_bomb_limits=None`. The shared object stays unchanged.
+Individual extraction keywords and the positional size limit raise `TypeError`.
+Use `dataclasses.replace` to change settings for one call while keeping the
+original object intact.
+
+```python
+from dataclasses import replace
+
+with_images = replace(options, ignore_images=False)
+for child in message.iter_attachment_documents(options=with_images):
+    print(child.source.path, child.has_images)
+```
 
 | Setting | Default | Effect |
 |---|---|---|
 | `max_file_size` | 100 MiB | Limit each input in bytes. Zero disables the limit. |
+| `pdf_decompression_limit` | `None` | Preserve active pypdf stream limits. A positive integer sets a per-stream byte limit. Zero disables these limits. |
 | `ignore_images` | `False` | Set to `True` to skip image extraction. |
 | `force_plain_text` | `False` | Treat each payload as text, bypassing format detection. |
 | `include_attachments` | `True` | Set to `False` to omit attachments from newly parsed messages, stopping further descent through them. |
 | `extract_annotations` | `False` | Include supported annotations in text when enabled. |
 | `zip_bomb_limits` | `None` | Use library ZIP limits unless custom `ZipBombLimits` are supplied. |
+| `archive_errors` | `"warn"` | Log failed members and continue. Use `"raise"` to stop immediately or `"raise_after"` to raise after yielding successful documents. See [batch behavior](#batch-error-policy). |
 
 Omitting `options`, passing `None`, and passing `ExtractionOptions()` all use
 the same defaults. Documents do not store these settings. Choose traversal
@@ -560,7 +543,7 @@ with `recursive` and `max_depth` on each attachment iterator separately.
 
 #### Complete configuration with raised ZIP limits
 
-This example sets all six `ExtractionOptions` fields and doubles all five
+This example sets all eight `ExtractionOptions` fields and doubles all five
 `ZipBombLimits` defaults for a trusted export. In practice, raise only the
 limit your files exceed. `max_file_size` controls the input size in bytes.
 ZIP limits separately control entry counts, expanded sizes, and the ratio
@@ -574,10 +557,12 @@ GiB = 1024**3
 
 options = sp.ExtractionOptions(
     max_file_size=250 * MiB,
+    pdf_decompression_limit=None,  # Keep the active pypdf limits.
     ignore_images=False,
     force_plain_text=False,  # Detect each format, including ZIP and email.
     include_attachments=True,
     extract_annotations=True,
+    archive_errors="raise_after",
     zip_bomb_limits=sp.ZipBombLimits(
         max_entries=100_000,                    # Default 50,000
         max_total_uncompressed_bytes=8 * GiB,   # Default 4 GiB per archive
@@ -630,8 +615,12 @@ a non-empty `suffixes` list or `extract_all_supported=True`.
 | `ExtractionFileTooLargeError` | Reading a file larger than a valid positive `max_file_size` |
 | `ValueError` | Decoding malformed JSON or a payload that exceeds `max_binary_bytes` |
 
-Readers validate settings when called. Attachment iterators validate settings
-when iteration starts. Catch `InvalidConfigurationError` before a broader
+`ExtractionOptions` validates settings at construction. Flags require booleans.
+Byte limits require integers. ZIP entry counts and sizes must be positive
+integers, and compression ratios must be finite positive numbers.
+Readers check the options object when called. Attachment iterators check
+the object and traversal depth when iteration starts.
+Catch `InvalidConfigurationError` before a broader
 `ValueError` handler if you want to report configuration and data errors separately.
 
 ### File-size limits
@@ -649,28 +638,49 @@ from pathlib import Path
 
 import sharepoint2text
 
-MAX_INPUT_SIZE = 500 * 1024 * 1024  # 500 MiB
+options = sharepoint2text.ExtractionOptions(max_file_size=500 * 1024**2)  # 500 MiB
 file_data = Path("large-report.pdf").read_bytes()
 
 file_documents = sharepoint2text.read_file(
     "large-report.pdf",
-    max_file_size=MAX_INPUT_SIZE,
+    options=options,
 )
 memory_documents = sharepoint2text.read_bytes(
     file_data,
     extension="pdf",
-    max_file_size=MAX_INPUT_SIZE,
+    options=options,
 )
 folder_documents = sharepoint2text.read_many(
     "large-documents",
     extract_all_supported=True,
-    max_file_size=MAX_INPUT_SIZE,
+    options=options,
 )
 ```
+
+`read_file` and `read_bytes` check the input size when called and again
+when opening a file or starting to read a mutable `BytesIO` buffer. Keep the input stable during parsing.
 
 Set `max_file_size=0` to disable the input-size check. For archives, this
 setting limits the top-level archive file or byte buffer; decompressed ZIP
 members remain subject to the separate [ZIP-bomb limits](#zip-bomb-limits).
+
+PDF stream limits are independent of input size, including for PDFs inside
+archives. For example, to accept a 200 MiB file and limit individual PDF
+streams to 32 MiB, use the following settings.
+
+```python
+import sharepoint2text
+
+options = sharepoint2text.ExtractionOptions(
+    max_file_size=200 * 1024**2,
+    pdf_decompression_limit=32 * 1024**2,
+)
+```
+
+Omit `pdf_decompression_limit` to keep pypdf's active limits. Use
+`pdf_decompression_limit=0` only for trusted inputs. These limits apply to
+declared stream lengths and supported decompression filters, with no
+aggregate memory cap.
 
 ### Iterator semantics
 
@@ -741,6 +751,13 @@ The `errors` argument on `read_many` controls how iteration handles
 |---|---|---|
 | `errors="continue"` (default) | Warning | Move on to the next file |
 | `errors="raise"` | Error | Stop and re-raise the original exception |
+
+For archives, the default batch policy groups member failures in one
+`ArchiveExtractionError` per file, including when `archive_errors="warn"`.
+Setting `archive_errors="raise"` stops the current archive on its first
+failure and allows the next file to run. Setting `errors="raise"` on
+`read_many` stops the entire batch on the first failure regardless of
+the archive setting.
 
 To stop at the first failed file, put the loop inside the exception handler's
 `try` block. Extraction happens as you advance the iterator.
@@ -904,13 +921,14 @@ if document.attachments:
             len(attachment.data or b""),
         )
 
+options = sharepoint2text.ExtractionOptions(include_attachments=False)
 document_without_attachments = next(
-    sharepoint2text.read_file("message.eml", include_attachments=False)
+    sharepoint2text.read_file("message.eml", options=options)
 )
 assert not document_without_attachments.attachments
 ```
 
-`include_attachments=False` is also available on `read_bytes` and `read_many`.
+Pass the same options to `read_bytes` and `read_many` to skip attachments.
 
 ### Recursively read mail attachments
 
@@ -1055,10 +1073,9 @@ ZIP-based Office/OpenDocument files and archives are guarded by configurable
 limits. Raise them only for a trusted input and only on that extraction call:
 
 ```python
-from sharepoint2text import ZipBombLimits, read_file
+from sharepoint2text import ExtractionOptions, ZipBombLimits, read_file
 
-documents = read_file(
-    "large_trusted_export.zip",
+options = ExtractionOptions(
     zip_bomb_limits=ZipBombLimits(
         max_total_uncompressed_bytes=16 * 1024 * 1024 * 1024,
         max_single_uncompressed_bytes=4 * 1024 * 1024 * 1024,
@@ -1066,16 +1083,15 @@ documents = read_file(
     ),
 )
 
-for document in documents:
+for document in read_file("large_trusted_export.zip", options=options):
     print(document.full_text)
 ```
 
 The override applies only while that generator is actively extracting. It is
 automatically reset before a result is yielded and after completion, failure,
 or early generator closure, so later and concurrent calls keep the defaults.
-The same `zip_bomb_limits` keyword is available on `read_bytes` and
-`read_many`; for `read_many`, it is applied independently to each selected
-file.
+Pass the same options to `read_bytes` or `read_many`. Each selected file
+gets an independent limit.
 
 ## SharePoint Integration
 

@@ -39,7 +39,7 @@ def test_filename_and_routing_are_independent() -> None:
         ("A.TXT", {"mime_type": "text/markdown"}, "txt"),
         ("A.unknown", {"mime_type": "text/plain"}, "txt"),
         ("Report", {"mime_type": "text/plain"}, "txt"),
-        ("A.pdf", {"force_plain_text": True}, "txt"),
+        ("A.pdf", {"options": sp.ExtractionOptions(force_plain_text=True)}, "txt"),
     ):
         with tc.subTest(name=name, options=options):
             (doc,) = sp.read_bytes(b"abc", filename=name, **options)
